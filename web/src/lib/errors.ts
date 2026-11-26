@@ -26,6 +26,7 @@ const KNOWN = new Set([
   'LDAP_UNREACHABLE',
   'LDAP_BIND_ERROR',
   'LDAP_UNAVAILABLE',
+  'LDAP_CONFIG_ERROR',
 ]);
 
 /** Codes whose server message names the offending field or rule, so it is worth showing. */

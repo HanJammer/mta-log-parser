@@ -176,12 +176,22 @@ def ldap_username_attrs() -> List[str]:
     return [a for a in re.split(r'[\s,]+', settings.ldap_username_attr or '') if a] or ['sAMAccountName']
 
 
+_FILTER_HELP = ('LDAP_SEARCHFILTER must contain two %s - the attribute and the login - e.g. (%s=%s) or '
+                '(&(objectClass=user)(%s=%s))')
+_URL_RE = re.compile(r'^(ldaps?://[^/\s]+|ldapi://\S*)', re.IGNORECASE)
+_URL_HELP = 'LDAP_CONNECT entries must be LDAP URLs such as ldaps://dc.example.com:636 or ldap://dc.example.com:389'
+
+
 def ldap_filter(login: str, escape) -> str:
     """The search filter: ``LDAP_SEARCHFILTER`` applied to every username attribute, OR-ed."""
     value = escape(login)
     parts = []
     for attr in ldap_username_attrs():
-        p = settings.ldap_searchfilter % (attr, value)
+        try:
+            p = settings.ldap_searchfilter % (attr, value)
+        except (TypeError, ValueError) as e:
+            log.error('LDAP: invalid LDAP_SEARCHFILTER %r (%s) - %s.', settings.ldap_searchfilter, e, _FILTER_HELP)
+            raise AuthError('LDAP_CONFIG_ERROR', 'LDAP is misconfigured.', 500) from e
         parts.append(p if p.startswith('(') else f'({p})')
     return parts[0] if len(parts) == 1 else '(|' + ''.join(parts) + ')'
 
@@ -257,7 +267,13 @@ def _unreachable_errors(ldap) -> tuple:
 
 
 def _ldap_connection(ldap, url: str):
-    conn = ldap.initialize(url)
+    """A configured connection; ValueError for an entry of LDAP_CONNECT that is not an LDAP URL."""
+    if not _URL_RE.match(url):
+        raise ValueError(f'{url!r} is not an LDAP URL. {_URL_HELP}.')
+    try:
+        conn = ldap.initialize(url)
+    except ldap.LDAPError as e:
+        raise ValueError(f'{url!r} is not a valid LDAP URL ({_ldap_err(e)}). {_URL_HELP}.') from e
     conn.protocol_version = settings.ldap_version
     conn.set_option(ldap.OPT_REFERRALS, 0)
     conn.set_option(ldap.OPT_NETWORK_TIMEOUT, settings.ldap_timeout)
@@ -308,7 +324,11 @@ def _ldap_authenticate_sync(login: str, password: str) -> Optional[str]:
 
     for i, url in enumerate(servers):
         failover = ' (trying the next server)' if i + 1 < len(servers) else ''
-        conn = _ldap_connection(ldap, url)
+        try:
+            conn = _ldap_connection(ldap, url)
+        except ValueError as e:
+            log.error('LDAP: %s%s', e, failover)
+            continue
         try:
             try:
                 conn.simple_bind_s(settings.ldap_bind_dn, settings.ldap_bind_dn_pwd)
@@ -382,15 +402,22 @@ def ldap_diagnose(login: str, password: str = '', out=print) -> bool:
         out(f'FAIL  {e.message}')
         return False
     servers = ldap_servers()
-    criteria = ldap_filter(login, ldap.filter.escape_filter_chars)
     attrs = ldap_username_attrs()
     out(f'Servers (LDAP_CONNECT): {", ".join(servers) or "-- none --"}')
     out(f'Service account (LDAP_BIND_DN): {settings.ldap_bind_dn or "-- empty --"} '
         f'(password {"set" if settings.ldap_bind_dn_pwd else "EMPTY"})')
     out(f'Search base (LDAP_SEARCHBASE): {settings.ldap_searchbase or "-- empty --"}')
+    try:
+        criteria = ldap_filter(login, ldap.filter.escape_filter_chars)
+    except AuthError:
+        out(f'FAIL  LDAP_SEARCHFILTER {settings.ldap_searchfilter!r}: {_FILTER_HELP}.')
+        return False
     out(f'Filter: {criteria}')
     out(f'LDAP_USERNAME_DOMAIN_PART: {settings.ldap_username_domain_part or "-- empty --"}, '
         f'LDAP_VERSION: {settings.ldap_version}, LDAP_TIMEOUT: {settings.ldap_timeout}s')
+    if not LOGIN_RE.match(login or ''):
+        out('FAIL  the login page accepts only 3-64 characters: letters, digits, ".", "_", "@" and "-".')
+        return False
     if not servers:
         return False
 
@@ -403,7 +430,11 @@ def ldap_diagnose(login: str, password: str = '', out=print) -> bool:
     ok_any = False
     for url in servers:
         out(f'\n{url}')
-        conn = _ldap_connection(ldap, url)
+        try:
+            conn = _ldap_connection(ldap, url)
+        except ValueError as e:
+            out(f'  FAIL  {e}')
+            continue
         try:
             try:
                 conn.simple_bind_s(settings.ldap_bind_dn, settings.ldap_bind_dn_pwd)

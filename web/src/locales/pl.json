@@ -48,7 +48,8 @@
       "LDAP_ERROR": "Serwer LDAP zwrócił błąd. Szczegóły administrator znajdzie w logu aplikacji.",
       "LDAP_UNREACHABLE": "Brak połączenia z serwerem LDAP. Szczegóły administrator znajdzie w logu aplikacji.",
       "LDAP_BIND_ERROR": "Błędna konfiguracja LDAP (konto serwisowe). Szczegóły administrator znajdzie w logu aplikacji.",
-      "LDAP_UNAVAILABLE": "Na serwerze nie zainstalowano obsługi LDAP."
+      "LDAP_UNAVAILABLE": "Na serwerze nie zainstalowano obsługi LDAP.",
+      "LDAP_CONFIG_ERROR": "Błędna konfiguracja LDAP. Szczegóły administrator znajdzie w logu aplikacji."
     }
   },
   "auth": {

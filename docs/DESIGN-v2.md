@@ -73,7 +73,7 @@ All timestamps in responses are ISO 8601 strings with offset (`2026-10-26T06:28:
 | method & path | body / query | answer |
 |---|---|---|
 | GET `/api/session` | — | `{authenticated, login, auth_mode: "local"\|"ldap", needs_setup, version, config: {mta, mail_domain, default_limit, max_limit, housekeeping_days, datetime_format, gui_max_log_period, exclude_from_top_senders: [], exclude_from_top_recipients: []}}`. Works without login (then `login: null`, `config` limited to `version`, `auth_mode`, `needs_setup`, `mail_domain`). |
-| POST `/api/login` | `{login, password}` | `200 {login}` / `401`. With LDAP, `login` in the answer and the session is the account's value of the first `LDAP_USERNAME_ATTR` (e.g. the sAMAccountName also when the userPrincipalName was typed). LDAP failures: `LDAP_BIND_ERROR` 500 (service account), `LDAP_ERROR` 502, `LDAP_UNREACHABLE` 503 (no server of `LDAP_CONNECT` answered), `LDAP_UNAVAILABLE` 500 (python-ldap missing) - generic messages only, the details go to the server log. |
+| POST `/api/login` | `{login, password}` | `200 {login}` / `401`. With LDAP, `login` in the answer and the session is the account's value of the first `LDAP_USERNAME_ATTR` (e.g. the sAMAccountName also when the userPrincipalName was typed). LDAP failures: `LDAP_BIND_ERROR` 500 (service account), `LDAP_CONFIG_ERROR` 500 (invalid `LDAP_SEARCHFILTER`), `LDAP_ERROR` 502, `LDAP_UNREACHABLE` 503 (no server of `LDAP_CONNECT` answered), `LDAP_UNAVAILABLE` 500 (python-ldap missing) - generic messages only, the details go to the server log. |
 | POST `/api/logout` | — | `204` |
 | POST `/api/setup` | `{login, password}` | creates the first account; `409` if any account exists. Logs the new user in. |
 | GET `/api/users` | — | `[{login}]` (local auth only; never passwords) |
@@ -143,7 +143,7 @@ GET `/api/process_check` → `{processing: bool}` (unchanged, no login needed).
   `CSRF_FAILED` 403, `INVALID_FILTER`/`INVALID_DATE`/`INVALID_ORDER`/`INVALID_PARAMETER`/`INVALID_BODY`/
   `INVALID_ACCOUNT`/`LOCAL_AUTH_ONLY`/`INVALID_STATS_MODE`/`RESULT_TOO_LARGE` 400, `NOT_FOUND` 404,
   `USER_EXISTS`/`ALREADY_SET_UP`/`LAST_ACCOUNT` 409, `QUERY_TIMEOUT` 504, `DB_UNAVAILABLE` 503,
-  `LDAP_BIND_ERROR`/`LDAP_UNAVAILABLE` 500, `LDAP_ERROR` 502, `LDAP_UNREACHABLE` 503.
+  `LDAP_BIND_ERROR`/`LDAP_CONFIG_ERROR`/`LDAP_UNAVAILABLE` 500, `LDAP_ERROR` 502, `LDAP_UNREACHABLE` 503.
 - Every response has `Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self'
   'unsafe-inline'; script-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; …` — the SPA
   must not rely on inline scripts or third-party origins (fonts, CDNs).

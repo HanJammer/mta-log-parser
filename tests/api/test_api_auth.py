@@ -470,6 +470,21 @@ async def test_ldap_service_bind_error_names_the_ad_code(db, fake_ldap, monkeypa
     assert 'service bind failed' in caplog.text and 'data 52e' in caplog.text
 
 
+async def test_ldap_bad_settings_are_explained(client, db, fake_ldap, monkeypatch, caplog):
+    # an LDAP_CONNECT entry without a scheme is skipped with an explanation, the next one is used
+    monkeypatch.setattr(settings, 'ldap_connect', 'dc1.example.com ldap://ldap.invalid')
+    assert auth._ldap_authenticate_sync('jdoe', 'ldap-secret') == 'jdoe'
+    assert "'dc1.example.com' is not an LDAP URL" in caplog.text
+    # a filter without two %s
+    monkeypatch.setattr(settings, 'ldap_searchfilter', '(sAMAccountName=%s)')
+    res = await login(client, 'jdoe', 'ldap-secret')
+    assert res.status_code == 500 and (await _json(res))['error_code'] == 'LDAP_CONFIG_ERROR'
+    assert 'invalid LDAP_SEARCHFILTER' in caplog.text
+    out = []
+    assert auth.ldap_diagnose('jdoe', '', out=out.append) is False
+    assert 'must contain two %s' in '\n'.join(out)
+
+
 async def test_ldap_diagnose(db, fake_ldap, monkeypatch):
     monkeypatch.setattr(settings, 'ldap_connect', 'ldaps://dc1.example.com ldaps://dc2.example.com')
     fake_ldap.down.add('ldaps://dc1.example.com')
@@ -483,6 +498,9 @@ async def test_ldap_diagnose(db, fake_ldap, monkeypatch):
     out.clear()
     assert auth.ldap_diagnose('nobody', '', out=out.append) is False
     assert 'the login was not found' in '\n'.join(out)
+    out.clear()
+    assert auth.ldap_diagnose('j' * 65, '', out=out.append) is False
+    assert 'the login page accepts only' in out[-1]
 
 
 # --- error handling --------------------------------------------------------------------------
