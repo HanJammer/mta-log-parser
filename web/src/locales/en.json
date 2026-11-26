@@ -44,7 +44,11 @@
       "ALREADY_SET_UP": "An account already exists. Log in instead.",
       "LAST_ACCOUNT": "The last account cannot be deleted.",
       "QUERY_TIMEOUT": "The database query took too long. Narrow the time range or the filters.",
-      "DB_UNAVAILABLE": "The database is not available. Try again in a moment."
+      "DB_UNAVAILABLE": "The database is not available. Try again in a moment.",
+      "LDAP_ERROR": "The LDAP server returned an error. The administrator will find the details in the application log.",
+      "LDAP_UNREACHABLE": "The LDAP server cannot be reached. The administrator will find the details in the application log.",
+      "LDAP_BIND_ERROR": "LDAP is misconfigured (service account). The administrator will find the details in the application log.",
+      "LDAP_UNAVAILABLE": "LDAP support is not installed on the server."
     }
   },
   "auth": {

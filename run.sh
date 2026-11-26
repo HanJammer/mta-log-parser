@@ -80,6 +80,10 @@ case "$1" in
     cron|import|parse*)
         python3 manage.py parse
         ;;
+    ldaptest)
+        shift
+        python3 manage.py ldaptest "$@"
+        ;;
     *)
         echo "Runner script for MTA Log Parser"
         echo ""
@@ -90,6 +94,7 @@ case "$1" in
         msg yellow "\t dev - Start the Flask development server - UNSAFE FOR PRODUCTION"
         msg yellow "\t prod - Start the production Hypercorn server"
         msg yellow "\t parse - Parse and import Postfix logs"
+        msg yellow "\t ldaptest <login> - Check the LDAP login of one user step by step"
         msg
         ;;
 esac

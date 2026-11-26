@@ -12,6 +12,10 @@ Unreleased VER.
 - provide variables in .env for user defined parser regexps override
 - parse log file from the new lines since last parsing
 
+Ver. 2.2.0
+- ~~NEW: LDAP - several servers in `LDAP_CONNECT` (failover when a server cannot be reached); login by any of several attributes (`LDAP_USERNAME_ATTR=sAMAccountName,userPrincipalName`); a login with @ is no longer bound as `user@domain@domain`~~
+- ~~NEW: LDAP errors are logged with the step, the server, the server's own message (AD sub-codes, referral target, TLS errors) and a hint; `run.sh ldaptest <login>` checks the configuration step by step; the login page names the kind of LDAP failure~~
+
 Ver. 2.1.0
 - ~~NEW: `HIDDEN_RECIPIENTS` - recipients added to every message (archive / always_bcc copy) are left out of the recipient list, status and relay; failed hidden deliveries are noted in the status message~~
 - ~~NEW: SRS-rewritten senders (`SRS0=`/`SRS1=`) are shown as the original sender, the SRS address is kept in `srs_from` (`DECODE_SRS`)~~

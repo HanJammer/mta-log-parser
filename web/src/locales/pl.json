@@ -44,7 +44,11 @@
       "ALREADY_SET_UP": "Konto już istnieje. Zaloguj się.",
       "LAST_ACCOUNT": "Nie można usunąć ostatniego konta.",
       "QUERY_TIMEOUT": "Zapytanie do bazy trwało za długo. Zawęź zakres czasu lub filtry.",
-      "DB_UNAVAILABLE": "Baza danych jest niedostępna. Spróbuj za chwilę."
+      "DB_UNAVAILABLE": "Baza danych jest niedostępna. Spróbuj za chwilę.",
+      "LDAP_ERROR": "Serwer LDAP zwrócił błąd. Szczegóły administrator znajdzie w logu aplikacji.",
+      "LDAP_UNREACHABLE": "Brak połączenia z serwerem LDAP. Szczegóły administrator znajdzie w logu aplikacji.",
+      "LDAP_BIND_ERROR": "Błędna konfiguracja LDAP (konto serwisowe). Szczegóły administrator znajdzie w logu aplikacji.",
+      "LDAP_UNAVAILABLE": "Na serwerze nie zainstalowano obsługi LDAP."
     }
   },
   "auth": {

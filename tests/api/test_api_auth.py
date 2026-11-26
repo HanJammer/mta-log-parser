@@ -1,4 +1,5 @@
 """Session, setup, login/logout, throttling, CSRF, accounts and other security behaviour."""
+import re
 import sys
 import time
 import types
@@ -274,14 +275,20 @@ def test_secret_key_generated_and_persisted(tmp_path, caplog):
 
 
 # --- LDAP (python-ldap faked) ----------------------------------------------------------------
+# The fake mirrors what python-ldap 3.4 does against a real slapd (checked in the app image): errors carry a
+# dict in args[0] with result/desc/info; a search base under a referral object raises REFERRAL with
+# info "Referral:\n<url>"; an unreachable server raises SERVER_DOWN; search results may contain
+# continuation references as (None, [urls]).
 
 class _FakeLdapModule(types.ModuleType):
-    """Minimal stand-in for python-ldap recording binds and searches."""
+    """Minimal stand-in for python-ldap recording binds and searches per server URL."""
 
     def __init__(self, users):
         super().__init__('ldap')
-        self.users = users           # {login: password}
+        self.users = users           # {sAMAccountName: (password, userPrincipalName)}
         self.calls = []
+        self.down = set()            # server URLs that cannot be reached
+        self.referrals = {}          # {search base: referral URL}
         self.SCOPE_SUBTREE = 2
         self.OPT_REFERRALS = 8
         self.OPT_NETWORK_TIMEOUT = 20485
@@ -290,10 +297,13 @@ class _FakeLdapModule(types.ModuleType):
         class LDAPError(Exception):
             pass
 
-        class INVALID_CREDENTIALS(LDAPError):
-            pass
+        def sub(name):
+            return type(name, (LDAPError,), {})
 
-        self.LDAPError, self.INVALID_CREDENTIALS = LDAPError, INVALID_CREDENTIALS
+        self.LDAPError = LDAPError
+        for name in ('INVALID_CREDENTIALS', 'SERVER_DOWN', 'TIMEOUT', 'CONNECT_ERROR', 'REFERRAL', 'NO_SUCH_OBJECT',
+                     'INVALID_DN_SYNTAX', 'FILTER_ERROR'):
+            setattr(self, name, sub(name))
         flt = types.ModuleType('ldap.filter')
 
         def escape_filter_chars(s):
@@ -303,42 +313,70 @@ class _FakeLdapModule(types.ModuleType):
         self.filter = flt
         mod = self
 
+        def find(who):
+            for name, (pw, upn) in mod.users.items():
+                if who in (name, upn, f'CN={name},DC=example', f'{name}@example.com'):
+                    return name, pw, upn
+            return None
+
         class Conn:
             protocol_version = 3
 
+            def __init__(self, url):
+                self.url = url
+
             def set_option(self, *a):
-                mod.calls.append(('set_option',) + a)
+                pass
+
+            def _check_up(self):
+                if self.url in mod.down:
+                    raise mod.SERVER_DOWN({'result': -1, 'desc': "Can't contact LDAP server", 'errno': 110,
+                                           'ctrls': [], 'info': 'Operation timed out'})
 
             def simple_bind_s(self, who, cred):
-                mod.calls.append(('bind', who, cred))
-                if who == settings.ldap_bind_dn:
+                mod.calls.append(('bind', self.url, who, cred))
+                self._check_up()
+                if who == settings.ldap_bind_dn and cred == 'svc-pass':
                     return
-                login = who.split('@')[0]
-                if not cred or mod.users.get(login) != cred:
-                    raise INVALID_CREDENTIALS()
+                u = find(who)
+                if who == settings.ldap_bind_dn or not cred or not u or u[1] != cred:
+                    raise mod.INVALID_CREDENTIALS({'msgtype': 97, 'msgid': 1, 'result': 49, 'desc': 'Invalid credentials',
+                                                   'ctrls': [], 'info': '80090308: LdapErr: DSID-0C090569, comment: '
+                                                   'AcceptSecurityContext error, data 52e, v4563\x00'})
 
             def search_s(self, base, scope, criteria, attrs):
-                mod.calls.append(('search', criteria))
-                name = criteria.split('=', 1)[1].rstrip(')')
-                return [(f'CN={name},DC=example', {})] if name in mod.users else []
+                mod.calls.append(('search', self.url, criteria))
+                self._check_up()
+                if base in mod.referrals:
+                    raise mod.REFERRAL({'msgtype': 101, 'msgid': 2, 'result': 10, 'desc': 'Referral', 'ctrls': [],
+                                        'info': 'Referral:\n' + mod.referrals[base]})
+                wanted = set(re.findall(r'\([A-Za-z]+=([^()]*)\)', criteria))
+                out = [(f'CN={n},DC=example', {'sAMAccountName': [n.encode()], 'userPrincipalName': [upn.encode()]})
+                       for n, (pw, upn) in mod.users.items() if n in wanted or upn in wanted]
+                return out + [(None, ['ldap://other.example.net/DC=other,DC=example,DC=net'])]
 
             def unbind_s(self):
-                mod.calls.append(('unbind',))
+                pass
 
-        self.initialize = lambda uri: Conn()
+        self.initialize = lambda uri: Conn(uri)
 
 
 @pytest.fixture
 def fake_ldap(monkeypatch):
-    mod = _FakeLdapModule({'jdoe': 'ldap-secret'})
+    mod = _FakeLdapModule({'jdoe': ('ldap-secret', 'john.doe@corp.example.com')})
     monkeypatch.setitem(sys.modules, 'ldap', mod)
     monkeypatch.setitem(sys.modules, 'ldap.filter', mod.filter)
     monkeypatch.setattr(settings, 'ldap_connect', 'ldap://ldap.invalid')
     monkeypatch.setattr(settings, 'ldap_bind_dn', 'CN=svc,DC=example')
     monkeypatch.setattr(settings, 'ldap_bind_dn_pwd', 'svc-pass')
+    monkeypatch.setattr(settings, 'ldap_searchbase', 'DC=example')
     monkeypatch.setattr(settings, 'ldap_username_attr', 'sAMAccountName')
     monkeypatch.setattr(settings, 'ldap_username_domain_part', 'example.com')
     return mod
+
+
+def _binds(mod):
+    return [c for c in mod.calls if c[0] == 'bind']
 
 
 async def test_ldap_login(client, db, fake_ldap):
@@ -347,27 +385,104 @@ async def test_ldap_login(client, db, fake_ldap):
     assert (await login(client, 'jdoe', 'wrong')).status_code == 401
     assert (await login(client, 'jdoe', 'ldap-secret')).status_code == 200
     assert (await client.get('/api/emails')).status_code == 200
-    binds = [c for c in fake_ldap.calls if c[0] == 'bind']
-    assert ('bind', 'jdoe@example.com', 'ldap-secret') in binds
+    assert ('bind', 'ldap://ldap.invalid', 'jdoe@example.com', 'ldap-secret') in _binds(fake_ldap)
     res = await client.get('/api/users')
     assert res.status_code == 400 and (await _json(res))['error_code'] == 'LOCAL_AUTH_ONLY'
     assert (await post(client, '/api/setup', {'login': 'x.y.z', 'password': 'password123'})).status_code == 400
 
 
 async def test_ldap_empty_password_never_binds(client, db, fake_ldap):
-    assert await auth.authenticate_ldap('jdoe', '') is False
+    assert await auth.authenticate_ldap('jdoe', '') is None
     assert fake_ldap.calls == []
     assert (await post(client, '/api/login', {'login': 'jdoe', 'password': ''})).status_code == 400
 
 
 async def test_ldap_filter_is_escaped(db, fake_ldap):
-    assert auth._ldap_authenticate_sync('*', 'x') is False
-    searches = [c[1] for c in fake_ldap.calls if c[0] == 'search']
+    assert auth._ldap_authenticate_sync('*', 'x') is None
+    searches = [c[2] for c in fake_ldap.calls if c[0] == 'search']
     assert searches == [r'(sAMAccountName=\2a)']
     # logins outside the allowed character set never reach LDAP
     fake_ldap.calls.clear()
-    assert await auth.authenticate_ldap('j*)(uid=*', 'x') is False
+    assert await auth.authenticate_ldap('j*)(uid=*', 'x') is None
     assert fake_ldap.calls == []
+
+
+async def test_ldap_login_by_sam_or_upn(client, db, fake_ldap, monkeypatch):
+    monkeypatch.setattr(settings, 'ldap_username_attr', 'sAMAccountName, userPrincipalName')
+    assert auth.ldap_filter('a*b', fake_ldap.filter.escape_filter_chars) == \
+        r'(|(sAMAccountName=a\2ab)(userPrincipalName=a\2ab))'
+    monkeypatch.setattr(settings, 'ldap_searchfilter', '(&(objectClass=user)(%s=%s))')
+    assert auth.ldap_filter('jdoe', fake_ldap.filter.escape_filter_chars) == \
+        '(|(&(objectClass=user)(sAMAccountName=jdoe))(&(objectClass=user)(userPrincipalName=jdoe)))'
+    # typed userPrincipalName: bound as that UPN (never "upn@domain"), session login = sAMAccountName
+    res = await login(client, 'john.doe@corp.example.com', 'ldap-secret')
+    assert res.status_code == 200 and (await _json(res))['login'] == 'jdoe'
+    assert ('bind', 'ldap://ldap.invalid', 'john.doe@corp.example.com', 'ldap-secret') in _binds(fake_ldap)
+    assert not any('@example.com@' in str(c) for c in _binds(fake_ldap))
+    assert (await _json(await client.get('/api/session')))['login'] == 'jdoe'
+    # and by sAMAccountName as before
+    assert auth._ldap_authenticate_sync('jdoe', 'ldap-secret') == 'jdoe'
+    assert auth._ldap_authenticate_sync('john.doe@corp.example.com', 'nope') is None
+
+
+async def test_ldap_failover_to_next_server(db, fake_ldap, monkeypatch, caplog):
+    monkeypatch.setattr(settings, 'ldap_connect', 'ldaps://dc1.example.com:636, ldaps://dc2.example.com:636')
+    fake_ldap.down.add('ldaps://dc1.example.com:636')
+    assert auth._ldap_authenticate_sync('jdoe', 'ldap-secret') == 'jdoe'
+    # the user is bound on the server that answered the search
+    assert _binds(fake_ldap)[-1][1] == 'ldaps://dc2.example.com:636'
+    assert 'dc1.example.com' in caplog.text and 'trying the next server' in caplog.text
+    # a wrong password is final: no other server is asked
+    fake_ldap.down.clear()
+    fake_ldap.calls.clear()
+    assert auth._ldap_authenticate_sync('jdoe', 'bad') is None
+    assert {c[1] for c in fake_ldap.calls} == {'ldaps://dc1.example.com:636'}
+
+
+async def test_ldap_all_servers_down(client, db, fake_ldap, monkeypatch, caplog):
+    monkeypatch.setattr(settings, 'ldap_connect', 'ldaps://dc1.example.com ldaps://dc2.example.com')
+    fake_ldap.down.update({'ldaps://dc1.example.com', 'ldaps://dc2.example.com'})
+    res = await login(client, 'jdoe', 'ldap-secret')
+    body = await _json(res)
+    assert res.status_code == 503 and body['error_code'] == 'LDAP_UNREACHABLE'
+    assert 'dc1' not in str(body)
+    assert 'none of the LDAP_CONNECT servers could be reached' in caplog.text
+
+
+async def test_ldap_referral_is_explained_in_the_log_only(client, db, fake_ldap, monkeypatch, caplog):
+    monkeypatch.setattr(settings, 'ldap_searchbase', 'OU=Staff,DC=other,DC=example,DC=net')
+    fake_ldap.referrals['OU=Staff,DC=other,DC=example,DC=net'] = 'ldap://other.example.net/OU=Staff,DC=other,DC=example,DC=net'
+    res = await login(client, 'jdoe', 'ldap-secret')
+    body = await _json(res)
+    assert res.status_code == 502 and body['error_code'] == 'LDAP_ERROR'
+    assert 'other.example.net' not in str(body) and 'Staff' not in str(body)
+    assert 'LDAP search failed on ldap://ldap.invalid' in caplog.text
+    assert 'refers to ldap://other.example.net/' in caplog.text and 'Global Catalog' in caplog.text
+    # referrals are never followed
+    assert {c[1] for c in fake_ldap.calls} == {'ldap://ldap.invalid'}
+
+
+async def test_ldap_service_bind_error_names_the_ad_code(db, fake_ldap, monkeypatch, caplog):
+    monkeypatch.setattr(settings, 'ldap_bind_dn_pwd', 'wrong')
+    with pytest.raises(auth.AuthError) as ei:
+        auth._ldap_authenticate_sync('jdoe', 'ldap-secret')
+    assert ei.value.error_code == 'LDAP_BIND_ERROR'
+    assert 'service bind failed' in caplog.text and 'data 52e' in caplog.text
+
+
+async def test_ldap_diagnose(db, fake_ldap, monkeypatch):
+    monkeypatch.setattr(settings, 'ldap_connect', 'ldaps://dc1.example.com ldaps://dc2.example.com')
+    fake_ldap.down.add('ldaps://dc1.example.com')
+    out = []
+    assert auth.ldap_diagnose('jdoe', 'ldap-secret', out=out.append) is True
+    text = '\n'.join(out)
+    assert 'svc-pass' not in text and 'ldap-secret' not in text
+    assert "FAIL  service bind: Can't contact LDAP server" in text
+    assert 'ok    search: 1 entry, 1 search reference(s) not followed' in text
+    assert "ok    user bind as 'jdoe@example.com'; session login: 'jdoe'" in text
+    out.clear()
+    assert auth.ldap_diagnose('nobody', '', out=out.append) is False
+    assert 'the login was not found' in '\n'.join(out)
 
 
 # --- error handling --------------------------------------------------------------------------

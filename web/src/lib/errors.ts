@@ -22,6 +22,10 @@ const KNOWN = new Set([
   'LAST_ACCOUNT',
   'QUERY_TIMEOUT',
   'DB_UNAVAILABLE',
+  'LDAP_ERROR',
+  'LDAP_UNREACHABLE',
+  'LDAP_BIND_ERROR',
+  'LDAP_UNAVAILABLE',
 ]);
 
 /** Codes whose server message names the offending field or rule, so it is worth showing. */

@@ -130,7 +130,7 @@ Docker notes:
 4. The old web UI (`/emails`, `/auth`, form logins) is gone; bookmarks to `/emails?...` open the new UI.
 5. New settings — all optional — are documented in [example.env](example.env): `MAIL_HOST_NAME`,
    `LEGACY_MULTIPLE_STATUS`, `HIDDEN_RECIPIENTS`, `DECODE_SRS`, `IMPORT_BATCH_SIZE`, `LOCK_FILE`, `SESSION_COOKIE_SECURE`, `SESSION_LIFETIME_HOURS`,
-   `LOGIN_MAX_FAILURES*`, `RETHINK_USER`/`RETHINK_PASSWORD`, `QUERY_TIMEOUT`, `LDAP_TIMEOUT`, `MAIL_LOG_GID`.
+   `LOGIN_MAX_FAILURES*`, `RETHINK_USER`/`RETHINK_PASSWORD`, `QUERY_TIMEOUT`, `LDAP_TIMEOUT`, `MAIL_LOG_GID`; LDAP_CONNECT / LDAP_USERNAME_ATTR accept lists since 2.2.
 
 ## Security
 
@@ -154,6 +154,21 @@ Docker notes:
 
 The web UI uses LDAP instead of local accounts when `LDAP_CONNECT` is set; see [example.env](example.env).
 Prefer `ldaps://`.
+
+- **Several servers:** `LDAP_CONNECT='ldaps://dc1.example.com:636 ldaps://dc2.example.com:636'` - the next server is
+  tried only when one cannot be reached (each costs up to `LDAP_TIMEOUT` seconds), never after a wrong password.
+- **Short name or user@domain:** `LDAP_USERNAME_ATTR='sAMAccountName,userPrincipalName'` lets people log in with
+  either; the session shows the first attribute (the short name).
+- **Checking the configuration:** `docker exec -it mta-log-parser /app/run.sh ldaptest <login>` (without Docker:
+  `./run.sh ldaptest <login>`) binds the service account, searches for the login and, if you type the password, binds
+  as the user - on every configured server - and prints each step with the server's own message and a hint. The
+  login page only says which kind of LDAP failure happened; the details are in the application log.
+- **"Referral"** means the server in `LDAP_CONNECT` does not hold `LDAP_SEARCHBASE` (e.g. a domain controller of
+  another domain). Use a domain controller of the domain that holds the search base, or - in an Active Directory
+  forest - the Global Catalog (`ldaps://<dc>:3269`). Referrals are not followed, so the service password is never
+  sent to a server named in a reply.
+- For `ldaps://` with an internal CA, add the CA certificate to the image (see the commented lines in
+  `build/Dockerfile`).
 
 ## Install without Docker (not supported by the upstream author)
 

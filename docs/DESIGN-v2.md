@@ -73,7 +73,7 @@ All timestamps in responses are ISO 8601 strings with offset (`2026-10-26T06:28:
 | method & path | body / query | answer |
 |---|---|---|
 | GET `/api/session` | — | `{authenticated, login, auth_mode: "local"\|"ldap", needs_setup, version, config: {mta, mail_domain, default_limit, max_limit, housekeeping_days, datetime_format, gui_max_log_period, exclude_from_top_senders: [], exclude_from_top_recipients: []}}`. Works without login (then `login: null`, `config` limited to `version`, `auth_mode`, `needs_setup`, `mail_domain`). |
-| POST `/api/login` | `{login, password}` | `200 {login}` / `401` |
+| POST `/api/login` | `{login, password}` | `200 {login}` / `401`. With LDAP, `login` in the answer and the session is the account's value of the first `LDAP_USERNAME_ATTR` (e.g. the sAMAccountName also when the userPrincipalName was typed). LDAP failures: `LDAP_BIND_ERROR` 500 (service account), `LDAP_ERROR` 502, `LDAP_UNREACHABLE` 503 (no server of `LDAP_CONNECT` answered), `LDAP_UNAVAILABLE` 500 (python-ldap missing) - generic messages only, the details go to the server log. |
 | POST `/api/logout` | — | `204` |
 | POST `/api/setup` | `{login, password}` | creates the first account; `409` if any account exists. Logs the new user in. |
 | GET `/api/users` | — | `[{login}]` (local auth only; never passwords) |
@@ -142,7 +142,8 @@ GET `/api/process_check` → `{processing: bool}` (unchanged, no login needed).
 - Error codes: `UNAUTHORIZED` 401, `INVALID_CREDENTIALS` 401, `TOO_MANY_ATTEMPTS` 429 (+`Retry-After`),
   `CSRF_FAILED` 403, `INVALID_FILTER`/`INVALID_DATE`/`INVALID_ORDER`/`INVALID_PARAMETER`/`INVALID_BODY`/
   `INVALID_ACCOUNT`/`LOCAL_AUTH_ONLY`/`INVALID_STATS_MODE`/`RESULT_TOO_LARGE` 400, `NOT_FOUND` 404,
-  `USER_EXISTS`/`ALREADY_SET_UP`/`LAST_ACCOUNT` 409, `QUERY_TIMEOUT` 504, `DB_UNAVAILABLE` 503.
+  `USER_EXISTS`/`ALREADY_SET_UP`/`LAST_ACCOUNT` 409, `QUERY_TIMEOUT` 504, `DB_UNAVAILABLE` 503,
+  `LDAP_BIND_ERROR`/`LDAP_UNAVAILABLE` 500, `LDAP_ERROR` 502, `LDAP_UNREACHABLE` 503.
 - Every response has `Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self'
   'unsafe-inline'; script-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; …` — the SPA
   must not rely on inline scripts or third-party origins (fonts, CDNs).
@@ -178,7 +179,15 @@ Emails table requirements:
 
 - No account management without a session (except `/api/setup` when there are zero accounts).
 - Hashed passwords; no passwords in logs or API answers.
-- LDAP: escape the username in the search filter; reject empty passwords (anonymous bind bypass).
+- LDAP: escape the username in the search filter; reject empty passwords (anonymous bind bypass). Referrals are
+  never followed (that would send the service password to a host named by a server response); LDAP details
+  (server names, DNs, AD sub-codes such as locked / expired) go to the server log, never to the login response.
+- LDAP (2.2): `LDAP_CONNECT` may list several servers (spaces or commas), tried in order; the next one only when a
+  server cannot be reached (`SERVER_DOWN`/`TIMEOUT`), never after a wrong password or an unknown user. The user is
+  bound on the server that answered the search. `LDAP_USERNAME_ATTR` may list several attributes; the filter is
+  `LDAP_SEARCHFILTER` per attribute, OR-ed, and exactly one entry must match. A login with `@` binds as the
+  entry's `userPrincipalName` (else its DN); a plain login keeps the 1.x rule (`login@LDAP_USERNAME_DOMAIN_PART`,
+  else the DN). `manage.py ldaptest <login>` / `run.sh ldaptest <login>` prints every step with hints.
 - Refuse to run with the default/empty `SECRET_KEY`: generate a random one and persist it
   (`instance/secret_key`, shared by all workers) with a loud warning.
 - Session cookie `HttpOnly`, `SameSite=Lax`, `Secure` when `SESSION_COOKIE_SECURE=true`.

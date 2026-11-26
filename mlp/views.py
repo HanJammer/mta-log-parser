@@ -171,12 +171,15 @@ async def api_login():
         return api.error('TOO_MANY_ATTEMPTS', 'Too many failed logins. Try again later.', 429,
                          headers={'Retry-After': str(wait)})
     row = None
+    ldap_name = None
     try:
         if auth.auth_mode() == 'local':
             row = await auth.authenticate_local(login, password)
             ok = row is not None
         else:
-            ok = await auth.authenticate_ldap(login, password)
+            # the account name from the directory: the same person may type sAMAccountName or userPrincipalName
+            ldap_name = await auth.authenticate_ldap(login, password)
+            ok = ldap_name is not None
     except auth.AuthError as e:
         return api.error(e.error_code, e.message, e.status)
 
@@ -186,7 +189,7 @@ async def api_login():
         return api.error('INVALID_CREDENTIALS', 'Invalid login or password.', 401)
 
     _throttle().success(ip, login)
-    login = row['id'] if row is not None else login
+    login = row['id'] if row is not None else (ldap_name or login)
     _start_session(login, row)
     log.info('Login of %r from %s', login, ip)
     return jsonify({'login': login})

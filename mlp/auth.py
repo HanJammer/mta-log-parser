@@ -148,6 +148,14 @@ async def authenticate_local(login: str, password: str) -> Optional[dict]:
 
 
 # --- LDAP --------------------------------------------------------------------------------------
+#
+# Flow per server of LDAP_CONNECT (tried in order; the next one only when a server cannot be reached):
+#   1. bind as the service account (LDAP_BIND_DN), 2. search LDAP_SEARCHBASE for the login in any of the
+#   LDAP_USERNAME_ATTR attributes, 3. bind as the one entry found, on the same server.
+# Every failure is logged with the step, the server, python-ldap's desc + info (AD puts its "data 52e"-style
+# sub-code and referral targets there) and a hint. Clients only get a generic error code.
+# Referrals are reported, never followed: following one would send the service password to a host named
+# by a server response.
 
 def _import_ldap():
     try:
@@ -158,17 +166,98 @@ def _import_ldap():
     return ldap
 
 
-def _ldap_err(e) -> str:
+def ldap_servers() -> List[str]:
+    """``LDAP_CONNECT``: one or more server URLs separated by spaces or commas, tried in this order."""
+    return [u for u in re.split(r'[\s,]+', settings.ldap_connect or '') if u]
+
+
+def ldap_username_attrs() -> List[str]:
+    """``LDAP_USERNAME_ATTR``: one or more attributes the login may match (``sAMAccountName,userPrincipalName``)."""
+    return [a for a in re.split(r'[\s,]+', settings.ldap_username_attr or '') if a] or ['sAMAccountName']
+
+
+def ldap_filter(login: str, escape) -> str:
+    """The search filter: ``LDAP_SEARCHFILTER`` applied to every username attribute, OR-ed."""
+    value = escape(login)
+    parts = []
+    for attr in ldap_username_attrs():
+        p = settings.ldap_searchfilter % (attr, value)
+        parts.append(p if p.startswith('(') else f'({p})')
+    return parts[0] if len(parts) == 1 else '(|' + ''.join(parts) + ')'
+
+
+def _info(e) -> dict:
+    """python-ldap puts ``{result, desc, info, matched, ...}`` in ``e.args[0]``."""
     try:
         if e.args and isinstance(e.args[0], dict):
-            return str(e.args[0].get('desc', e))
+            return e.args[0]
     except Exception:
         pass
-    return str(e)
+    return {}
 
 
-def _ldap_connection(ldap):
-    conn = ldap.initialize(settings.ldap_connect)
+def _ldap_err(e) -> str:
+    """``desc`` plus ``info`` of a python-ldap error, on one line."""
+    d = _info(e)
+    if not d:
+        return str(e) or type(e).__name__
+    desc = str(d.get('desc') or type(e).__name__)
+    info = str(d.get('info') or '').replace('\n', ' ').replace('\t', ' ').replace('\x00', '').strip()
+    return f'{desc} ({info})' if info else desc
+
+
+_REF_RE = re.compile(r"(ldaps?://[^\s'\"]+)|ref \d+: '([^']+)'", re.IGNORECASE)
+
+
+def _referral_target(e) -> str:
+    m = _REF_RE.search(str(_info(e).get('info') or ''))
+    return (m.group(1) or m.group(2)) if m else ''
+
+
+def _ldap_hint(ldap, e, step: str, url: str) -> str:
+    """What to check, for the failures that can be recognised. Empty if nothing specific."""
+    def isa(name):
+        cls = getattr(ldap, name, None)
+        return isinstance(cls, type) and isinstance(e, cls)
+
+    if isa('REFERRAL'):
+        target = _referral_target(e) or 'another server'
+        return (f'LDAP_SEARCHBASE is not held by {url}; it refers to {target}. Point LDAP_CONNECT at a domain '
+                f'controller of the domain that holds LDAP_SEARCHBASE, or - Active Directory forest - at a Global '
+                f'Catalog (ldaps://<dc>:3269, ldap://<dc>:3268). Referrals are not followed.')
+    if isa('NO_SUCH_OBJECT'):
+        return (f'LDAP_SEARCHBASE does not exist on {url}, or the service account may not read it. '
+                f'Check the DN and the account\'s permissions.')
+    if isa('SERVER_DOWN') or isa('CONNECT_ERROR') or isa('TIMEOUT'):
+        tls = ' For ldaps:// also check that the server certificate is trusted (see the CA lines in build/Dockerfile) ' \
+              'and issued for this host name.' if url.lower().startswith('ldaps') else ''
+        return f'Check the host name, port and firewall.{tls}'
+    if isa('INVALID_CREDENTIALS') and step == 'service bind':
+        return ('Check LDAP_BIND_DN and LDAP_BIND_DN_PWD (Active Directory: "data 52e" = wrong password, '
+                '"data 525" = no such user, "data 533" = disabled, "data 532"/"data 773" = password expired / '
+                'must change, "data 775" = locked).')
+    if isa('INVALID_DN_SYNTAX') and step.startswith('user bind') and settings.ldap_username_domain_part:
+        return ('LDAP_USERNAME_DOMAIN_PART makes the user bind as login@domain, which only Active Directory '
+                'accepts; leave it empty to bind with the DN of the entry found.')
+    if isa('FILTER_ERROR'):
+        return 'LDAP_SEARCHFILTER / LDAP_USERNAME_ATTR give an invalid filter.'
+    if isa('STRONG_AUTH_REQUIRED') or isa('CONFIDENTIALITY_REQUIRED'):
+        return 'The server requires an encrypted connection: use ldaps:// in LDAP_CONNECT.'
+    return ''
+
+
+def _log_ldap_failure(ldap, e, step: str, url: str, level=logging.ERROR, extra: str = ''):
+    hint = _ldap_hint(ldap, e, step, url)
+    log.log(level, 'LDAP %s failed on %s%s: %s%s', step, url, extra, _ldap_err(e), f' - {hint}' if hint else '')
+
+
+def _unreachable_errors(ldap) -> tuple:
+    return tuple(c for c in (getattr(ldap, n, None) for n in ('SERVER_DOWN', 'CONNECT_ERROR', 'TIMEOUT'))
+                 if isinstance(c, type)) or (type('NoSuchError', (Exception,), {}),)
+
+
+def _ldap_connection(ldap, url: str):
+    conn = ldap.initialize(url)
     conn.protocol_version = settings.ldap_version
     conn.set_option(ldap.OPT_REFERRALS, 0)
     conn.set_option(ldap.OPT_NETWORK_TIMEOUT, settings.ldap_timeout)
@@ -176,58 +265,185 @@ def _ldap_connection(ldap):
     return conn
 
 
-def _ldap_authenticate_sync(login: str, password: str) -> bool:
+def _unbind(conn):
+    try:
+        conn.unbind_s()
+    except Exception:
+        pass
+
+
+def _first_value(attrs: dict, name: str) -> str:
+    for k, v in (attrs or {}).items():
+        if k.lower() == name.lower() and v:
+            first = v[0]
+            return first.decode('utf-8', 'replace') if isinstance(first, bytes) else str(first)
+    return ''
+
+
+def _user_bind_name(login: str, user_dn: str, attrs: dict) -> str:
     """
-    Blocking LDAP check: bind as the service account, search for the user with an escaped filter,
-    then bind as the user. Returns True on success, False on bad credentials / unknown user.
+    Who to bind as: ``login@LDAP_USERNAME_DOMAIN_PART`` for a plain login (1.x behaviour); for a login that
+    already has a domain (userPrincipalName) the entry's userPrincipalName, else its DN.
+    """
+    if '@' in login:
+        return _first_value(attrs, 'userPrincipalName') or user_dn
+    if settings.ldap_username_domain_part:
+        return f'{login}@{settings.ldap_username_domain_part}'
+    return user_dn
+
+
+def _ldap_authenticate_sync(login: str, password: str) -> Optional[str]:
+    """
+    Blocking LDAP check. Returns the account name to use for the session (the value of the first
+    LDAP_USERNAME_ATTR, e.g. the sAMAccountName also when the user typed the userPrincipalName), or None for
+    bad credentials / unknown user. Raises AuthError when LDAP itself fails.
     """
     ldap = _import_ldap()
-    escaped = ldap.filter.escape_filter_chars(login)
-    criteria = settings.ldap_searchfilter % (settings.ldap_username_attr, escaped)
+    servers = ldap_servers()
+    unreachable = _unreachable_errors(ldap)
+    criteria = ldap_filter(login, ldap.filter.escape_filter_chars)
+    attrs = ldap_username_attrs()
+    if 'userPrincipalName' not in attrs:
+        attrs = attrs + ['userPrincipalName']
 
-    conn = _ldap_connection(ldap)
-    try:
-        conn.simple_bind_s(settings.ldap_bind_dn, settings.ldap_bind_dn_pwd)
-        result = conn.search_s(settings.ldap_searchbase, ldap.SCOPE_SUBTREE, criteria, [settings.ldap_username_attr])
-    except ldap.INVALID_CREDENTIALS:
-        log.error('LDAP: the service account (LDAP_BIND_DN) credentials are incorrect.')
-        raise AuthError('LDAP_BIND_ERROR', 'LDAP service account bind failed.', 500)
-    except ldap.LDAPError as e:
-        log.error('LDAP search failed: %s', _ldap_err(e))
-        raise AuthError('LDAP_ERROR', 'LDAP server error.', 502)
-    finally:
+    for i, url in enumerate(servers):
+        failover = ' (trying the next server)' if i + 1 < len(servers) else ''
+        conn = _ldap_connection(ldap, url)
         try:
-            conn.unbind_s()
-        except Exception:
-            pass
+            try:
+                conn.simple_bind_s(settings.ldap_bind_dn, settings.ldap_bind_dn_pwd)
+            except unreachable as e:
+                _log_ldap_failure(ldap, e, 'service bind', url, logging.WARNING, failover)
+                continue
+            except ldap.LDAPError as e:
+                _log_ldap_failure(ldap, e, 'service bind', url)
+                if isinstance(e, ldap.INVALID_CREDENTIALS):
+                    raise AuthError('LDAP_BIND_ERROR', 'LDAP service account bind failed.', 500)
+                raise AuthError('LDAP_ERROR', 'LDAP server error.', 502)
+            try:
+                result = conn.search_s(settings.ldap_searchbase, ldap.SCOPE_SUBTREE, criteria, attrs)
+            except unreachable as e:
+                _log_ldap_failure(ldap, e, 'search', url, logging.WARNING, failover)
+                continue
+            except ldap.LDAPError as e:
+                _log_ldap_failure(ldap, e, 'search', url, extra=f' (base {settings.ldap_searchbase!r}, filter {criteria})')
+                raise AuthError('LDAP_ERROR', 'LDAP server error.', 502)
+        finally:
+            _unbind(conn)
 
-    # Referrals come back with dn None; exactly one real entry must match.
-    entries = [(dn, attrs) for dn, attrs in (result or []) if dn]
-    if len(entries) != 1:
-        if len(entries) > 1:
-            log.warning('LDAP: search for %r returned %d entries - refusing login.', login, len(entries))
-        return False
+        # Search continuation references come back with dn None; exactly one real entry must match.
+        entries = [(dn, a) for dn, a in (result or []) if dn]
+        if len(entries) != 1:
+            if entries:
+                log.warning('LDAP: search for %r on %s returned %d entries - refusing login.', login, url, len(entries))
+            else:
+                log.info('LDAP: no entry for %r under %r on %s.', login, settings.ldap_searchbase, url)
+            return None
 
-    user_dn = entries[0][0]
-    bind_name = f'{login}@{settings.ldap_username_domain_part}' if settings.ldap_username_domain_part else user_dn
-    uconn = _ldap_connection(ldap)
-    try:
-        uconn.simple_bind_s(bind_name, password)
-        return True
-    except ldap.INVALID_CREDENTIALS:
-        return False
-    except ldap.LDAPError as e:
-        log.error('LDAP user bind failed: %s', _ldap_err(e))
-        raise AuthError('LDAP_ERROR', 'LDAP server error.', 502)
-    finally:
+        user_dn, user_attrs = entries[0]
+        bind_name = _user_bind_name(login, user_dn, user_attrs)
+        uconn = _ldap_connection(ldap, url)
         try:
-            uconn.unbind_s()
-        except Exception:
-            pass
+            uconn.simple_bind_s(bind_name, password)
+        except ldap.INVALID_CREDENTIALS as e:
+            # AD tells wrong password / expired / locked apart in "data ...": useful for the admin, not for the client
+            log.info('LDAP: bind as %r on %s rejected: %s', bind_name, url, _ldap_err(e))
+            return None
+        except ldap.LDAPError as e:
+            _log_ldap_failure(ldap, e, f'user bind as {bind_name!r}', url)
+            raise AuthError('LDAP_ERROR', 'LDAP server error.', 502)
+        finally:
+            _unbind(uconn)
+        return _first_value(user_attrs, ldap_username_attrs()[0]) or login
+
+    log.error('LDAP: none of the LDAP_CONNECT servers could be reached (%s).', ', '.join(servers) or 'none configured')
+    raise AuthError('LDAP_UNREACHABLE', 'The LDAP server is not reachable.', 503)
 
 
-async def authenticate_ldap(login: str, password: str) -> bool:
+async def authenticate_ldap(login: str, password: str) -> Optional[str]:
+    """The account name for the session, or None. See :func:`_ldap_authenticate_sync`."""
     # An empty password would make simple_bind_s an anonymous (unauthenticated) bind that "succeeds".
     if not password or not login or not LOGIN_RE.match(login):
-        return False
+        return None
     return await asyncio.to_thread(_ldap_authenticate_sync, login, password)
+
+
+# --- LDAP diagnostics (manage.py ldaptest) ----------------------------------------------------
+
+def ldap_diagnose(login: str, password: str = '', out=print) -> bool:
+    """
+    Walk through the LDAP login of ``login`` on every configured server and print each step with the raw
+    error and a hint. Never prints passwords. Returns True if the whole check (incl. the user bind, when a
+    password is given) passed on some server.
+    """
+    try:
+        ldap = _import_ldap()
+    except AuthError as e:
+        out(f'FAIL  {e.message}')
+        return False
+    servers = ldap_servers()
+    criteria = ldap_filter(login, ldap.filter.escape_filter_chars)
+    attrs = ldap_username_attrs()
+    out(f'Servers (LDAP_CONNECT): {", ".join(servers) or "-- none --"}')
+    out(f'Service account (LDAP_BIND_DN): {settings.ldap_bind_dn or "-- empty --"} '
+        f'(password {"set" if settings.ldap_bind_dn_pwd else "EMPTY"})')
+    out(f'Search base (LDAP_SEARCHBASE): {settings.ldap_searchbase or "-- empty --"}')
+    out(f'Filter: {criteria}')
+    out(f'LDAP_USERNAME_DOMAIN_PART: {settings.ldap_username_domain_part or "-- empty --"}, '
+        f'LDAP_VERSION: {settings.ldap_version}, LDAP_TIMEOUT: {settings.ldap_timeout}s')
+    if not servers:
+        return False
+
+    def fail(e, step, url):
+        out(f'  FAIL  {step}: {_ldap_err(e)}')
+        hint = _ldap_hint(ldap, e, step, url)
+        if hint:
+            out(f'        hint: {hint}')
+
+    ok_any = False
+    for url in servers:
+        out(f'\n{url}')
+        conn = _ldap_connection(ldap, url)
+        try:
+            try:
+                conn.simple_bind_s(settings.ldap_bind_dn, settings.ldap_bind_dn_pwd)
+                out('  ok    service bind')
+            except ldap.LDAPError as e:
+                fail(e, 'service bind', url)
+                continue
+            try:
+                result = conn.search_s(settings.ldap_searchbase, ldap.SCOPE_SUBTREE, criteria,
+                                       attrs + (['userPrincipalName'] if 'userPrincipalName' not in attrs else []))
+            except ldap.LDAPError as e:
+                fail(e, 'search', url)
+                continue
+        finally:
+            _unbind(conn)
+        entries = [(dn, a) for dn, a in (result or []) if dn]
+        refs = [r for dn, r in (result or []) if not dn]
+        out(f'  ok    search: {len(entries)} entr{"y" if len(entries) == 1 else "ies"}'
+            + (f', {len(refs)} search reference(s) not followed' if refs else ''))
+        for dn, a in entries[:5]:
+            shown = ', '.join(f'{k}={_first_value(a, k)}' for k in a)
+            out(f'        {dn}' + (f'  [{shown}]' if shown else ''))
+        if len(entries) != 1:
+            out('  FAIL  exactly one entry must match the login' if entries else
+                '  FAIL  the login was not found: check LDAP_SEARCHBASE, LDAP_USERNAME_ATTR and LDAP_SEARCHFILTER')
+            continue
+        user_dn, user_attrs = entries[0]
+        bind_name = _user_bind_name(login, user_dn, user_attrs)
+        session_name = _first_value(user_attrs, attrs[0]) or login
+        if not password:
+            out(f'  skip  user bind as {bind_name!r} (no password given); session login would be {session_name!r}')
+            ok_any = True
+            continue
+        uconn = _ldap_connection(ldap, url)
+        try:
+            uconn.simple_bind_s(bind_name, password)
+            out(f'  ok    user bind as {bind_name!r}; session login: {session_name!r}')
+            ok_any = True
+        except ldap.LDAPError as e:
+            fail(e, f'user bind as {bind_name!r}', url)
+        finally:
+            _unbind(uconn)
+    return ok_any
