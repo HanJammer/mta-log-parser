@@ -412,6 +412,34 @@ def parse_postfix(mline: str, program: Optional[str] = None) -> dict:
     return lm
 
 
+# smtpd: "warning: unknown[192.0.2.1]: SASL LOGIN authentication failed: UGFzc3dvcmQ6, sasl_username=jdoe"
+# (sasl_username only since postfix 3.x; it is whatever the client sent)
+postf_sasl_failed = re.compile(
+    r'^warning: ([^\s\[\]]+)\[([^\]\s]+)\](?::\d+)?: SASL ([A-Za-z0-9_-]+) authentication failed:?'
+    r'\s?(.*?)(?:, sasl_username=(.*))?$')
+SASL_USERNAME_MAX = 256
+
+
+def parse_sasl_failure(mline: str) -> Optional[dict]:
+    """
+    A failed SASL login logged by smtpd (no queue id) -> fields of a ``reject`` record, or None.
+    Only the start of the smtpd warning is trusted, so text sent by a client cannot forge one elsewhere.
+    """
+    if not mline.startswith('warning: ') or 'authentication failed' not in mline:
+        return None
+    m = postf_sasl_failed.match(mline)
+    if m is None:
+        return None
+    host, ip, method, reason, user = m.groups()
+    reason = (reason or '').strip()
+    return dict(
+        client=dict(host=host, ip=ip),
+        sasl_method=method,
+        sasl_username=(user or '').strip()[:SASL_USERNAME_MAX],
+        status=dict(code='reject', message=f'SASL {method} authentication failed' + (f': {reason}' if reason else '')),
+    )
+
+
 def parse_opendkim(mline: str) -> Optional[dict]:
     """``DKIM-Signature field added (s=default, d=example.com)`` -> ``{domain, selector}``"""
     if not mline.startswith('DKIM-Signature'):

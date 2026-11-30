@@ -33,7 +33,7 @@ Existing fields stay (old UI-independent consumers and stats code rely on them).
 | `mail_to` | str | legacy: single address, or JSON-encoded list (strings or `{mail_to, mail_to_alias}`) when status is `multiple`. Keep as is. |
 | `mail_to_alias` | dict | legacy |
 | `recipients` | list | **new**. One entry per recipient, latest delivery attempt wins: `{to, orig_to, status: {code, message}, relay: {host, ip, port}, dsn, delay, delays, timestamp, hidden}`. `hidden: true` marks recipients matching `HIDDEN_RECIPIENTS` (addresses or shell patterns, e.g. an `always_bcc` archive copy): they are left out of `mail_to`, `multiple`, `status` and `relay` unless the message has no other recipient; a failed hidden delivery is appended to `status.message` as `[hidden recipient <addr>: <code>]`. |
-| `subject`, `size` (KiB), `message_id` | | |
+| `subject`, `size` (KiB), `message_id` | | `subject` from a `header_checks` WARN line, RFC 2047 decoded. Postfix logs a folded header's line break as `?` (`"\n "` → `? `, `"\n\t"` → `??`) and cuts the header after ~200 characters: the `?` right after an encoded word is dropped, a cut-off encoded word is decoded as far as it is complete and `…` is appended (2.3). |
 | `status` | `{code, message}` | code ∈ `sent, reject, deferred, bounced, multiple, unknown`. **Changed**: when `recipients` exist the code is the *worst* recipient delivery (bounced > reject > deferred > sent) and the message starts with `N recipients: …`; `multiple` only appears on legacy documents or with `LEGACY_MULTIPLE_STATUS=true`. |
 | `multiple` | bool | **new**. More than one distinct recipient. |
 | `relay` | `{host, ip, port}` | relay of the representative delivery: the worst one if a delivery failed, else the last *network* delivery (LMTP/local hand-offs such as an archive copy are skipped when a network relay exists). For postfix also `relay=none` → `{host: "none"}`. |
@@ -58,6 +58,7 @@ Indexes: existing ones + `host`.
   (`Oct 26 06:28:47`) are parsed with a regex/`fromisoformat`; `datefinder` is only the fallback.
 - Saving: batched `insert(..., conflict="update")` in chunks instead of get + update per message.
 - Errors: no unbounded recursive retry; the lock file is always removed (`try/finally`).
+- Failed SASL logins (2.3, `IMPORT_SASL_FAILURES`, default on): the smtpd line `warning: <host>[<ip>]: SASL <method> authentication failed: <reason>[, sasl_username=<user>]` has no queue id; it becomes a record like a NOQUEUE reject - synthetic `queue_id` (hash of host, time and line, stable across imports), `status` `reject` with the message `SASL <method> authentication failed: <reason>`, `client`, `sasl_method`, `sasl_username` (capped at 256 characters), `service`, `tls`, no sender or recipients. Only accepted from `*smtpd` programs and at the start of the warning.
 
 ## HTTP API (JSON)
 

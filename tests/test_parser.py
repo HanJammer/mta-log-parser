@@ -443,6 +443,105 @@ def test_decodev2():
     assert mlp_main._decode_legacy('=?UTF-8?B?w7PFgg?=').startswith('ół')
 
 
+# Subject lines exactly as Postfix 3.7 logs them (header_checks WARN), checked in a test container: a folded
+# header's newline is logged as "?" ("\n " -> "? ", "\n\t" -> "??") and the header is cut after ~200 characters.
+@pytest.mark.parametrize('logged, expected', [
+    ('=?UTF-8?Q?Zosta=C5=82_do_Ciebie_prze?=? =?UTF-8?Q?kazany_dokument?=', 'Został do Ciebie przekazany dokument'),
+    ('=?UTF-8?Q?Wej=C5=9Bcie_przy_Se?=??=?UTF-8?Q?rwerowni?=', 'Wejście przy Serwerowni'),
+    # a multi-byte character split across two encoded words
+    ('=?UTF-8?Q?prze=C5?=? =?UTF-8?Q?=BCyj?=', 'przeżyj'),
+    ('=?UTF-8?B?w7PFgg==?=? =?UTF-8?B?xJk=?=', 'ółę'),
+    # folded between an encoded word and plain text
+    ('=?UTF-8?Q?Zam=C3=B3wienie?=? nr 5', 'Zamówienie nr 5'),
+    # cut off by Postfix: the complete part, without a half character, and an ellipsis
+    ('=?UTF-8?Q?Za=C5=BC=C3=B3=C5', 'Zażó\u2026'),
+    ('=?UTF-8?Q?Za=C5=BC=C3=B3=C', 'Zażó\u2026'),
+    ('=?UTF-8?Q?Wej=C5=9Bcie?=??=?UTF-8?B?IHNlcndlcm93bmkgxZvF', 'Wejście serwerowni ś\u2026'),
+    ('Re: =?UTF-8?B?', 'Re:\u2026'),
+    # a real question mark in plain text is left alone
+    ('Re: lunch? tomorrow', 'Re: lunch? tomorrow'),
+    ('Pytanie? =?UTF-8?Q?Odpowied=C5=BA?=', 'Pytanie? Odpowiedź'),
+])
+def test_decodev2_postfix_logged_subjects(logged, expected):
+    assert decodev2(logged) == expected
+
+
+def test_folded_subject_end_to_end():
+    line = ('2026-10-27T10:00:00+00:00 mx1 postfix/cleanup[100]: 1F2E3D4C5B6: warning: header Subject: '
+            '=?UTF-8?Q?Wej=C5=9Bcie_przy_Se?=??=?UTF-8?Q?rwerowni?= from local; from=<a@example.com> to=<b@example.com>')
+    imp = LogImporter()
+    imp.feed_line(line)
+    docs = build_documents(imp.result())
+    assert docs[0]['subject'] == 'Wejście przy Serwerowni'
+
+
+# Failed SASL logins (smtpd warnings without a queue id)
+
+_SASL_LINES = [
+    '2026-10-27T12:54:30.100000+00:00 mx08 postfix/submission/smtpd[4242]: connect from unknown[192.0.2.77]',
+    '2026-10-27T12:54:30.200000+00:00 mx08 postfix/submission/smtpd[4242]: Anonymous TLS connection established from '
+    'unknown[192.0.2.77]: TLSv1.3 with cipher TLS_AES_256_GCM_SHA384 (256/256 bits)',
+    '2026-10-27T12:54:32.173483+00:00 mx08 postfix/submission/smtpd[4242]: warning: unknown[192.0.2.77]: SASL PLAIN '
+    'authentication failed: (reason unavailable), sasl_username=test.user@example.com',
+    '2026-10-27T12:55:01.000000+00:00 mx08 postfix/smtpd[5151]: warning: scanner.example.net[203.0.113.9]: SASL LOGIN '
+    'authentication failed: UGFzc3dvcmQ6',
+]
+
+
+def _sasl_docs(lines):
+    imp = LogImporter()
+    for line in lines:
+        imp.feed_line(line)
+    return build_documents(imp.result())
+
+
+def test_sasl_failure_becomes_a_reject_record():
+    docs = sorted(_sasl_docs(_SASL_LINES), key=lambda d: d['timestamp'])
+    assert len(docs) == 2
+    d = docs[0]
+    assert d['host'] == 'mx08' and d['id'] == f"mx08:{d['queue_id']}" and len(d['queue_id']) == 11
+    assert d['status'] == {'code': 'reject', 'message': 'SASL PLAIN authentication failed: (reason unavailable)'}
+    assert d['client'] == {'host': 'unknown', 'ip': '192.0.2.77'}
+    assert d['sasl_method'] == 'PLAIN' and d['sasl_username'] == 'test.user@example.com'
+    assert d['service'] == 'submission' and d['tls'] is True
+    assert d['mail_from'] == '' and d['mail_to'] == '' and d['recipients'] == []
+    assert d['timestamp'] == datetime(2026, 10, 27, 12, 54, 32, 173483, tzinfo=UTC)
+    assert [l['message'] for l in d['lines']] == [_SASL_LINES[2].split(': ', 1)[1]]
+    # older postfix: no sasl_username
+    d = docs[1]
+    assert d['sasl_method'] == 'LOGIN' and d['sasl_username'] == '' and d['service'] == 'smtpd' and d['tls'] is False
+    assert d['status']['message'] == 'SASL LOGIN authentication failed: UGFzc3dvcmQ6'
+    # the same lines imported again (cron) give the same ids
+    assert {x['id'] for x in _sasl_docs(_SASL_LINES)} == {x['id'] for x in docs}
+
+
+def test_sasl_failure_cannot_be_forged():
+    forged = [
+        # a subject that contains the phrase (cleanup, not smtpd)
+        '2026-10-27T12:00:00+00:00 mx08 postfix/cleanup[1]: 2A3B4C5D6E7: warning: header Subject: warning: '
+        'unknown[192.0.2.1]: SASL PLAIN authentication failed: x, sasl_username=boss@example.com from local',
+        # another program's warning
+        '2026-10-27T12:00:01+00:00 mx08 postfix/smtp[2]: warning: unknown[192.0.2.1]: SASL PLAIN authentication failed: x',
+        # not at the start of the smtpd warning
+        '2026-10-27T12:00:02+00:00 mx08 postfix/smtpd[3]: warning: hostname x.example does not resolve; '
+        'unknown[192.0.2.1]: SASL PLAIN authentication failed: x',
+    ]
+    docs = _sasl_docs(forged)
+    assert len(docs) == 1 and docs[0]['queue_id'] == '2A3B4C5D6E7'     # only the cleanup line's own message
+    assert not any(d['status']['message'].startswith('SASL') or d.get('sasl_username') for d in docs)
+
+
+def test_sasl_failures_can_be_turned_off(monkeypatch):
+    monkeypatch.setattr(settings, 'import_sasl_failures', False)
+    assert _sasl_docs(_SASL_LINES) == []
+
+
+def test_sasl_username_is_capped():
+    from mlp.parser import parse_sasl_failure
+    lm = parse_sasl_failure('warning: unknown[192.0.2.1]: SASL PLAIN authentication failed: x, sasl_username=' + 'a' * 5000)
+    assert len(lm['sasl_username']) == 256
+
+
 def test_housekeeping_days_disabled(monkeypatch):
     assert mlp_main._housekeeping_days('') is None
     assert mlp_main._housekeeping_days(0) is None

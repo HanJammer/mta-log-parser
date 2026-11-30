@@ -37,6 +37,9 @@ React. This is a fork of the abandoned [Privex postfix log parser](https://githu
   one and +N, see Settings); status chips, server picker, time presets; message drawer with all metadata,
   the recipients table and the raw log lines; statistics per server, top senders / recipients / relays and a
   timeline; dark and light themes; English, Polish and Russian.
+- **Failed SASL logins** (2.3): `SASL ... authentication failed` warnings of smtpd show up as *Rejected* records
+  with the client, the SASL method and user name (status message `SASL PLAIN authentication failed: ...`), so
+  password guessing on the submission port is visible; `IMPORT_SASL_FAILURES=false` turns this off.
 - **Excel export** of the visible columns — current page or all matching rows — with an optional second sheet
   listing every recipient delivery.
 - **Security hardening** (see [Security](#security)) and a faster importer (batched writes, no `datefinder` for
@@ -60,7 +63,7 @@ filter in the API (`/api/emails?<field>=text`, `<field>__not=text`, `<field>__eq
 | Server | `host` | `mx01` |
 | Queue ID | `queue_id` | `25CF61E7BCF` |
 | Sender, recipient(s) | `mail_from`, `mail_to` | `dms@example.com` (SRS senders decoded, the SRS address is in `srs_from`) |
-| Subject, Message-ID, size | `subject`, `message_id`, `size` | needs `header_checks` with `WARN` for the subject |
+| Subject, Message-ID, size | `subject`, `message_id`, `size` | needs `header_checks` with `WARN` for the subject; Postfix logs only the first ~200 characters of a header (a cut subject ends with …) |
 | Status, status message | `status.code`, `status.message` | `sent`, `deferred`, `bounced`, `reject`, `unknown` |
 | Relay | `relay` | `example-com.mail.protection.outlook.com [52.101.91.156]:25` |
 | Client | `client` | `unknown [192.0.2.50]` |
@@ -129,7 +132,7 @@ Docker notes:
    now have at least 8 characters for new accounts.
 4. The old web UI (`/emails`, `/auth`, form logins) is gone; bookmarks to `/emails?...` open the new UI.
 5. New settings — all optional — are documented in [example.env](example.env): `MAIL_HOST_NAME`,
-   `LEGACY_MULTIPLE_STATUS`, `HIDDEN_RECIPIENTS`, `DECODE_SRS`, `IMPORT_BATCH_SIZE`, `LOCK_FILE`, `SESSION_COOKIE_SECURE`, `SESSION_LIFETIME_HOURS`,
+   `LEGACY_MULTIPLE_STATUS`, `HIDDEN_RECIPIENTS`, `DECODE_SRS`, `IMPORT_SASL_FAILURES`, `IMPORT_BATCH_SIZE`, `LOCK_FILE`, `SESSION_COOKIE_SECURE`, `SESSION_LIFETIME_HOURS`,
    `LOGIN_MAX_FAILURES*`, `RETHINK_USER`/`RETHINK_PASSWORD`, `QUERY_TIMEOUT`, `LDAP_TIMEOUT`, `MAIL_LOG_GID`; LDAP_CONNECT / LDAP_USERNAME_ATTR accept lists since 2.2.
 
 ## Security

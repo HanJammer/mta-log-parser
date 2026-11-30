@@ -12,6 +12,10 @@ Unreleased VER.
 - provide variables in .env for user defined parser regexps override
 - parse log file from the new lines since last parsing
 
+Ver. 2.3.0
+- ~~NEW: failed SASL logins of smtpd are imported as rejected records with the client and the SASL user (`IMPORT_SASL_FAILURES`)~~
+- ~~BUG: subjects folded over several header lines showed "?" between the parts (Postfix logs the line break as "?"); a subject cut off by Postfix showed the raw encoded text~~
+
 Ver. 2.2.0
 - ~~NEW: LDAP - several servers in `LDAP_CONNECT` (failover when a server cannot be reached); login by any of several attributes (`LDAP_USERNAME_ATTR=sAMAccountName,userPrincipalName`); a login with @ is no longer bound as `user@domain@domain`~~
 - ~~NEW: LDAP errors are logged with the step, the server, the server's own message (AD sub-codes, referral target, TLS errors) and a hint; `run.sh ldaptest <login>` checks the configuration step by step; the login page names the kind of LDAP failure~~

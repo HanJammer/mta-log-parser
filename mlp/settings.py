@@ -101,6 +101,9 @@ Recipients the server adds to (nearly) every message, e.g. an ``always_bcc`` arc
 other recipient.
 """
 
+import_sasl_failures = env_bool('IMPORT_SASL_FAILURES', True)
+"""Import failed SASL logins of smtpd (no queue id) as ``reject`` records with the client and the SASL user name"""
+
 decode_srs = env_bool('DECODE_SRS', True)
 """Show the original sender of SRS-rewritten envelope senders (``SRS0=...``) in ``mail_from``; the rewritten address is kept in ``srs_from``"""
 

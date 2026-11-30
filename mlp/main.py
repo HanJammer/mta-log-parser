@@ -17,6 +17,7 @@ Copyright::
 Log importer: reads the configured log files, groups lines into messages and saves them into RethinkDB.
 """
 import base64
+import codecs
 import fnmatch
 from email.header import decode_header, make_header
 import glob
@@ -38,14 +39,14 @@ from mlp import settings
 from mlp.core import close_rethink, get_rethink
 from mlp.objects import PostfixLog, PostfixMessage
 from mlp.parser import (
-    TimestampParser, parse_message, parse_opendkim, service_from_program, split_syslog, tls_established,
+    TimestampParser, parse_message, parse_opendkim, parse_sasl_failure, service_from_program, split_syslog, tls_established,
 )
 
 log = logging.getLogger(__name__)
 
 # !!! change version upon update !!!
 global VERSION
-VERSION = "2.2.0"
+VERSION = "2.3.0"
 
 lockfile = settings.lock_file
 """Absolute path of the lock file that exists while the importer runs (read by the web UI)"""
@@ -268,6 +269,8 @@ class LogImporter:
             m = _postf_qid.match(rest)
             if m is None:
                 if not is_dkim:
+                    if rest.startswith('warning: ') and self._sasl_failure(host, program, pid, dtime, line, rest):
+                        return
                     self._track_tls(host, program, pid, rest)
                 return
             qid, msg = m.groups()
@@ -315,6 +318,30 @@ class LogImporter:
         if not noqueue:
             self._legacy_multiple(key, message, msg)
         message.lines.append(PostfixLog(timestamp=dtime, queue_id=qid, message=msg))
+
+    def _sasl_failure(self, host, program, pid, dtime, line: str, rest: str) -> bool:
+        """A failed SASL login (smtpd warning without a queue id) becomes a ``reject`` record. True if handled."""
+        if not settings.import_sasl_failures or not program or not program.endswith('smtpd'):
+            return False
+        lm = parse_sasl_failure(rest)
+        if lm is None:
+            return False
+        if dtime is None:
+            self._no_timestamp(line)
+            return True
+        # same synthetic id on every import of the same line (like NOQUEUE rejects)
+        qid = hashlib.md5(((host or '') + str(dtime) + rest).encode('utf-8')).hexdigest().upper()[0:11]
+        key = f'{host}:{qid}' if host else qid
+        message = self.messages.get(key)
+        if message is None:
+            message = self.messages[key] = PostfixMessage(timestamp=dtime, queue_id=qid, host=host or '')
+            message.merge(lm)
+            message.service = service_from_program(program)
+            if pid is not None:
+                tls_peer = self._tls.get((host, program, pid))
+                message.tls = tls_peer is not None and tls_peer == lm['client']['ip']
+        message.lines.append(PostfixLog(timestamp=dtime, queue_id=qid, message=rest))
+        return True
 
     def _track_tls(self, host, program, pid, rest: str):
         if pid is None:
@@ -448,18 +475,48 @@ async def import_log(logfile: Union[str, Iterable[str]], **kwargs) -> dict:
 pat2 = re.compile(r'(([^=]*)=\?([^\?]*)\?([BbQq])\?([^\?]*)([^=]*))', re.IGNORECASE)
 
 
+# Postfix logs a folded header's line break as "?" (newline + space -> "? ", newline + tab -> "??"); between two
+# encoded words that junk would show up in the subject ("prze ? kazany").
+_FOLD_RE = re.compile(r'(\?=)\?[? ]')
+# Postfix logs at most about 200 characters of a header, so the last encoded word may be cut off.
+_TRUNCATED_RE = re.compile(r'=\?([^?\s]+)\?([BbQq])\?([^?\s]*)$')
+
+
 def decodev2(a):
-    """Decode RFC 2047 encoded words in a subject (``=?UTF-8?B?...?=``)."""
+    """Decode RFC 2047 encoded words in a subject (``=?UTF-8?B?...?=``) as Postfix logs it."""
     if not a or '=?' not in a:
         return a
+    a = _FOLD_RE.sub(r'\1 ', a)
+    truncated = False
+    m = _TRUNCATED_RE.search(a)
+    if m is not None:
+        a = a[:m.start()] + _close_truncated_word(*m.groups())
+        truncated = True
     try:
-        return str(make_header(decode_header(a)))
+        out = str(make_header(decode_header(a)))
     except Exception:
-        # e.g. an unknown charset or an encoded word truncated by the MTA
+        # e.g. an unknown charset
         try:
-            return _decode_legacy(a)
+            out = _decode_legacy(a)
         except Exception:
             return a
+    return out.rstrip() + '\u2026' if truncated else out
+
+
+def _close_truncated_word(charset: str, enc: str, text: str) -> str:
+    """The complete part of an encoded word cut off by the MTA, as a well-formed encoded word (or '')."""
+    try:
+        if enc in 'Bb':
+            text = text[:len(text) // 4 * 4]
+            raw = base64.b64decode(text)
+        else:
+            raw = quopri.decodestring(re.sub(r'=[0-9A-Fa-f]?$', '', text).replace('_', ' ').encode('ascii'), header=True)
+        # drop a multi-byte character cut in half
+        complete = codecs.getincrementaldecoder(charset)(errors='strict').decode(raw, final=False)
+        raw = complete.encode(charset)
+    except Exception:
+        return ''
+    return f'=?{charset}?B?{base64.b64encode(raw).decode("ascii")}?=' if raw else ''
 
 
 def _decode_legacy(a):
