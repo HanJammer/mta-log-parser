@@ -6,6 +6,7 @@ import pytest
 
 from mlp import settings
 from mlp.queries import escape_re2
+from api.api_helpers import ts
 
 pytestmark = pytest.mark.asyncio
 
@@ -298,6 +299,34 @@ async def test_stats_top_recipients(authed):
     assert rows[0]['count'] == 2
     rows = await stats(authed, 'top_recipients=1&status.code__eq=multiple')
     assert {r['mail_to'] for r in rows} == {'dave@example.net', 'erin@example.com'}
+
+
+async def test_stats_skip_empty_senders_and_hidden_recipients(authed, db):
+    d, conn = db
+    base = {'timestamp': ts('2026-10-27T09:00:00+00:00'), 'first_attempt': ts('2026-10-27T09:00:00+00:00'),
+            'last_attempt': ts('2026-10-27T09:00:00+00:00'), 'host': 'mx08', 'lines': []}
+    await d.table('sent_mail').insert([
+        # failed SASL login: no sender, no recipients
+        dict(base, id='mx08:5A5A5A5A5A5', queue_id='5A5A5A5A5A5', mail_from='', mail_to='', recipients=[],
+             status={'code': 'reject', 'message': 'SASL LOGIN authentication failed: UGFzc3dvcmQ6'},
+             sasl_method='LOGIN', sasl_username='guess@example.com', client={'host': 'unknown', 'ip': '203.0.113.45'}),
+        # archive copy flagged hidden (HIDDEN_RECIPIENTS)
+        dict(base, id='mx08:6B6B6B6B6B6', queue_id='6B6B6B6B6B6', mail_from='alice@example.com',
+             mail_to='gina@example.org', status={'code': 'sent', 'message': ''},
+             recipients=[{'to': 'archive@archive.example.com', 'hidden': True, 'status': {'code': 'sent'},
+                          'relay': {'host': 'store.example.com', 'ip': 'private/dovecot-lmtp', 'port': ''}},
+                         {'to': 'gina@example.org', 'status': {'code': 'sent'},
+                          'relay': {'host': 'mx.example.org', 'ip': '192.0.2.10', 'port': 25}}]),
+    ]).run(conn)
+    senders = await stats(authed, 'top_senders=1')
+    assert '' not in {r['mail_from'] for r in senders}
+    assert {'mail_from': 'alice@example.com', 'count': 3} in senders
+    recipients = {r['mail_to']: r['count'] for r in await stats(authed, 'top_recipients=1')}
+    assert 'archive@archive.example.com' not in recipients and recipients['gina@example.org'] == 2
+    relays = {r['relay'] for r in await stats(authed, 'top_relays=1')}
+    assert not any('dovecot' in x for x in relays)
+    # the SASL failure still counts as rejected
+    assert await stats(authed, 'statuses=reject&host__eq=mx08') == {'reject': 2}
 
 
 async def test_stats_top_relays(authed):

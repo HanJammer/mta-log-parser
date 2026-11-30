@@ -265,7 +265,8 @@
     "filterRowToggle": "Show or hide the filter row under the column headers",
     "empty": "No messages match these filters",
     "emptyHint": "Widen the time range or remove a filter.",
-    "srsFrom": "Decoded from the SRS address {{value}}"
+    "srsFrom": "Decoded from the SRS address {{value}}",
+    "saslNoSender": "SASL login name: the attempt has no envelope sender"
   },
   "pager": {
     "label": "Pages",

@@ -14,6 +14,8 @@ Unreleased VER.
 
 Ver. 2.3.0
 - ~~NEW: failed SASL logins of smtpd are imported as rejected records with the client and the SASL user (`IMPORT_SASL_FAILURES`)~~
+- ~~GUI: a record without a sender shows its SASL login, a rejected record without a subject shows the reject reason~~
+- ~~BUG: top recipients and top relays counted hidden recipients (`HIDDEN_RECIPIENTS`); top senders listed an empty sender~~
 - ~~BUG: subjects folded over several header lines showed "?" between the parts (Postfix logs the line break as "?"); a subject cut off by Postfix showed the raw encoded text~~
 
 Ver. 2.2.0

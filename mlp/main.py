@@ -478,8 +478,10 @@ pat2 = re.compile(r'(([^=]*)=\?([^\?]*)\?([BbQq])\?([^\?]*)([^=]*))', re.IGNOREC
 # Postfix logs a folded header's line break as "?" (newline + space -> "? ", newline + tab -> "??"); between two
 # encoded words that junk would show up in the subject ("prze ? kazany").
 _FOLD_RE = re.compile(r'(\?=)\?[? ]')
-# Postfix logs at most about 200 characters of a header, so the last encoded word may be cut off.
-_TRUNCATED_RE = re.compile(r'=\?([^?\s]+)\?([BbQq])\?([^?\s]*)$')
+# Postfix logs at most about 200 characters of a header, so the last encoded word may be cut off anywhere:
+# in the charset, after the encoding letter, in the text or between the final "?" and "=".
+_CUT_WORD_RE = re.compile(r'=\?[A-Za-z0-9_.:*-]*(?:\?(?:[BbQq](?:\?[^?\s]*\??)?)?)?')
+_CUT_TEXT_RE = re.compile(r'=\?([^?\s]+)\?([BbQq])\?([^?\s]*)\??')
 
 
 def decodev2(a):
@@ -488,9 +490,10 @@ def decodev2(a):
         return a
     a = _FOLD_RE.sub(r'\1 ', a)
     truncated = False
-    m = _TRUNCATED_RE.search(a)
-    if m is not None:
-        a = a[:m.start()] + _close_truncated_word(*m.groups())
+    i = a.rfind('=?')
+    if _CUT_WORD_RE.fullmatch(a, i):
+        m = _CUT_TEXT_RE.fullmatch(a, i)
+        a = a[:i] + (_close_truncated_word(*m.groups()) if m is not None else '')
         truncated = True
     try:
         out = str(make_header(decode_header(a)))

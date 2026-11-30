@@ -458,6 +458,12 @@ def test_decodev2():
     ('=?UTF-8?Q?Za=C5=BC=C3=B3=C', 'Zażó\u2026'),
     ('=?UTF-8?Q?Wej=C5=9Bcie?=??=?UTF-8?B?IHNlcndlcm93bmkgxZvF', 'Wejście serwerowni ś\u2026'),
     ('Re: =?UTF-8?B?', 'Re:\u2026'),
+    # cut in the prefix or between the final "?" and "="
+    ('=?UTF-8?Q?Zam=C3=B3wienie?=? =?UTF-8?Q', 'Zam\u00f3wienie\u2026'),
+    ('=?UTF-8?Q?Zam=C3=B3wienie?=? =?UT', 'Zam\u00f3wienie\u2026'),
+    ('=?UTF-8?Q?Zam=C3=B3wienie?=? =?', 'Zam\u00f3wienie\u2026'),
+    ('=?UTF-8?Q?Zam=C3=B3wienie?', 'Zam\u00f3wienie\u2026'),
+    ('Faktura =?UTF-8?Q?Zam=C3=B3wienie?= nr 5', 'Faktura Zam\u00f3wienie nr 5'),
     # a real question mark in plain text is left alone
     ('Re: lunch? tomorrow', 'Re: lunch? tomorrow'),
     ('Pytanie? =?UTF-8?Q?Odpowied=C5=BA?=', 'Pytanie? Odpowiedź'),

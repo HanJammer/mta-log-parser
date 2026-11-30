@@ -54,6 +54,8 @@ async def top_senders(table, conn, flt: Filters, indexes, args) -> list:
     q, _ = apply_filters(table, flt, indexes)
     if excl:
         q = q.filter(lambda row: r.expr(excl).contains(_s(row['mail_from'])).not_())
+    # no sender: bounces (from=<>) and failed SASL logins - not a sender to rank
+    q = q.filter(lambda row: _s(row['mail_from']).ne(''))
     res = await run(q.group(lambda row: _s(row['mail_from'])).count().ungroup()
                     .order_by(r.desc('reduction'), 'group').limit(_top_n(args)), conn)
     return [{'mail_from': x['group'], 'count': x['reduction']} for x in res]
@@ -78,6 +80,13 @@ def _legacy_recipients(mail_to: str) -> List[str]:
     return out
 
 
+def _counted_recipients(row):
+    """``recipients`` without the ones flagged ``hidden`` (HIDDEN_RECIPIENTS), unless nothing else is left."""
+    rc = _arr(row['recipients'])
+    visible = rc.filter(lambda x: x['hidden'].default(False).ne(True))
+    return r.branch(visible.count().gt(0), visible, rc)
+
+
 async def top_recipients(table, conn, flt: Filters, indexes, args) -> list:
     excl = set(_excludes(args, 'filtered_top_recipients_excluded', settings.exclude_from_top_recipients))
     q, _ = apply_filters(table, flt, indexes)
@@ -90,7 +99,7 @@ async def top_recipients(table, conn, flt: Filters, indexes, args) -> list:
 
     def per_doc(row):
         return r.branch(
-            has_rc(row), _arr(row['recipients']).map(lambda x: _s(x['to'])).distinct(),
+            has_rc(row), _counted_recipients(row).map(lambda x: _s(x['to'])).distinct(),
             is_legacy_list(row), [],
             [_s(row['mail_to'])],
         )
@@ -110,7 +119,7 @@ async def top_relays(table, conn, flt: Filters, indexes, args) -> list:
     q, _ = apply_filters(table, flt, indexes)
 
     def per_doc(row):
-        rc = _arr(row['recipients'])
+        rc = _counted_recipients(row)
         return r.branch(rc.count().gt(0), rc.map(lambda x: _hostip(x['relay'], True)).distinct(),
                         [_hostip(row['relay'], True)])
 

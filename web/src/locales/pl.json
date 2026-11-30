@@ -271,7 +271,8 @@
     "filterRowToggle": "Pokaż lub ukryj wiersz filtrów pod nagłówkami kolumn",
     "empty": "Żadna wiadomość nie pasuje do filtrów",
     "emptyHint": "Poszerz zakres czasu albo usuń któryś filtr.",
-    "srsFrom": "Odkodowany z adresu SRS {{value}}"
+    "srsFrom": "Odkodowany z adresu SRS {{value}}",
+    "saslNoSender": "Login SASL: ta próba nie ma nadawcy koperty"
   },
   "pager": {
     "label": "Strony",

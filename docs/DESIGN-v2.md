@@ -137,7 +137,8 @@ GET `/api/process_check` → `{processing: bool}` (unchanged, no login needed).
 - Stats: optional `limit` (top lists, default 10, max 100); `timeline` accepts `tz=+02:00` (bucket boundaries in
   that offset, `t` carries the offset). `top_relays` counts per message the distinct `recipients[].relay`
   (`host[ip]:port`), falling back to the legacy `relay`. `top_recipients` counts `recipients[].to` (legacy: `mail_to`,
-  incl. JSON lists); aliases are no longer counted separately.
+  incl. JSON lists); aliases are no longer counted separately. Both skip recipients flagged `hidden` (unless a
+  message has no other); `top_senders` skips documents without a sender (bounces, failed SASL logins) (2.3).
 - `GET /api/session` without login: `config` holds only `mail_domain`; `version`, `auth_mode`, `needs_setup` are
   top-level.
 - Error codes: `UNAUTHORIZED` 401, `INVALID_CREDENTIALS` 401, `TOO_MANY_ATTEMPTS` 429 (+`Retry-After`),

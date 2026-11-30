@@ -138,7 +138,16 @@ export const COLUMNS: ColumnDef[] = [
     width: 212,
     sort: 'mail_from',
     filter: 'mail_from',
-    render: (e, c) => (
+    render: (e, c) =>
+      !e.mail_from && e.sasl_username ? (
+        // no envelope sender (e.g. a failed SASL login): show who tried to log in
+        <span className="cell-split muted-2">
+          <V ctx={c} field="sasl_username" value={e.sasl_username} />
+          <span className="tag-srs" title={c.t('table.saslNoSender')}>
+            SASL
+          </span>
+        </span>
+      ) : (
       <span className="cell-split">
         <V ctx={c} field="mail_from" value={e.mail_from} />
         {e.srs_from && (
@@ -147,7 +156,7 @@ export const COLUMNS: ColumnDef[] = [
           </span>
         )}
       </span>
-    ),
+      ),
     exportValue: (e) => e.mail_from ?? '',
   },
   {
@@ -174,7 +183,22 @@ export const COLUMNS: ColumnDef[] = [
     },
     exportValue: (e) => recipientsOf(e).map((r) => r.to).join(', '),
   },
-  text('subject', 'subject', (e) => e.subject, 220, { sort: 'subject' }),
+  {
+    id: 'subject',
+    width: 220,
+    sort: 'subject',
+    filter: 'subject',
+    render: (e, c) =>
+      e.subject ? (
+        <V ctx={c} field="subject" value={e.subject} />
+      ) : statusKey(e.status?.code) === 'reject' && e.status?.message ? (
+        // rejected before any header was seen (NOQUEUE reject, failed SASL login): show why instead
+        <span className="muted-3" title={e.status.message}>
+          {e.status.message}
+        </span>
+      ) : null,
+    exportValue: (e) => e.subject ?? '',
+  },
   {
     id: 'status',
     width: 108,
