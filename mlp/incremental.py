@@ -38,8 +38,10 @@ STATE_VERSION = 1
 FINGERPRINT_BYTES = 4096
 MAX_TLS_SESSIONS = 10000
 """Open TLS sessions carried to the next run (sessions whose ``disconnect`` line was never seen are dropped oldest first)"""
-MAX_PENDING_LINES = 1000000
-"""Upper bound of raw lines kept for unfinished messages; the oldest messages are dropped beyond it"""
+MAX_PENDING_LINES = 200000
+"""Upper bound of raw lines kept for unfinished messages (some 50 MB of state); the oldest messages are dropped beyond it"""
+CLOCK_SLACK = timedelta(days=1)
+"""Log timestamps later than now + this do not advance the expiry clock (a host with a wrong clock)"""
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
@@ -82,9 +84,11 @@ class IncrementalImport:
     :func:`mlp.main.import_log`'s result) and ``inc.commit()`` stores the new state after the documents were saved.
     """
 
-    def __init__(self, state_file: str = None, pending_days: int = None, importer: LogImporter = None):
+    def __init__(self, state_file: str = None, pending_days: int = None, importer: LogImporter = None,
+                 now: datetime = None):
         self.state_file = state_file or settings.parse_state_file
         self.pending_days = _pending_days(pending_days)
+        self.now = now
         self.importer = importer or LogImporter()
         self.state = self.load()
         self.new_state: Optional[dict] = None
@@ -161,16 +165,22 @@ class IncrementalImport:
         return out
 
     def _newest(self, pending: dict) -> Optional[datetime]:
-        """Timestamp of the newest message line seen so far (the clock for expiring unfinished messages)."""
+        """
+        Timestamp of the newest message line seen so far: the clock for expiring unfinished messages (log time, so
+        that importing old logs does not expire everything). Timestamps in the future are ignored.
+        """
+        limit = (self.now or datetime.now(timezone.utc)) + CLOCK_SLACK
         newest = None
         if self.state.get('newest'):
             try:
                 newest = datetime.fromisoformat(self.state['newest'])
-            except ValueError:
+            except (TypeError, ValueError):
+                newest = None
+            if newest is not None and (newest.tzinfo is None or newest > limit):
                 newest = None
         for m in self.importer.messages.values():
             ts = m.last_attempt
-            if ts is not None and (newest is None or ts > newest):
+            if ts is not None and ts <= limit and (newest is None or ts > newest):
                 newest = ts
         return newest
 

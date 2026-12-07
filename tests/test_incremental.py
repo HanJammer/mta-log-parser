@@ -324,6 +324,24 @@ def test_pending_expiry(tmp_path, state, caplog, later, kept):
     assert ('Forgot 1 unfinished message' in caplog.text) is not kept
 
 
+def test_future_timestamp_does_not_expire_pending(tmp_path, state):
+    """A line dated in the future (a host with a wrong clock) must not advance the expiry clock."""
+    from datetime import datetime, timezone
+    now = datetime(2026, 10, 2, tzinfo=timezone.utc)
+    log_file = tmp_path / 'mail.log'
+    _write(log_file, _STUCK.encode())
+    inc = IncrementalImport(state_file=str(state), now=now)
+    inc.run([str(log_file)])
+    inc.commit()
+    _append(log_file, _LATER.format(ts='2031-01-01T00:00:00.000000+00:00').encode())
+    inc = IncrementalImport(state_file=str(state), now=now)
+    inc.run([str(log_file)])
+    inc.commit()
+    st = json.loads(state.read_text())
+    assert 'mx1:0A1B2C3D4E5' in st['pending']
+    assert st['newest'].startswith('2026-10-01')
+
+
 # ----------------------------------------------------------------------------------------------------------------------
 # main(): saving, failed saves, setting off (RethinkDB)
 # ----------------------------------------------------------------------------------------------------------------------
