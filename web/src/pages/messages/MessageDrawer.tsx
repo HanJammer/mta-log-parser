@@ -175,6 +175,9 @@ function Detail({ e }: { e: Email }) {
           <Row label={t('col.client')} mono>
             {formatClient(e.client) || null}
           </Row>
+          <Row label={t('detail.clientDns')} mono>
+            {e.client?.name}
+          </Row>
           <Row label={t('detail.saslMethod')} mono>
             {e.sasl_method}
           </Row>

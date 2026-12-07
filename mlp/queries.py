@@ -129,7 +129,10 @@ def candidates(fname: str, row):
         sub = fname.split('.')[1]
         return r.expr([_s(row['relay'][sub])]).union(_recipients(row).map(lambda rc: _s(rc['relay'][sub])))
     if fname == 'client':
-        return r.expr([_hostip(row['client'], False)])
+        # also the name looked up by the importer (RESOLVE_CLIENT_NAMES) for "unknown" clients
+        c = row['client'].default({})
+        name = r.branch(c.type_of().eq('OBJECT'), _s(c['name']), '')
+        return r.expr([_hostip(row['client'], False)]).union(r.branch(name.ne(''), [name], []))
     if fname == 'mail_to':
         alias = row['mail_to_alias'].default({})
         return r.expr([_s(row['mail_to'])]).union(

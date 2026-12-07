@@ -329,6 +329,21 @@ async def test_stats_skip_empty_senders_and_hidden_recipients(authed, db):
     assert await stats(authed, 'statuses=reject&host__eq=mx08') == {'reject': 2}
 
 
+async def test_client_filter_matches_looked_up_name(authed, db):
+    d, conn = db
+    await d.table('sent_mail').insert({
+        'id': 'mx08:7C7C7C7C7C7', 'queue_id': '7C7C7C7C7C7', 'host': 'mx08', 'lines': [],
+        'timestamp': ts('2026-10-27T09:00:00+00:00'), 'first_attempt': ts('2026-10-27T09:00:00+00:00'),
+        'last_attempt': ts('2026-10-27T09:00:00+00:00'), 'mail_from': 'alice@example.com', 'mail_to': 'bob@example.org',
+        'status': {'code': 'sent', 'message': ''},
+        'client': {'host': 'unknown', 'ip': '10.1.2.3', 'name': 'ws-12.corp.example.com'}}).run(conn)
+    assert await ids(authed, 'client=ws-12.corp') == {'mx08:7C7C7C7C7C7'}
+    assert await ids(authed, 'client=unknown[10.1.2.3]') == {'mx08:7C7C7C7C7C7'}
+    assert 'mx08:7C7C7C7C7C7' not in await ids(authed, 'client__not=corp.example.com')
+    # documents without a looked-up name are not matched by an empty name
+    assert await ids(authed, 'client__eq=') == set()
+
+
 async def test_stats_top_relays(authed):
     rows = await stats(authed, 'top_relays=1')
     assert {r['relay']: r['count'] for r in rows} == {

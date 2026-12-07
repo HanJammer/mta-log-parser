@@ -37,6 +37,10 @@ React. This is a fork of the abandoned [Privex postfix log parser](https://githu
   one and +N, see Settings); status chips, server picker, time presets; message drawer with all metadata,
   the recipients table and the raw log lines; statistics per server, top senders / recipients / relays and a
   timeline; dark and light themes; English, Polish and Russian.
+- **Client names from DNS** (2.4): when the mail servers use an external DNS, internal clients show up as
+  `unknown [10.1.2.3]`. With `RESOLVE_CLIENT_NAMES=true` the importer looks up their PTR names itself (only in
+  `RESOLVE_NETWORKS`, with the resolver in `DNS_SERVERS`), caches them for a day and shows them marked *DNS*.
+- **Long queue ids** (2.4): Postfix `enable_long_queue_ids=yes` is supported.
 - **Failed SASL logins** (2.3): `SASL ... authentication failed` warnings of smtpd show up as *Rejected* records
   with the client, the SASL method and user name (status message `SASL PLAIN authentication failed: ...`), so
   password guessing on the submission port is visible; `IMPORT_SASL_FAILURES=false` turns this off.
@@ -132,7 +136,7 @@ Docker notes:
    now have at least 8 characters for new accounts.
 4. The old web UI (`/emails`, `/auth`, form logins) is gone; bookmarks to `/emails?...` open the new UI.
 5. New settings — all optional — are documented in [example.env](example.env): `MAIL_HOST_NAME`,
-   `LEGACY_MULTIPLE_STATUS`, `HIDDEN_RECIPIENTS`, `DECODE_SRS`, `IMPORT_SASL_FAILURES`, `IMPORT_BATCH_SIZE`, `LOCK_FILE`, `SESSION_COOKIE_SECURE`, `SESSION_LIFETIME_HOURS`,
+   `LEGACY_MULTIPLE_STATUS`, `HIDDEN_RECIPIENTS`, `DECODE_SRS`, `IMPORT_SASL_FAILURES`, `RESOLVE_CLIENT_NAMES` and `DNS_*`, `IMPORT_BATCH_SIZE`, `LOCK_FILE`, `SESSION_COOKIE_SECURE`, `SESSION_LIFETIME_HOURS`,
    `LOGIN_MAX_FAILURES*`, `RETHINK_USER`/`RETHINK_PASSWORD`, `QUERY_TIMEOUT`, `LDAP_TIMEOUT`, `MAIL_LOG_GID`; LDAP_CONNECT / LDAP_USERNAME_ATTR accept lists since 2.2.
 
 ## Security

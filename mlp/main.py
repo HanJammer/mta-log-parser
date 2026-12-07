@@ -38,6 +38,7 @@ import rethinkdb.query
 from mlp import settings
 from mlp.core import close_rethink, get_rethink
 from mlp.objects import PostfixLog, PostfixMessage
+from mlp.rdns import resolve_client_names
 from mlp.parser import (
     TimestampParser, parse_message, parse_opendkim, parse_sasl_failure, service_from_program, split_syslog, tls_established,
 )
@@ -46,7 +47,7 @@ log = logging.getLogger(__name__)
 
 # !!! change version upon update !!!
 global VERSION
-VERSION = "2.3.0"
+VERSION = "2.4.0"
 
 lockfile = settings.lock_file
 """Absolute path of the lock file that exists while the importer runs (read by the web UI)"""
@@ -795,6 +796,13 @@ async def main():
 
         log.info('Converting %s log data into documents', settings.mta)
         docs = build_documents(import_output, convert_time=False)
+        if settings.resolve_client_names:
+            try:
+                st = await resolve_client_names(docs)
+                log.info('Reverse DNS: %d unknown client address(es), %d looked up, %d with a name',
+                         st['addresses'], st['looked_up'], st['named'])
+            except Exception:
+                log.exception('Reverse DNS failed - importing without client names')
         log.info('Total of %d message entries, saving in batches of %d', len(docs), settings.import_batch_size)
         totals = await save_documents(docs)
         log.info('Saved: %d inserted, %d replaced, %d unchanged, %d errors',

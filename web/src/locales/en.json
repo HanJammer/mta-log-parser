@@ -266,7 +266,8 @@
     "empty": "No messages match these filters",
     "emptyHint": "Widen the time range or remove a filter.",
     "srsFrom": "Decoded from the SRS address {{value}}",
-    "saslNoSender": "SASL login name: the attempt has no envelope sender"
+    "saslNoSender": "SASL login name: the attempt has no envelope sender",
+    "clientDns": "Name from reverse DNS, looked up by MTA Log Parser; the mail server logged \"{{host}}\""
   },
   "pager": {
     "label": "Pages",
@@ -311,7 +312,8 @@
     "noLines": "No log lines stored for this message.",
     "srsFrom": "SRS address",
     "hiddenRecipient": "hidden",
-    "hiddenRecipientHint": "Matches HIDDEN_RECIPIENTS: not counted in the recipient list, status or relay"
+    "hiddenRecipientHint": "Matches HIDDEN_RECIPIENTS: not counted in the recipient list, status or relay",
+    "clientDns": "Name (reverse DNS)"
   },
   "export": {
     "title": "Export to Excel",

@@ -250,12 +250,25 @@ export const COLUMNS: ColumnDef[] = [
     width: 196,
     filter: 'client',
     render: (e, c) =>
-      e.client && (e.client.host || e.client.ip) ? (
+      e.client?.name ? (
+        // name looked up by the importer (reverse DNS) for a client Postfix logged as "unknown"
+        <span className="cell-split">
+          <V ctx={c} field="client" value={e.client.name}>
+            <RelayText r={{ host: e.client.name, ip: e.client.ip }} />
+          </V>
+          <span className="tag-srs" title={c.t('table.clientDns', { host: e.client.host || 'unknown' })}>
+            DNS
+          </span>
+        </span>
+      ) : e.client && (e.client.host || e.client.ip) ? (
         <V ctx={c} field="client" value={clientKey(e.client)}>
           <RelayText r={e.client} />
         </V>
       ) : null,
-    exportValue: (e) => (e.client ? `${e.client.host ?? ''}${e.client.ip ? ` [${e.client.ip}]` : ''}` : ''),
+    exportValue: (e) =>
+      e.client
+        ? `${e.client.host ?? ''}${e.client.ip ? ` [${e.client.ip}]` : ''}${e.client.name ? ` (DNS: ${e.client.name})` : ''}`
+        : '',
   },
   text('sasl', 'sasl_username', (e) => e.sasl_username, 180),
   {

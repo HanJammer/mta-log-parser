@@ -17,6 +17,8 @@ export interface Relay {
 export interface Client {
   host?: string | null;
   ip?: string | null;
+  /** PTR name looked up by the importer for an "unknown" client (RESOLVE_CLIENT_NAMES); not confirmed by Postfix */
+  name?: string | null;
 }
 
 export interface Recipient {

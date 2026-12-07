@@ -104,6 +104,17 @@ other recipient.
 import_sasl_failures = env_bool('IMPORT_SASL_FAILURES', True)
 """Import failed SASL logins of smtpd (no queue id) as ``reject`` records with the client and the SASL user name"""
 
+resolve_client_names = env_bool('RESOLVE_CLIENT_NAMES', False)
+"""Look up PTR names of clients logged as ``unknown`` (in ``RESOLVE_NETWORKS``) when importing; see :mod:`mlp.rdns`"""
+resolve_networks = [n.strip() for n in env_csv('RESOLVE_NETWORKS', [
+    '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '100.64.0.0/10', 'fc00::/7']) if n.strip()]
+dns_servers = [s.strip() for s in env_csv('DNS_SERVERS', []) if s.strip()]
+"""DNS servers for the PTR lookups (empty = the system resolver of the container / host)"""
+dns_timeout = float(env('DNS_TIMEOUT', '2') or 2)
+dns_cache_hours = max(1, env_int('DNS_CACHE_HOURS', 24))
+dns_max_lookups = max(0, env_int('DNS_MAX_LOOKUPS', 200))
+dns_lookup_budget = max(1.0, float(env('DNS_LOOKUP_BUDGET', '30') or 30))
+
 decode_srs = env_bool('DECODE_SRS', True)
 """Show the original sender of SRS-rewritten envelope senders (``SRS0=...``) in ``mail_from``; the rewritten address is kept in ``srs_from``"""
 

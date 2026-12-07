@@ -20,6 +20,7 @@ moment = "*"
 datefinder = "*"
 python-ldap = "*"
 hypercorn = "*"
+dnspython = "*"
 
 [requires]
 python_version = "3.12"

@@ -272,7 +272,8 @@
     "empty": "Żadna wiadomość nie pasuje do filtrów",
     "emptyHint": "Poszerz zakres czasu albo usuń któryś filtr.",
     "srsFrom": "Odkodowany z adresu SRS {{value}}",
-    "saslNoSender": "Login SASL: ta próba nie ma nadawcy koperty"
+    "saslNoSender": "Login SASL: ta próba nie ma nadawcy koperty",
+    "clientDns": "Nazwa z odwrotnego DNS ustalona przez MTA Log Parser; serwer pocztowy zapisał „{{host}}”"
   },
   "pager": {
     "label": "Strony",
@@ -317,7 +318,8 @@
     "noLines": "Dla tej wiadomości nie zapisano linii logu.",
     "srsFrom": "Adres SRS",
     "hiddenRecipient": "ukryty",
-    "hiddenRecipientHint": "Pasuje do HIDDEN_RECIPIENTS: nie liczy się do listy odbiorców, statusu ani relaya"
+    "hiddenRecipientHint": "Pasuje do HIDDEN_RECIPIENTS: nie liczy się do listy odbiorców, statusu ani relaya",
+    "clientDns": "Nazwa (odwrotny DNS)"
   },
   "export": {
     "title": "Eksport do Excela",
