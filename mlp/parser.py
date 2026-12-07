@@ -540,8 +540,23 @@ def parse_postfix(mline: str, program: Optional[str] = None) -> dict:
         if rx is not postf_subject or 'header ' in mline:
             m = rx.match(mline)
             if m is not None and m.group(1) is not None:
-                lm['subject'] = m.group(1)
+                lm['subject'] = m.group(1) if rx is postf_subject else _postfix_subject_tail(m.group(1))
     return lm
+
+
+_postf_header_tail = re.compile(r';\s*from=<')
+_postf_header_client = re.compile(r'\s+from\s+\S+(?:\[[^\]]*\])?\s*$')
+
+
+def _postfix_subject_tail(value: str) -> str:
+    """
+    Cut the postfix-generated `` from host[ip]; from=<..> to=<..> ...`` tail off a subject taken by an override (an
+    upstream style ``.*header\\sSubject:\\s?(.*)`` takes the whole rest of the line); the built-in pattern stops there.
+    """
+    parts = _postf_header_tail.split(value, 1)
+    if len(parts) == 2:
+        value = _postf_header_client.sub('', parts[0])
+    return value.strip()
 
 
 # smtpd: "warning: unknown[192.0.2.1]: SASL LOGIN authentication failed: UGFzc3dvcmQ6, sasl_username=jdoe"

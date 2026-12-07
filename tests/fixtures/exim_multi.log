@@ -17,3 +17,8 @@
 2025-03-10 09:40:00 1tFail-000Ee5-Ss <= alice@example.org H=mail.example.org [198.51.100.20]:52370 I=[192.0.2.1]:25 P=esmtp S=700 id=fail-1@example.org T="Hi" from <alice@example.org> for nobody@unrouted.example.net
 2025-03-10 09:40:01 1tFail-000Ee5-Ss ** nobody@unrouted.example.net <nobody@unrouted.example.net>: Unrouteable address
 2025-03-10 09:40:01 1tFail-000Ee5-Ss Completed
+2025-03-10 09:50:00 1tRtry-000Ff6-Tt <= alice@example.org H=mail.example.org [198.51.100.20]:52380 I=[192.0.2.1]:25 P=esmtp S=600 id=retry-1@example.org T="Agenda" from <alice@example.org> for team@example.com
+2025-03-10 09:50:01 1tRtry-000Ff6-Tt == team@example.com R=system_aliases defer (-1): alias lookup deferred
+2025-03-10 09:55:00 1tRtry-000Ff6-Tt == real@example.net <team@example.com> R=dnslookup T=remote_smtp defer (-44) H=mx.example.net [198.51.100.30]: SMTP error from remote mail server after RCPT TO:<real@example.net>: 451 4.7.1 Try again later
+2025-03-10 10:05:00 1tRtry-000Ff6-Tt => real@example.net <team@example.com> R=dnslookup T=remote_smtp H=mx.example.net [198.51.100.30] C="250 OK"
+2025-03-10 10:05:00 1tRtry-000Ff6-Tt Completed

@@ -403,6 +403,11 @@ class LogImporter:
         if rcpt is not None:
             # exim delivery line
             rcpt['timestamp'] = dtime
+            if rcpt['orig_to']:
+                # a defer while routing an alias is logged under the alias itself: a delivery of its expansion
+                # supersedes it
+                message.recipients = [r for r in message.recipients if r.get('to') != rcpt['orig_to']
+                                      or (r.get('status') or {}).get('code') != 'deferred']
             message.add_recipient(rcpt)
         # remove commas for ms exchange log
         if mta == 'exchange' and message.mail_to:

@@ -147,6 +147,20 @@ def test_exim_alias_stays_with_its_recipient(exim, monkeypatch):
     assert d['mail_to'] == 'bob@example.com' and d['mail_to_alias'] == {'bob@example.com': 'postmaster@example.com'}
 
 
+def test_exim_aliased_retry(exim):
+    """A defer of the alias itself, then a defer and the delivery of its expansion: one recipient, delivered."""
+    out, docs = exim
+    d = docs['1tRtry-000Ff6-Tt']
+    assert [(r['to'], r['orig_to'], r['status']['code']) for r in d['recipients']] == [
+        ('real@example.net', 'team@example.com', 'sent')]
+    assert d['mail_to'] == 'real@example.net' and d['multiple'] is False
+    assert d['mail_to_alias'] == {'real@example.net': 'team@example.com'}
+    assert d['status'] == {'code': 'sent', 'message': '250 OK'}
+    # (the legacy line-based list, out['multiple_recipients'], is only used for messages without recipient records)
+    d = build_document('1tRtry-000Ff6-Tt', out['messages']['1tRtry-000Ff6-Tt'], out['multiple_recipients'])
+    assert d['mail_to'] == 'real@example.net'
+
+
 def test_exim_routing_defer_and_failure(exim):
     _, docs = exim
     d = docs['1tDefr-000Dd4-Rr']

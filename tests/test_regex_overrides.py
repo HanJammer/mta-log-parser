@@ -62,6 +62,17 @@ def test_postfix_subject_override(overrides):
     assert 'subject' not in parse_postfix(line, 'postfix/smtpd')
 
 
+def test_upstream_style_subject_override(overrides):
+    """Upstream's pattern takes the rest of the line; the postfix-generated tail is cut off as upstream does."""
+    overrides({'subject': r'.*header\sSubject:\s?(.*)'})
+    lm = parse_postfix('warning: header Subject: Hello from the team from unknown[192.0.2.1]; from=<a@example.com> '
+                       'to=<b@example.org> proto=ESMTP helo=<x>', 'postfix/cleanup')
+    assert lm['subject'] == 'Hello from the team'
+    lm = parse_postfix('info: header Subject: Local test from local; from=<root@example.com> to=<b@example.org>',
+                       'postfix/cleanup')
+    assert lm['subject'] == 'Local test'
+
+
 def test_postfix_overrides_of_other_fields(overrides):
     overrides({
         'from': r'from=<([^>]+)>',
