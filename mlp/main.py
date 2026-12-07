@@ -222,6 +222,95 @@ class LogImporter:
         # (host, program, pid) -> peer ip of the last "TLS connection established" line
         self._tls = {}
         self.stats = Counter()
+        # incremental import (PARSE_REMEMBER_POSITION, see mlp.incremental); all None/empty unless tracking is enabled
+        self._pending: Optional[Dict[str, dict]] = None
+        """Unfinished messages of the previous run: key -> raw lines and carried values; replayed on their next line"""
+        self._raw: Optional[Dict[str, List[str]]] = None
+        """Raw lines of the messages of this run that are not finished yet (qmgr ``removed`` drops them)"""
+        self._replayed: Dict[str, set] = {}
+        self._replaying = False
+
+    def enable_tracking(self, pending: Dict[str, dict] = None, tls: dict = None):
+        """
+        Keep the raw lines of unfinished messages (:meth:`export_pending`) and continue the messages in ``pending``
+        (a previous :meth:`export_pending`) when a new line for them arrives. ``tls`` restores the TLS sessions open at
+        the end of the previous run.
+        """
+        self._pending = dict(pending or {})
+        self._raw = {}
+        if tls:
+            self._tls.update(tls)
+
+    def _track(self, key: str, line: str, msg: str) -> bool:
+        """Remember a raw line of a queued message; False if it is a line replayed from the saved state already."""
+        seen = self._replayed.get(key)
+        if seen is not None and line in seen:
+            # the same file was read from the start again (e.g. after its position was lost)
+            self.stats['duplicate_lines'] += 1
+            return False
+        raw = self._raw.get(key)
+        if raw is None:
+            if key in self.messages:
+                # a line after "removed" (the queue id was reused): only the lines from here on are carried over
+                self.stats['reopened'] += 1
+            raw = self._raw[key] = []
+        raw.append(line)
+        if msg.rstrip() == 'removed':
+            # qmgr removed the message from the queue: it is complete
+            del self._raw[key]
+        return True
+
+    def _replay(self, key: str) -> Optional[PostfixMessage]:
+        """Rebuild an unfinished message of the previous run from its raw lines and restore its carried values."""
+        entry = self._pending.pop(key)
+        lines = entry.get('lines') or []
+        self._replaying = True
+        try:
+            for line in lines:
+                try:
+                    self._feed_postfix(line)
+                except Exception:
+                    log.exception('Error while replaying a saved log line, skipping it: %r', line[:500])
+        finally:
+            self._replaying = False
+        self.stats['replayed_lines'] += len(lines)
+        self.stats['replayed_messages'] += 1
+        message = self.messages.get(key)
+        if message is not None:
+            # values that depend on lines of other messages / sessions are carried, not recomputed
+            message.tls = entry.get('tls')
+            if 'legacy' in entry:
+                self.multiple_recipients[key] = list(entry['legacy'])
+            if entry.get('legacy_q'):
+                self.multiple_recipients_qids.append(key)
+        self._raw[key] = list(lines)
+        self._replayed[key] = set(lines)
+        return message
+
+    def export_pending(self) -> Dict[str, dict]:
+        """Unfinished messages of this run (raw lines + carried values) and the untouched ones of the previous run."""
+        out = dict(self._pending or {})
+        if self._raw is None:
+            return out
+        qids = set(self.multiple_recipients_qids)
+        for key, lines in self._raw.items():
+            message = self.messages.get(key)
+            if message is None or not lines:
+                continue
+            e = dict(lines=lines, tls=message.tls, last=message.last_attempt.isoformat())
+            if key in self.multiple_recipients:
+                e['legacy'] = self.multiple_recipients[key]
+            if key in qids:
+                e['legacy_q'] = True
+            out[key] = e
+        return out
+
+    def export_tls(self, limit: int = None) -> dict:
+        """TLS sessions still open (``(host, program, pid) -> peer ip``), the most recent ``limit``"""
+        items = list(self._tls.items())
+        if limit is not None:
+            items = items[-limit:]
+        return dict(items)
 
     # ------------------------------------------------------------------------------------------------------------
     def feed_file(self, path: str) -> bool:
@@ -298,6 +387,11 @@ class LogImporter:
             qid = hashlib.md5(((host or '') + str(dtime) + msg).encode('utf-8')).hexdigest().upper()[0:11]
         key = f'{host}:{qid}' if host else qid
         message = self.messages.get(key)
+        if self._raw is not None and not noqueue and not self._replaying:
+            if message is None and key in self._pending:
+                message = self._replay(key)
+            if not self._track(key, line, msg):
+                return
         if message is None:
             message = self.messages[key] = PostfixMessage(timestamp=dtime, queue_id=qid, host=host or '')
 
@@ -316,10 +410,10 @@ class LogImporter:
             message.add_recipient(rcpt)
         if not message.service and program and (noqueue or msg.startswith('client=') or msg.startswith('uid=')):
             message.service = service_from_program(program)
-        if pid is not None and program:
+        if pid is not None and program and not self._replaying:
             self._message_tls(message, host, program, pid, msg, lm)
 
-        if not noqueue:
+        if not noqueue and not self._replaying:
             self._legacy_multiple(key, message, msg)
         message.lines.append(PostfixLog(timestamp=dtime, queue_id=qid, message=msg))
 
@@ -803,7 +897,17 @@ async def main():
             log.error('No log files found (MAIL_LOG_PATH=%s, MAIL_LOG_FILENAME=%s)', settings.mail_log_path, settings.mail_log_filename)
             return
         log.info('Importing %s log file(s): %s', settings.mta, ', '.join(files))
-        import_output = await import_log(files)
+        incremental = None
+        if settings.parse_remember_position and settings.mta != 'postfix':
+            log.warning('PARSE_REMEMBER_POSITION works with MTA=postfix only - reading all %s log files completely',
+                        settings.mta)
+        elif settings.parse_remember_position:
+            from mlp.incremental import IncrementalImport
+            incremental = IncrementalImport()
+        if incremental is not None:
+            import_output = incremental.run(files)
+        else:
+            import_output = await import_log(files)
 
         log.info('Converting %s log data into documents', settings.mta)
         docs = build_documents(import_output, convert_time=False)
@@ -818,6 +922,12 @@ async def main():
         totals = await save_documents(docs)
         log.info('Saved: %d inserted, %d replaced, %d unchanged, %d errors',
                  totals['inserted'], totals['replaced'], totals['unchanged'], totals['errors'])
+        if incremental is not None:
+            if totals['errors']:
+                log.error('Not all messages were saved - the read positions are not updated, the next run reads '
+                          'the same lines again')
+            else:
+                incremental.commit()
         log.info('Finished!')
     finally:
         await close_rethink()

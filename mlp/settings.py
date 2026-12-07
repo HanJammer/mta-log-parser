@@ -121,6 +121,16 @@ decode_srs = env_bool('DECODE_SRS', True)
 import_batch_size = max(1, env_int('IMPORT_BATCH_SIZE', 500))
 """Number of messages per RethinkDB ``insert(..., conflict='update')`` call when importing"""
 
+parse_remember_position = env_bool('PARSE_REMEMBER_POSITION', False)
+"""
+Incremental import (postfix only): remember how far every log file was read and read only the new lines on the next
+run; unfinished messages are carried over in :attr:`.parse_state_file`. See :mod:`mlp.incremental`.
+"""
+parse_state_file = path.abspath(env('PARSE_STATE_FILE', '') or path.join(instance_path, 'parse_state.json'))
+"""JSON file with the read positions and the unfinished messages (``PARSE_REMEMBER_POSITION``)"""
+parse_pending_days = env_int('PARSE_PENDING_DAYS', 7)
+"""Unfinished messages whose last log line is older than this (days, relative to the newest line read) are forgotten"""
+
 lock_file = path.abspath(env('LOCK_FILE', path.join(path.dirname(path.abspath(path.dirname(__file__))), 'processing.lock')))
 """Lock file created while the importer runs (the web UI reports \"processing\" while it exists)"""
 
