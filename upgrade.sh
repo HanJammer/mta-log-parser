@@ -14,7 +14,7 @@ for f in Dockerfile docker-compose.yaml; do
         git checkout -- "$f"
     fi
 done
-if grep -q 'drlight17/mta-log-parser' docker-compose.yaml; then
+if grep -Eq '^[[:space:]]*image:[[:space:]]*["'"'"']?drlight17/' docker-compose.yaml; then
     echo "docker-compose.yaml uses the upstream image drlight17/mta-log-parser - restore this repository's file first" >&2
     echo "(git checkout -- docker-compose.yaml), keeping your own changes elsewhere." >&2
     exit 1
