@@ -266,8 +266,11 @@ The upstream [project wiki](https://github.com/drlight17/mta-log-parser/wiki) de
 
 This project is licensed under the **GNU AGPL v3**. For full details, see `LICENSE.txt` and `AGPL-3.0.txt`.
 
-# Credits
+# Credits and support
+
+This fork is maintained by [HanJammer](https://github.com/HanJammer). If it is useful to you, you can support it on
+[Ko-fi](https://ko-fi.com/hanjammer).
 
 MTA Log Parser was written by [drlight17](https://github.com/drlight17/mta-log-parser), based on the
-[Privex postfix log parser](https://github.com/Privex/postfix-parser). If this fork is useful to you, consider
-supporting the original author through the upstream project page.
+[Privex postfix log parser](https://github.com/Privex/postfix-parser); the original author can be supported through
+the upstream project page.
