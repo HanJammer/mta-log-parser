@@ -25,7 +25,7 @@ Existing fields stay (old UI-independent consumers and stats code rely on them).
 | field | type | notes |
 |---|---|---|
 | `id` | str | **changed**: `"<host>:<queue_id>"` when the host is known, else `queue_id` (old behaviour). Prevents collisions of queue IDs from different servers. |
-| `queue_id` | str | MTA queue id |
+| `queue_id` | str | MTA queue id: short (hex) or, with Postfix `enable_long_queue_ids=yes`, long (10 base-52 characters of time, `z`, the inode in base 51, e.g. `4jdSQG1vy5zBZyBF`; case-sensitive) (2.4). A message dropped by a milter (`milter-discard:`) gets its sender and recipient from that line and the status message `milter-discard: <reason>`. |
 | `host` | str | **new**. Mail server that wrote the line: the syslog hostname field (`mx08`). Fallback: env `MAIL_HOST_NAME`, else `""`. Indexed. |
 | `timestamp`, `first_attempt`, `last_attempt` | time | RethinkDB time, UTC. The offset in the log line (e.g. `+02:00`) must be honoured; `LOG_TIMEZONE` applies only when the line has no offset. |
 | `mail_from` | str | **changed** (`DECODE_SRS=true`, default): an SRS-rewritten envelope sender (`SRS0=HHH=TT=example.com=john@srs.forwarder.net`, also SRS1) is stored decoded (`john@example.com`). |

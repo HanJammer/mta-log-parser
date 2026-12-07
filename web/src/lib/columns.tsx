@@ -132,7 +132,7 @@ const text = (id: string, field: TextField, get: (e: Email) => string | null | u
 export const COLUMNS: ColumnDef[] = [
   time('timestamp', 'time'),
   text('host', 'host', (e) => e.host, 84, { sort: 'host', mono: true }),
-  text('queue_id', 'queue_id', (e) => e.queue_id ?? e.id, 124, { sort: 'queue_id', mono: true }),
+  text('queue_id', 'queue_id', (e) => e.queue_id ?? e.id, 144, { sort: 'queue_id', mono: true }),
   {
     id: 'from',
     width: 212,

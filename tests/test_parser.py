@@ -548,6 +548,41 @@ def test_sasl_username_is_capped():
     assert len(lm['sasl_username']) == 256
 
 
+# enable_long_queue_ids=yes (anonymised sample from a real server; the id shape checked on Postfix 3.7)
+_LONG_QID_LINES = [
+    '2026-11-30T16:20:38.270544+01:00 mx05 postfix/smtpd[2202236]: 4jdSQG1vy5zBZyBF: client=unknown[192.0.2.133]',
+    '2026-11-30T16:20:38.315323+01:00 mx05 postfix/cleanup[2212167]: 4jdSQG1vy5zBZyBF: warning: header Subject: test '
+    'Mon, 30 Nov 2026 16:20:32 +0100 from unknown[192.0.2.133]; from=<tester@example.com> to=<user@example.com> '
+    'proto=ESMTP helo=<relay.example.org>',
+    '2026-11-30T16:20:38.315363+01:00 mx05 postfix/cleanup[2212167]: 4jdSQG1vy5zBZyBF: '
+    'message-id=<20261130162032.529522@relay.example.org>',
+    '2026-11-30T16:20:38.741197+01:00 mx05 postfix/cleanup[2212167]: 4jdSQG1vy5zBZyBF: milter-discard: END-OF-MESSAGE '
+    'from unknown[192.0.2.133]: milter triggers DISCARD action; from=<tester@example.com> to=<user@example.com> '
+    'proto=ESMTP helo=<relay.example.org>',
+    '2026-11-30T16:20:45.784100+01:00 mx05 postfix/qmgr[1000]: 4jjckV5ZwtzGghM: from=<tester@example.com>, size=900, '
+    'nrcpt=1 (queue active)',
+    '2026-11-30T16:20:46.000000+01:00 mx05 postfix/smtp[1001]: 4jjckV5ZwtzGghM: to=<user@example.com>, '
+    'relay=mx.example.com[192.0.2.25]:25, delay=1, delays=0.1/0/0.4/0.5, dsn=2.0.0, status=sent (250 OK)',
+]
+
+
+def test_long_queue_ids():
+    imp = LogImporter()
+    for line in _LONG_QID_LINES:
+        imp.feed_line(line)
+    docs = {d['id']: d for d in build_documents(imp.result())}
+    assert set(docs) == {'mx05:4jdSQG1vy5zBZyBF', 'mx05:4jjckV5ZwtzGghM'}
+    d = docs['mx05:4jdSQG1vy5zBZyBF']
+    assert d['queue_id'] == '4jdSQG1vy5zBZyBF'
+    assert d['client'] == {'host': 'unknown', 'ip': '192.0.2.133'}
+    assert d['mail_from'] == 'tester@example.com' and d['message_id'] == '20261130162032.529522@relay.example.org'
+    assert d['subject'].startswith('test Mon, 30 Nov 2026') and len(d['lines']) == 4
+    assert d['status'] == {'code': 'unknown', 'message': 'milter-discard: milter triggers DISCARD action'}
+    assert d['mail_to'] == 'user@example.com'
+    s = docs['mx05:4jjckV5ZwtzGghM']
+    assert s['status']['code'] == 'sent' and s['relay']['ip'] == '192.0.2.25'
+
+
 def test_housekeeping_days_disabled(monkeypatch):
     assert mlp_main._housekeeping_days('') is None
     assert mlp_main._housekeeping_days(0) is None

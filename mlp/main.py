@@ -51,7 +51,10 @@ VERSION = "2.3.0"
 lockfile = settings.lock_file
 """Absolute path of the lock file that exists while the importer runs (read by the web UI)"""
 
-postf_match = r'.*postfix.*\[.+\]\:[ \t](?!statistics|warning)([A-Za-z0-9]{8,15}|NOQUEUE)\:[ \t]+?(.*)'
+# Queue ids: short (hex, e.g. 3BDF04001F) or, with enable_long_queue_ids=yes, long: 10 characters of time in base 52
+# (digits and letters without vowels and "z"), "z", then the inode in base 51 (e.g. 4jdSQG1vy5zBZyBF).
+_QID = r'(?:[0-9B-DF-HJ-NP-TV-Zb-df-hj-np-tv-y]{10}z[0-9B-DF-HJ-NP-TV-Zb-df-hj-np-tv-y]{1,12}|[A-Za-z0-9]{8,15}|NOQUEUE)'
+postf_match = r'.*postfix.*\[.+\]\:[ \t](?!statistics|warning)(' + _QID + r')\:[ \t]+?(.*)'
 """Legacy regex (used when a line has no syslog header) to match the (1) Queue ID and the (2) Log Message"""
 
 # exim regexp (for syslog and separate mainlog)
@@ -75,7 +78,7 @@ if settings.mta not in _MATCHES:
 
 match = re.compile(_MATCHES[settings.mta])
 
-_postf_qid = re.compile(r'(?!statistics|warning)([A-Za-z0-9]{8,15}|NOQUEUE):[ \t]+(.*)')
+_postf_qid = re.compile(r'(?!statistics|warning)(' + _QID + r'):[ \t]+(.*)')
 """Postfix: (1) queue id (2) message, applied to the text after ``program[pid]: ``"""
 _postf_program = re.compile(r'(\S*postfix\S*?)\[([0-9]+)\]:')
 
@@ -564,7 +567,7 @@ def build_document(key: str, msg: PostfixMessage, multiple_recipients: dict, con
         if status.get('code') not in _KNOWN_STATUSES:
             if not status.get('message'):
                 status['message'] = 'no status message found'
-            else:
+            elif status.get('code') != 'unknown':
                 status['message'] = str(status.get('code')) + status['message']
             status['code'] = "unknown"
     else:

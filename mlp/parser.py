@@ -405,6 +405,22 @@ def parse_postfix(mline: str, program: Optional[str] = None) -> dict:
                 lm['client'] = dict(host=c.group(1), ip=c.group(2))
         # fall through: a rejected header line may also carry the subject
 
+    if mline.startswith('milter-discard:'):
+        # a milter (e.g. MailScanner) dropped the message; it never reaches qmgr, so take the envelope from the
+        # postfix-generated tail and keep the reason
+        t = postf_reject_tail.match(mline)
+        if t is not None:
+            if '@' in t.group(1):
+                lm['mail_from'] = t.group(1)
+            lm['mail_to'] = t.group(2)
+        why = mline.split(': ', 2)[-1].split(';', 1)[0].strip()
+        lm['status'] = dict(code='unknown', message=f'milter-discard: {why}')
+        if anything or agent in POSTFIX_SMTPD_AGENTS:
+            c = postf_reject_client.match(mline.replace('milter-discard:', 'milter-reject:', 1))
+            if c is not None:
+                lm['client'] = dict(host=c.group(1), ip=c.group(2))
+        return lm
+
     if (anything or agent == 'cleanup') and 'header ' in mline:
         m = postf_subject.match(mline)
         if m is not None:
