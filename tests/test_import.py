@@ -115,3 +115,51 @@ def test_lock_removed_on_error(db, monkeypatch):
     with pytest.raises(RuntimeError):
         asyncio.run(mlp_main.main())
     assert not os.path.exists(lock)
+
+
+def test_reql_json_times():
+    from datetime import timezone as tz
+    text = mlp_main.documents_as_reql_json([{
+        'utc': datetime(2026, 12, 7, 10, 0, tzinfo=tz.utc),
+        'east': datetime(2026, 12, 7, 15, 30, tzinfo=tz(timedelta(hours=5, minutes=30))),
+        'west': datetime(2026, 12, 7, 1, 0, tzinfo=tz(timedelta(hours=-9))),
+        'text': 'Zażółć',
+    }])
+    import json
+    doc = json.loads(text)[0]
+    assert doc['utc'] == {'$reql_type$': 'TIME', 'epoch_time': 1796637600.0, 'timezone': '+00:00'}
+    assert doc['east']['timezone'] == '+05:30' and doc['east']['epoch_time'] == 1796637600.0
+    assert doc['west']['epoch_time'] == 1796637600.0
+    assert doc['west']['timezone'] == '-09:00'
+    assert doc['text'] == 'Zażółć'
+    with pytest.raises(TypeError):
+        mlp_main.documents_as_reql_json([{'t': datetime(2026, 12, 7)}])
+    with pytest.raises(ValueError):
+        mlp_main.documents_as_reql_json([{'x': float('nan')}])
+
+
+def test_saved_documents_match_driver_encoding(db):
+    """Documents saved through r.json() are stored exactly as the driver's own encoding stores them."""
+    importer = mlp_main.LogImporter()
+    for name in ('postfix_rfc3339.log', 'postfix_bsd.log', 'postfix_nohost.log'):
+        importer.feed_file(os.path.join(FIXTURES, name))
+    docs = mlp_main.build_documents(importer.result())
+    # one value plain JSON cannot hold: that batch falls back to the driver's encoding
+    docs[0]['raw'] = b'\x00\xff'
+
+    async def run():
+        db_, conn, _ = await core.get_rethink()
+        totals = await mlp_main.save_documents(docs)
+        await db_.table_create('driver_copy').run(conn)
+        await db_.table('driver_copy').insert(docs).run(conn)
+        fast = await db_.table('sent_mail').order_by('id').coerce_to('array').run(conn)
+        slow = await db_.table('driver_copy').order_by('id').coerce_to('array').run(conn)
+        again = await mlp_main.save_documents(docs)
+        return totals, fast, slow, again
+
+    totals, fast, slow, again = asyncio.run(run())
+    assert totals['inserted'] == len(docs) and totals['errors'] == 0
+    assert again['unchanged'] == len(docs)
+    assert len(fast) == len(docs) > 10
+    assert fast == slow
+    assert sum(d.get('raw') == b'\x00\xff' for d in fast) == 1

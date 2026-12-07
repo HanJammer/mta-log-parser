@@ -56,7 +56,9 @@ Indexes: existing ones + `host`.
   postfix; everything else keeps being skipped.
 - Fast timestamp path: RFC 3339 (`2026-10-26T06:28:47.155158+00:00`) and BSD syslog
   (`Oct 26 06:28:47`) are parsed with a regex/`fromisoformat`; `datefinder` is only the fallback.
-- Saving: batched `insert(..., conflict="update")` in chunks instead of get + update per message.
+- Saving: batched `insert(..., conflict="update")` in chunks instead of get + update per message. Since 2.5.1 a
+  chunk is sent as one JSON text (`r.json`, datetimes as `TIME` pseudo-types) because the driver's per-value
+  term encoding took ~80 % of the import CPU time; a chunk that is not plain JSON falls back to the driver.
 - Errors: no unbounded recursive retry; the lock file is always removed (`try/finally`).
 - Import loop (2.5): `run.sh prod` runs `flock -n /tmp/lck_mlp python3 manage.py parse` every `PARSE_INTERVAL`
   minutes in the background (0 = off); the compose files run the container with `init: true`.

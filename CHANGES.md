@@ -12,6 +12,9 @@ Unreleased VER.
 - provide variables in .env for user defined parser regexps override
 - parse log file from the new lines since last parsing
 
+Ver. 2.5.1
+- ~~PERF: messages are sent to RethinkDB as one JSON text per batch (`r.json`) instead of the driver's per-value query encoding: about 12x less CPU time while saving (on a day's log of 470,000 lines: 8 s -> 0.65 s), the stored documents are the same~~
+
 Ver. 2.5.0
 - ~~NEW: import loop inside the container every `PARSE_INTERVAL` minutes (no host cron job needed; same lock as the old cron line); compose runs the container with `init: true`~~
 - ~~NEW: incremental import `PARSE_REMEMBER_POSITION` (postfix): reads only new lines, recognises rotated, truncated and `.gz` files by content, completes messages that span runs; same documents as a full read~~

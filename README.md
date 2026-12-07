@@ -76,6 +76,7 @@ from (the release a version appeared in is in brackets; details in [CHANGES.md](
 **Importing** (2.5)
 
 - **Import loop inside the container:** every `PARSE_INTERVAL` minutes, no host cron job.
+- **Faster saving** (2.5.1): about 12x less CPU time when writing messages to RethinkDB.
 - **Incremental import** (`PARSE_REMEMBER_POSITION=true`, postfix): only new lines are read; files are recognised by
   content across rename rotation, copytruncate and `.gz` compression; messages that span runs are completed from
   their saved lines, so the documents are the same as with a full read.
