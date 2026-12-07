@@ -73,6 +73,20 @@ from (the release a version appeared in is in brackets; details in [CHANGES.md](
 - Excel export of the visible columns (current page or all matching rows) with an optional sheet of all deliveries.
 - Dark and light themes, English / Polish / Russian, times in local time or UTC.
 
+**Importing** (2.5)
+
+- **Import loop inside the container:** every `PARSE_INTERVAL` minutes, no host cron job.
+- **Incremental import** (`PARSE_REMEMBER_POSITION=true`, postfix): only new lines are read; files are recognised by
+  content across rename rotation, copytruncate and `.gz` compression; messages that span runs are completed from
+  their saved lines, so the documents are the same as with a full read.
+- **Parser patterns from `.env`** (`PARSER_SUBJECT_REGEX` and the other `PARSER_*_REGEX`, the names upstream uses): a
+  pattern that does not fit is logged and ignored instead of stopping the import.
+- **exim:** every recipient's own delivery (including routing defers and failures), worst-delivery status and relay
+  as for postfix; no duplicated or missing recipients on retries, an alias no longer carries over to the next
+  recipient (also fixed for postfix and sendmail).
+- `LOG_TIMEZONE` defaults to the machine's time zone; `EXCLUDE_GUI_COLUMNS` removes columns from the web UI;
+  Werkzeug 3.1.9.
+
 **API, accounts and LDAP**
 
 - **JSON API** (2.0) with any number of filters, documented in [docs/DESIGN-v2.md](docs/DESIGN-v2.md).
@@ -131,11 +145,16 @@ nano .env          # at least MAIL_LOG_PATH, MAIL_LOG_FILENAME and a long random
 
 # the image is built from this repository (there is no published image of this fork)
 docker compose up -d --build
-
-# import the logs every minute (host crontab)
-crontab -e
-*/1 * * * * docker exec -t mta-log-parser flock /tmp/lck_mlp /app/run.sh cron
 ```
+
+The container imports the mail log itself every `PARSE_INTERVAL` minutes (default 1; no host cron job is needed). An
+older installation may still have the host cron line `docker exec -t mta-log-parser flock /tmp/lck_mlp /app/run.sh
+cron`: remove it, or keep it and set `PARSE_INTERVAL=0` (both use the same lock, so they never run at the same time).
+
+For big logs set `PARSE_REMEMBER_POSITION=true`: each run then reads only the new lines (log rotation, copytruncate
+and `.gz` files are recognised by content), which turns a full re-read of every file each minute into a fraction of
+a second. Add the rotated file to `MAIL_LOG_FILENAME` (`mail.log,mail.log.1`) so lines written just before a
+rotation are not missed.
 
 Open `http://<host>:<PORT><PATH_PREFIX>/`. The first visit asks you to create the first account; more accounts are
 managed under **Accounts**.
@@ -179,7 +198,7 @@ Docker notes:
    now have at least 8 characters for new accounts.
 4. The old web UI (`/emails`, `/auth`, form logins) is gone; bookmarks to `/emails?...` open the new UI.
 5. New settings — all optional — are documented in [example.env](example.env): `MAIL_HOST_NAME`,
-   `LEGACY_MULTIPLE_STATUS`, `HIDDEN_RECIPIENTS`, `DECODE_SRS`, `IMPORT_SASL_FAILURES`, `RESOLVE_CLIENT_NAMES` and `DNS_*`, `IMPORT_BATCH_SIZE`, `LOCK_FILE`, `SESSION_COOKIE_SECURE`, `SESSION_LIFETIME_HOURS`,
+   `LEGACY_MULTIPLE_STATUS`, `HIDDEN_RECIPIENTS`, `DECODE_SRS`, `IMPORT_SASL_FAILURES`, `RESOLVE_CLIENT_NAMES` and `DNS_*`, `PARSE_INTERVAL`, `PARSE_REMEMBER_POSITION`, `EXCLUDE_GUI_COLUMNS`, `IMPORT_BATCH_SIZE`, `LOCK_FILE`, `SESSION_COOKIE_SECURE`, `SESSION_LIFETIME_HOURS`,
    `LOGIN_MAX_FAILURES*`, `RETHINK_USER`/`RETHINK_PASSWORD`, `QUERY_TIMEOUT`, `LDAP_TIMEOUT`, `MAIL_LOG_GID`; LDAP_CONNECT / LDAP_USERNAME_ATTR accept lists since 2.2.
 
 ## Security
@@ -234,8 +253,10 @@ su - mailparser
 git clone https://github.com/HanJammer/mta-log-parser && cd mta-log-parser
 pipenv install
 cp example.env .env && nano .env
-crontab -e     # * * * * * flock /tmp/lck_mailparser /home/mailparser/mta-log-parser/run.sh cron
 ```
+
+`./run.sh prod` also imports the log every `PARSE_INTERVAL` minutes, so no cron job is needed; to import from cron
+instead, set `PARSE_INTERVAL=0` and use `* * * * * flock /tmp/lck_mlp /home/mailparser/mta-log-parser/run.sh cron`.
 
 `./run.sh dev` starts the development server, `./run.sh parse` imports the logs once, `./run.sh prod` runs Hypercorn
 (see `mta-log-parser.service` for systemd).

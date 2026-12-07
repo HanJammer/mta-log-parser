@@ -12,6 +12,16 @@ Unreleased VER.
 - provide variables in .env for user defined parser regexps override
 - parse log file from the new lines since last parsing
 
+Ver. 2.5.0
+- ~~NEW: import loop inside the container every `PARSE_INTERVAL` minutes (no host cron job needed; same lock as the old cron line); compose runs the container with `init: true`~~
+- ~~NEW: incremental import `PARSE_REMEMBER_POSITION` (postfix): reads only new lines, recognises rotated, truncated and `.gz` files by content, completes messages that span runs; same documents as a full read~~
+- ~~NEW: `PARSER_*_REGEX` overrides of the parser patterns (upstream's names); a bad pattern is logged and ignored~~
+- ~~NEW: exim per-recipient deliveries (incl. routing defers/failures), worst-delivery status and relay~~
+- ~~NEW: `EXCLUDE_GUI_COLUMNS`; `LOG_TIMEZONE` defaults to the machine's zone (TZ, /etc/timezone, /etc/localtime)~~
+- ~~BUG: duplicated or missing recipients on retries and aliases carried over to later recipients (exim, postfix, sendmail)~~
+- ~~BUG: "Subject:" without a following space was not parsed~~
+- ~~SECURITY: Werkzeug 3.1.9~~
+
 Ver. 2.4.0
 - ~~FORK: the root docker-compose.yaml builds this repository (it used the upstream Docker Hub image); upgrade.sh pulls the code and rebuilds instead of pulling the upstream image; README and the footer link to this fork's source (AGPL) and say that its 2.x is independent of upstream 2.x~~
 - ~~NEW: client names from reverse DNS for clients logged as "unknown" (`RESOLVE_CLIENT_NAMES`, `RESOLVE_NETWORKS`, `DNS_SERVERS`), cached in the table `dns_cache`; shown with a "DNS" tag, filterable, in the export~~

@@ -58,6 +58,25 @@ Indexes: existing ones + `host`.
   (`Oct 26 06:28:47`) are parsed with a regex/`fromisoformat`; `datefinder` is only the fallback.
 - Saving: batched `insert(..., conflict="update")` in chunks instead of get + update per message.
 - Errors: no unbounded recursive retry; the lock file is always removed (`try/finally`).
+- Import loop (2.5): `run.sh prod` runs `flock -n /tmp/lck_mlp python3 manage.py parse` every `PARSE_INTERVAL`
+  minutes in the background (0 = off); the compose files run the container with `init: true`.
+- Incremental import (2.5, `PARSE_REMEMBER_POSITION`, postfix only; off = unchanged full reads, see
+  `mlp/incremental.py`): per file a fingerprint (SHA-1 of the first min(size, 4096) decompressed bytes) and the
+  offset after the last complete line; a match continues there, a shorter file or no match is read from 0. Unfinished
+  messages (no qmgr `removed`; NOQUEUE rejects and SASL failures are always finished) keep their raw lines in
+  `PARSE_STATE_FILE`, replayed before their next line, together with values that depend on other messages' lines
+  (TLS flag, open TLS sessions, legacy multiple-recipient list), so every saved document is built from all its lines
+  (saving replaces `lines`/`recipients`). The state is written atomically and only after a save without errors;
+  pending messages expire after `PARSE_PENDING_DAYS` of log time; a new version or a changed document-related setting
+  discards the state (one full read).
+- Parser pattern overrides (2.5): `PARSER_{TO,FROM,SUBJECT,SIZE,CLIENT,RELAY,STATUS,MESSAGE_ID}_REGEX` replace the
+  pattern of that field for the configured MTA; it must compile and have the built-in number of capture groups
+  (postfix: from 1, subject 1, size 1, client 2, relay 3, status 4, message_id 1, to not supported; exim: to 3,
+  from 2, client 3, relay 3, status 8), else an error is logged and the built-in pattern stays. A postfix subject
+  taken by an override has the postfix-added ` from host[ip]; from=<..> to=<..>` tail removed.
+- exim (2.5): delivery lines (`=>`, `->`, `>>`, `**`, `==`, routing defers) give per-recipient `recipients` records
+  like postfix; the multi-recipient `mail_to` list (all MTAs) is built from unique recipients, `{mail_to,
+  mail_to_alias}` for an aliased one; `mail_to_alias` holds only the shown recipients' aliases.
 - Failed SASL logins (2.3, `IMPORT_SASL_FAILURES`, default on): the smtpd line `warning: <host>[<ip>]: SASL <method> authentication failed: <reason>[, sasl_username=<user>]` has no queue id; it becomes a record like a NOQUEUE reject - synthetic `queue_id` (hash of host, time and line, stable across imports), `status` `reject` with the message `SASL <method> authentication failed: <reason>`, `client`, `sasl_method`, `sasl_username` (capped at 256 characters), `service`, `tls`, no sender or recipients. Only accepted from `*smtpd` programs and at the start of the warning.
 
 ## HTTP API (JSON)
@@ -73,7 +92,7 @@ All timestamps in responses are ISO 8601 strings with offset (`2026-10-26T06:28:
 
 | method & path | body / query | answer |
 |---|---|---|
-| GET `/api/session` | — | `{authenticated, login, auth_mode: "local"\|"ldap", needs_setup, version, config: {mta, mail_domain, default_limit, max_limit, housekeeping_days, datetime_format, gui_max_log_period, exclude_from_top_senders: [], exclude_from_top_recipients: []}}`. Works without login (then `login: null`, `config` limited to `version`, `auth_mode`, `needs_setup`, `mail_domain`). |
+| GET `/api/session` | — | `{authenticated, login, auth_mode: "local"\|"ldap", needs_setup, version, config: {mta, mail_domain, default_limit, max_limit, housekeeping_days, datetime_format, gui_max_log_period, exclude_from_top_senders: [], exclude_from_top_recipients: [], exclude_columns: []}}` (`exclude_columns` = `EXCLUDE_GUI_COLUMNS`, column ids the SPA does not offer, 2.5). Works without login (then `login: null`, `config` limited to `version`, `auth_mode`, `needs_setup`, `mail_domain`). |
 | POST `/api/login` | `{login, password}` | `200 {login}` / `401`. With LDAP, `login` in the answer and the session is the account's value of the first `LDAP_USERNAME_ATTR` (e.g. the sAMAccountName also when the userPrincipalName was typed). LDAP failures: `LDAP_BIND_ERROR` 500 (service account), `LDAP_CONFIG_ERROR` 500 (invalid `LDAP_SEARCHFILTER`), `LDAP_ERROR` 502, `LDAP_UNREACHABLE` 503 (no server of `LDAP_CONNECT` answered), `LDAP_UNAVAILABLE` 500 (python-ldap missing) - generic messages only, the details go to the server log. |
 | POST `/api/logout` | — | `204` |
 | POST `/api/setup` | `{login, password}` | creates the first account; `409` if any account exists. Logs the new user in. |
