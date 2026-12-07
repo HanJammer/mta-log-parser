@@ -1,4 +1,4 @@
-<h1><img align="center" width="100" height="60" src="mlp/static/images/logo.png"> MTA Log Parser with Web UI</h1>
+<h1><img align="center" width="100" height="60" src="mlp/static/images/logo.png"> MTA Log Parser with React Web UI</h1>
 
 A small application that parses the logs of SMTP servers (**postfix**; also exim — see
 [this page](https://github.com/drlight17/mta-log-parser/wiki/Exim-and-correct-log-parsing) — sendmail and
@@ -20,40 +20,73 @@ React.
 
 ![Messages, light theme](docs/screenshots/messages-light.png)
 
-## What's new in 2.0
+## What this fork changes compared with the original (1.8.5)
 
-- **Several mail servers in one UI.** Every message records the server (`host`) that logged it — taken from the
-  syslog header, so one central syslog file with many servers works, and so do several files
-  (`MAIL_LOG_FILENAME=mail.log,mail.log.1`, globs, `.gz`). Queue IDs from different servers never collide.
-- **Much more data per message (postfix):** client (`host [ip]`) and SASL login, the receiving service
-  (`smtpd`, `submission`, `smtps`, `pickup`), relay (`host [ip]:port`, also `relay=none` and LMTP), DSN, delay and
-  delay breakdown, number of recipients, DKIM signature (from opendkim), TLS, and **every recipient's own
-  delivery** (address, original address, status, relay, DSN, delay, time).
-- **Honest status for multi-recipient mail.** A message gets the status of its worst delivery (bounced > rejected >
-  deferred > sent) instead of the old catch-all `multiple` — on servers that add an archive copy to every message
-  the old status hid failed deliveries. `LEGACY_MULTIPLE_STATUS=true` restores the 1.x behaviour.
-- **Hidden recipients** (2.1): `HIDDEN_RECIPIENTS=backup@archive.example.com` (addresses or patterns such as
-  `*@archive.example.com`) keeps an archive / `always_bcc` copy out of the recipient list, status and relay. The copy is
-  still shown, marked *hidden*, in the message details, and a failed archive delivery is noted in the status message.
-- **Original sender of forwarded mail** (2.1): SRS-rewritten envelope senders (postsrsd,
-  `SRS0=HHH=TT=example.com=john@srs.example.net`) are shown as `john@example.com` with an *SRS* tag; filtering by
-  sender matches both addresses (`DECODE_SRS=false` turns it off).
-- **New web UI:** choose, reorder and resize columns; filter any column (contains / does not contain / is exactly),
-  click any value to filter by it; every recipient and relay of a message listed right in the table (or the first
-  one and +N, see Settings); status chips, server picker, time presets; message drawer with all metadata,
-  the recipients table and the raw log lines; statistics per server, top senders / recipients / relays and a
-  timeline; dark and light themes; English, Polish and Russian.
-- **Client names from DNS** (2.4): when the mail servers use an external DNS, internal clients show up as
-  `unknown [10.1.2.3]`. With `RESOLVE_CLIENT_NAMES=true` the importer looks up their PTR names itself (only in
-  `RESOLVE_NETWORKS`, with the resolver in `DNS_SERVERS`), caches them for a day and shows them marked *DNS*.
-- **Long queue ids** (2.4): Postfix `enable_long_queue_ids=yes` is supported.
-- **Failed SASL logins** (2.3): `SASL ... authentication failed` warnings of smtpd show up as *Rejected* records
-  with the client, the SASL method and user name (status message `SASL PLAIN authentication failed: ...`), so
-  password guessing on the submission port is visible; `IMPORT_SASL_FAILURES=false` turns this off.
-- **Excel export** of the visible columns — current page or all matching rows — with an optional second sheet
-  listing every recipient delivery.
-- **Security hardening** (see [Security](#security)) and a faster importer (batched writes, no `datefinder` for
-  standard syslog timestamps).
+Everything below is new or reworked compared with drlight17/mta-log-parser 1.8.5, the version this fork started
+from (the release a version appeared in is in brackets; details in [CHANGES.md](CHANGES.md)).
+
+**Mail servers and log files**
+
+- **Several mail servers in one UI** (2.0): every message records the server (`host`) that logged it, taken from the
+  syslog header, so one central syslog file with many servers works; the message id is `<server>:<queue_id>`, so
+  queue ids of different servers never collide. A server picker, per-server statistics and the `host` filter use it.
+- **Several log files** (2.0): `MAIL_LOG_FILENAME` takes a list and globs (`mail.log,mail.log.1`, `*/mail.log`), `.gz`
+  files are read directly; `MAIL_HOST_NAME` names logs without a syslog header.
+- **Postfix long queue ids** (2.4, `enable_long_queue_ids=yes`).
+- **Timestamps** (2.0): RFC 3339 offsets are honoured, `LOG_TIMEZONE` applies only to timestamps without one; the
+  common formats are parsed without `datefinder`, and messages are saved in batches, so imports are much faster.
+
+**More data per message (postfix)**
+
+- **Client and relay** (2.0) as `host [ip]` / `host [ip]:port`, also `relay=none` and LMTP; SASL method and user;
+  receiving service (`smtpd`, `submission`, `smtps`, `pickup`); DSN, delay and delay breakdown; number of
+  recipients; DKIM signature (opendkim); TLS.
+- **Every recipient's own delivery** (2.0): address, original address, status, relay, DSN, delay and time.
+- **Honest status for multi-recipient mail** (2.0): the status of the worst delivery (bounced > rejected > deferred >
+  sent) instead of the catch-all `multiple`, which hid failed deliveries on servers that add an archive copy to every
+  message (`LEGACY_MULTIPLE_STATUS=true` restores 1.x).
+- **Hidden recipients** (2.1): `HIDDEN_RECIPIENTS` (addresses or patterns such as `*@archive.example.com`) keeps an
+  archive / `always_bcc` copy out of the recipient list, status, relay and statistics; it is still listed, marked
+  *hidden*, in the message details, and a failed archive delivery is noted in the status message.
+- **Original sender of forwarded mail** (2.1): SRS-rewritten senders (`SRS0=…=example.com=john@srs.example.net`) are
+  shown as `john@example.com` with an *SRS* tag; the sender filter matches both.
+- **Failed SASL logins** (2.3): smtpd's `SASL … authentication failed` warnings become rejected records with the
+  client, SASL method and user name, so password guessing on the submission port is visible
+  (`IMPORT_SASL_FAILURES=false` turns this off).
+- **Client names from DNS** (2.4): clients logged as `unknown [10.1.2.3]` - e.g. because the mail servers use an
+  external DNS - get their PTR name looked up by the importer (`RESOLVE_CLIENT_NAMES`, only `RESOLVE_NETWORKS`, own
+  resolver `DNS_SERVERS`, cached for a day), shown marked *DNS*.
+- **Subjects** (2.3): subjects folded over several header lines or cut off by Postfix (~200 characters) decode
+  correctly instead of showing `?` or raw `=?UTF-8?…` text.
+- **Rejected and dropped mail** (2.0, 2.4): NOQUEUE rejects keep their server, client, sender and recipient; a message
+  dropped by a milter (`milter-discard`) keeps its envelope and the reason.
+- **Fields from the right lines only** (2.0): a Subject header or a remote server's reply can no longer set the
+  recipient, status, relay or client of a message.
+
+**Web UI (rewritten in React)**
+
+- Choose, reorder and resize columns; every recipient and relay listed in the table cell (or the first one and +N).
+- Filter any column (contains / does not contain / is exactly); click any value to filter by it, Alt+click to
+  exclude it; status chips, server picker, time presets; the address bar holds the filters, *Share* copies a link.
+- Message drawer with all metadata, every recipient's delivery and the raw log lines.
+- Statistics: per server, top senders / recipients / relays, timeline.
+- Excel export of the visible columns (current page or all matching rows) with an optional sheet of all deliveries.
+- Dark and light themes, English / Polish / Russian, times in local time or UTC.
+
+**API, accounts and LDAP**
+
+- **JSON API** (2.0) with any number of filters, documented in [docs/DESIGN-v2.md](docs/DESIGN-v2.md).
+- **LDAP** (2.2): several servers in `LDAP_CONNECT` (failover), login by sAMAccountName or userPrincipalName
+  (`LDAP_USERNAME_ATTR` list), explained errors in the log and `run.sh ldaptest <login>` to check the configuration
+  step by step; referrals are reported, never followed.
+
+**Security and operations**
+
+- **Security fixes** (2.0) for the problems found in a review of 1.8.5 - see [Security](#security).
+- **Docker** (2.0, 2.4): non-root container, read-only log mount, RethinkDB admin UI on localhost only; the image is
+  built from this repository and `upgrade.sh` pulls and rebuilds it.
+- **Tests and demo data** (2.0): pytest suites for the parser, importer and API; a synthetic multi-server log
+  generator for demos and screenshots.
 
 The design document with the data model and the full API is in [docs/DESIGN-v2.md](docs/DESIGN-v2.md).
 
@@ -227,15 +260,14 @@ location /logs/ {
   (example domains and documentation IP ranges only) — the screenshots above were made from it.
 - Web UI: see [web/README.md](web/README.md) (`npm run dev:mock` runs it without a backend).
 
-More information: [project wiki](https://github.com/drlight17/mta-log-parser/wiki).
+The upstream [project wiki](https://github.com/drlight17/mta-log-parser/wiki) describes 1.x; parts of it (e.g. exim logging) still apply.
 
 # License
 
 This project is licensed under the **GNU AGPL v3**. For full details, see `LICENSE.txt` and `AGPL-3.0.txt`.
 
-# 💰 Support
-This application is absolutely free. But any attention motivates me to support the application. You can send a donation of $1 or more to a TON wallet:
-```
-UQBz_YJrj5-PCpYIqr7wsdspdSgrzETS02N2t0KSo1njX0FJ
-```
-and/or [![GitHub stars](https://img.shields.io/github/stars/drlight17/mta-log-parser.svg?style=social&label=Star&logo=github)](https://github.com/drlight17/mta-log-parser) this repository.
+# Credits
+
+MTA Log Parser was written by [drlight17](https://github.com/drlight17/mta-log-parser), based on the
+[Privex postfix log parser](https://github.com/Privex/postfix-parser). If this fork is useful to you, consider
+supporting the original author through the upstream project page.
