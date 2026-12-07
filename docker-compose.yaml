@@ -1,8 +1,13 @@
-# compose file for deploy
+# Compose file of this fork: builds the image from this repository (docker compose up -d --build, or ./upgrade.sh).
+# Never use the Docker Hub image drlight17/mta-log-parser here - that is the upstream project, a different
+# application with its own data model. build/docker-compose.yaml is the same file (kept for older instructions).
 services:
   mlp:
-    image: drlight17/mta-log-parser:latest
     container_name: mta-log-parser
+    image: mta-log-parser-fork:local
+    build:
+      context: .
+      dockerfile: Dockerfile
     command: /app/run.sh ${COMMAND:-prod}
     ports:
       - ${PORT}:${PORT}

@@ -12,7 +12,12 @@ export function Footer({ version }: { version: string }) {
         <Trans
           i18nKey="footer.main"
           values={{ year, version }}
-          components={{ src: <a href="https://github.com/drlight17/mta-log-parser" {...ext} />, lic: <a href="https://www.gnu.org/licenses/agpl-3.0.html" {...ext} /> }}
+          components={{
+            // AGPL: the source of the version that is running (this fork), and the project it forks
+            src: <a href="https://github.com/HanJammer/mta-log-parser" {...ext} />,
+            up: <a href="https://github.com/drlight17/mta-log-parser" {...ext} />,
+            lic: <a href="https://www.gnu.org/licenses/agpl-3.0.html" {...ext} />,
+          }}
         />
       </p>
       <p className="footer-upstream">

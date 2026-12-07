@@ -13,6 +13,7 @@ Unreleased VER.
 - parse log file from the new lines since last parsing
 
 Ver. 2.4.0
+- ~~FORK: the root docker-compose.yaml builds this repository (it used the upstream Docker Hub image); upgrade.sh pulls the code and rebuilds instead of pulling the upstream image; README and the footer link to this fork's source (AGPL) and say that its 2.x is independent of upstream 2.x~~
 - ~~NEW: client names from reverse DNS for clients logged as "unknown" (`RESOLVE_CLIENT_NAMES`, `RESOLVE_NETWORKS`, `DNS_SERVERS`), cached in the table `dns_cache`; shown with a "DNS" tag, filterable, in the export~~
 - ~~NEW: Postfix long queue ids (`enable_long_queue_ids=yes`)~~
 - ~~NEW: a message dropped by a milter (`milter-discard:`) gets its sender, recipient and the reason~~

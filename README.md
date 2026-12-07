@@ -7,7 +7,13 @@ you trace mail in a web UI: who sent what to whom, through which server, client 
 delivery ended.
 
 The backend is [Quart](https://github.com/pgjones/quart) (JSON API); the web UI is a single-page app built with
-React. This is a fork of the abandoned [Privex postfix log parser](https://github.com/Privex/postfix-parser).
+React.
+
+> **This is a fork** (https://github.com/HanJammer/mta-log-parser) of [drlight17/mta-log-parser](https://github.com/drlight17/mta-log-parser) 1.8.5,
+> which itself continues the [Privex postfix log parser](https://github.com/Privex/postfix-parser). Its 2.x line
+> (new UI, JSON API, data model) is independent of upstream's own 2.x releases: the version numbers are not
+> comparable, the data is not interchangeable, and the upstream Docker image or upgrade script must not be used for
+> an installation of this fork.
 
 > **This application is NOT intended to be public facing.** Keep it inside a corporate VPN / LAN and put it behind
 > HTTPS. It has its own accounts (stored in RethinkDB, hashed) or LDAP — one of the two is active at a time.
@@ -85,14 +91,12 @@ filter in the API (`/api/emails?<field>=text`, `<field>__not=text`, `<field>__eq
 **Requirements:** Docker with the compose plugin.
 
 ```bash
-git clone https://github.com/drlight17/mta-log-parser
+git clone https://github.com/HanJammer/mta-log-parser
 cd mta-log-parser
 cp example.env .env
 nano .env          # at least MAIL_LOG_PATH, MAIL_LOG_FILENAME and a long random SECRET_KEY
 
-# build the image yourself (needed for 2.0 until a 2.0 image is published on Docker Hub)
-cp -f build/Dockerfile ./Dockerfile
-cp -f build/docker-compose.yaml ./docker-compose.yaml
+# the image is built from this repository (there is no published image of this fork)
 docker compose up -d --build
 
 # import the logs every minute (host crontab)
@@ -125,9 +129,15 @@ Docker notes:
 - Include the previous rotated file so messages that span a rotation stay complete:
   `MAIL_LOG_FILENAME=mail.log,mail.log.1`.
 
+## Upgrading
+
+`./upgrade.sh` pulls the code (`git pull --ff-only`), rebuilds the image and restarts the containers. Data and
+`.env` are kept; new settings are optional (see [example.env](example.env) and [CHANGES.md](CHANGES.md)).
+
 ## Upgrading from 1.x
 
-1. Rebuild/pull the image and restart (`upgrade.sh` does that for the Docker Hub image).
+1. Rebuild the image from this repository and restart: `./upgrade.sh` (git pull, build, up). Do not use the
+   upstream image `drlight17/mta-log-parser` or upstream's upgrade script.
 2. **Message IDs changed** from `<queue_id>` to `<server>:<queue_id>`. Messages already stored keep their old ID, so
    messages that are still in the current log appear twice until `HOUSEKEEPING_DAYS` removes the old copies. To drop
    the 1.x documents right away, run in the RethinkDB admin UI (Data Explorer):
@@ -188,7 +198,7 @@ python3 -m pip install -U pipenv
 adduser --gecos "" --disabled-password mailparser
 gpasswd -a mailparser adm        # read access to the mail log
 su - mailparser
-git clone https://github.com/drlight17/mta-log-parser && cd mta-log-parser
+git clone https://github.com/HanJammer/mta-log-parser && cd mta-log-parser
 pipenv install
 cp example.env .env && nano .env
 crontab -e     # * * * * * flock /tmp/lck_mailparser /home/mailparser/mta-log-parser/run.sh cron

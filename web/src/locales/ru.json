@@ -397,7 +397,7 @@
     }
   },
   "footer": {
-    "main": "Парсер логов MTA © 2023–{{year}} от drlight, вер. {{version}}, по лицензии <lic>GNU AGPL v3</lic> | <src>Исходный код на GitHub</src>",
+    "main": "MTA Log Parser {{version}} (форк) © 2023–{{year}} drlight и соавторы, лицензия <lic>GNU AGPL v3</lic> | <src>Исходный код этого форка</src> | <up>Исходный проект</up>",
     "privex": "Основан на Postfix Log Parser 1.1.2 © 2019 от Privex Inc. по лицензии <lic>GNU AGPL v3</lic> | <src>Исходный код на GitHub</src>"
   }
 }
