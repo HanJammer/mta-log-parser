@@ -1,4 +1,4 @@
-<h1><img align="center" width="100" height="60" src="mlp/static/images/logo.png"> MTA Log Parser with React Web UI</h1>
+<h1><img align="center" width="64" height="64" src="docs/logo.svg" alt=""> MTA Log Parser with React Web UI</h1>
 
 A small application that parses the logs of SMTP servers (**postfix**; also exim — see
 [this page](https://github.com/drlight17/mta-log-parser/wiki/Exim-and-correct-log-parsing) — sendmail and

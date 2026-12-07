@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="128" height="128">
+  <!-- The app's air-mail envelope (web/src/shell/Brand.tsx), for the README. -->
+  <defs>
+    <clipPath id="c"><rect x="2" y="6" width="28" height="20" rx="3"/></clipPath>
+    <pattern id="p" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="3.4" height="8" fill="#c8323c"/>
+      <rect x="4" width="3.4" height="8" fill="#2b4c9b"/>
+    </pattern>
+  </defs>
+  <g clip-path="url(#c)">
+    <rect x="2" y="6" width="28" height="20" fill="#ffffff"/>
+    <rect x="2" y="6" width="28" height="20" fill="url(#p)"/>
+    <rect x="4.6" y="8.6" width="22.8" height="14.8" rx="1" fill="#ffffff"/>
+  </g>
+  <path d="M7.5 12l8.5 5.6 8.5-5.6" fill="none" stroke="#18202b" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
