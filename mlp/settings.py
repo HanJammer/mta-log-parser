@@ -151,13 +151,56 @@ gui_max_log_period = env_int('GUI_MAX_LOG_PERIOD', 4320)
 # add mta var from env
 mta = env('MTA', '').strip().lower() or 'postfix'
 
+# Columns the web UI must not offer (table, column chooser, export). Our column ids, plus upstream's names
+# (mail_from, mail_to, id/queue_id, timestamp). Time and status always stay. Not an access control: the message
+# details and the API still show every field.
+_COLUMN_ALIASES = {'mail_from': 'from', 'sender': 'from', 'mail_to': 'to', 'recipient': 'to', 'recipients': 'to',
+                   'id': 'queue_id', 'timestamp': 'time', 'sasl_username': 'sasl', 'status.message': 'status_message'}
+exclude_gui_columns = []
+for _c in env_csv('EXCLUDE_GUI_COLUMNS', []):
+    _c = _COLUMN_ALIASES.get(_c.strip().lower(), _c.strip().lower())
+    if _c and _c not in ('time', 'status') and _c not in exclude_gui_columns:
+        exclude_gui_columns.append(_c)
+
 # add exclude from top senders
 exclude_from_top_senders = env('EXCLUDE_FROM_TOP_SENDERS', '')
 
 # add exclude from top recipients
 exclude_from_top_recipients = env('EXCLUDE_FROM_TOP_RECIPIENTS', '')
 
-log_timezone = pytz.timezone(env('LOG_TIMEZONE', 'UTC'))
+def detect_log_timezone(environ=None, timezone_file='/etc/timezone', localtime='/etc/localtime'):
+    """
+    Timezone of log timestamps that carry no offset (BSD syslog "Oct 26 06:28:47"): ``LOG_TIMEZONE``, else the
+    machine's own zone - ``TZ``, ``/etc/timezone`` or the ``/etc/localtime`` link - else UTC. Mail servers log in
+    their local time, so the host's zone is a better default than UTC; RFC 3339 timestamps carry their offset and are
+    not affected.
+    """
+    get = (lambda k: (environ or {}).get(k, '')) if environ is not None else (lambda k: env(k, ''))
+    candidates = [get('LOG_TIMEZONE'), get('TZ')]
+    try:
+        with open(timezone_file, encoding='utf-8') as fh:
+            candidates.append(fh.read().strip())
+    except OSError:
+        pass
+    try:
+        target = path.realpath(localtime)
+        if 'zoneinfo/' in target.replace('\\', '/'):
+            candidates.append(target.replace('\\', '/').split('zoneinfo/', 1)[1])
+    except OSError:
+        pass
+    for i, name in enumerate(candidates):
+        name = (name or '').strip().lstrip(':')
+        if not name:
+            continue
+        try:
+            return pytz.timezone(name)
+        except pytz.UnknownTimeZoneError:
+            if i == 0:
+                raise ValueError(f'LOG_TIMEZONE={name!r} is not a known timezone (e.g. Europe/Warsaw, UTC)')
+    return pytz.UTC
+
+
+log_timezone = detect_log_timezone()
 """
 If your mail.log isn't in UTC, set the LOG_TIMEZONE env var to a pytz compatible timezone
 """

@@ -92,6 +92,8 @@ export interface SessionConfig {
   gui_max_log_period?: number;
   exclude_from_top_senders?: string[];
   exclude_from_top_recipients?: string[];
+  /** EXCLUDE_GUI_COLUMNS: column ids the admin removed from the UI */
+  exclude_columns?: string[];
 }
 
 export interface Session {

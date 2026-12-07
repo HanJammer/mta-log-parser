@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowDown, ArrowUp, Columns3, GripVertical, RotateCcw } from 'lucide-react';
+import { useSession } from '../../api/hooks';
 import { ALL_COLUMN_IDS } from '../../lib/columns';
 import { DEFAULT_COLUMNS, setPrefs, usePrefs } from '../../lib/prefs';
 import { Button, cx } from '../../ui/primitives';
@@ -14,8 +15,11 @@ export function ColumnChooser() {
   const [dragging, setDragging] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
   const anchor = useRef<HTMLButtonElement>(null);
-  const visible = columns.filter((c) => ALL_COLUMN_IDS.includes(c));
-  const hidden = ALL_COLUMN_IDS.filter((c) => !visible.includes(c));
+  // EXCLUDE_GUI_COLUMNS: columns the admin removed are not offered at all
+  const excluded = useSession().data?.config?.exclude_columns ?? [];
+  const available = ALL_COLUMN_IDS.filter((c) => !excluded.includes(c));
+  const visible = columns.filter((c) => available.includes(c));
+  const hidden = available.filter((c) => !visible.includes(c));
 
   const set = (next: string[]) => setPrefs({ columns: next.length ? next : ['time'] });
   const toggle = (id: string) => set(visible.includes(id) ? visible.filter((c) => c !== id) : [...visible, id]);

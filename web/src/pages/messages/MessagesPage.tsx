@@ -26,7 +26,7 @@ export function MessagesPage() {
   const { state, update, setFilters } = useListState();
   const q = useEmails(state, limit, prefs.refresh, true);
   const rows = useMemo(() => q.data?.result ?? [], [q.data]);
-  const columns = visibleColumns(prefs.columns);
+  const columns = visibleColumns(prefs.columns, config.exclude_columns);
 
   useEffect(() => {
     document.title = `${t('nav.messages')} · ${t('app.title')}`;

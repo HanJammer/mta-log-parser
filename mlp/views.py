@@ -154,6 +154,7 @@ async def api_session():
             'gui_max_log_period': settings.gui_max_log_period,
             'exclude_from_top_senders': [x.strip() for x in settings.exclude_from_top_senders.split(',') if x.strip()],
             'exclude_from_top_recipients': [x.strip() for x in settings.exclude_from_top_recipients.split(',') if x.strip()],
+            'exclude_columns': list(settings.exclude_gui_columns),
         })
     return jsonify(data)
 

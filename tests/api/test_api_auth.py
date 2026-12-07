@@ -35,8 +35,9 @@ async def test_setup_flow(client, db):
     data = await _json(await client.get('/api/session'))
     assert data['authenticated'] is True and data['login'] == 'first.admin' and data['needs_setup'] is False
     for key in ('mta', 'mail_domain', 'default_limit', 'max_limit', 'housekeeping_days', 'datetime_format',
-                'gui_max_log_period', 'exclude_from_top_senders', 'exclude_from_top_recipients'):
+                'gui_max_log_period', 'exclude_from_top_senders', 'exclude_from_top_recipients', 'exclude_columns'):
         assert key in data['config']
+    assert data['config']['exclude_columns'] == []
     # second setup refused, even from an anonymous client
     other = client.app.test_client()
     res = await post(other, '/api/setup', {'login': 'intruder', 'password': 'longenough1'})
@@ -518,3 +519,9 @@ async def test_unhandled_error_has_no_traceback(make_app, db, monkeypatch):
     body = await res.get_data(as_text=True)
     assert 'secret internals' not in body and 'Traceback' not in body
     assert (await res.get_json())['error_code'] == 'UNKNOWN_ERROR'
+
+
+async def test_exclude_gui_columns_in_session(authed, monkeypatch):
+    monkeypatch.setattr(settings, 'exclude_gui_columns', ['relay', 'sasl'])
+    data = await _json(await authed.get('/api/session'))
+    assert data['config']['exclude_columns'] == ['relay', 'sasl']

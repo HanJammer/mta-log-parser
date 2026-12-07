@@ -592,6 +592,22 @@ def test_subject_without_space_after_colon():
     assert lm['subject'] == 'Faktura 12'
 
 
+def test_log_timezone_detection(tmp_path):
+    from mlp.settings import detect_log_timezone
+    none = str(tmp_path / 'missing')
+    assert str(detect_log_timezone({'LOG_TIMEZONE': 'Europe/Warsaw', 'TZ': 'Asia/Tokyo'}, none, none)) == 'Europe/Warsaw'
+    assert str(detect_log_timezone({'TZ': 'Asia/Tokyo'}, none, none)) == 'Asia/Tokyo'
+    assert str(detect_log_timezone({'TZ': ':America/New_York'}, none, none)) == 'America/New_York'
+    tzfile = tmp_path / 'timezone'
+    tzfile.write_text('Europe/Berlin\n')
+    assert str(detect_log_timezone({}, str(tzfile), none)) == 'Europe/Berlin'
+    # an unknown TZ falls through to the next source, an unknown LOG_TIMEZONE is an error
+    assert str(detect_log_timezone({'TZ': 'Nowhere/Nothing'}, str(tzfile), none)) == 'Europe/Berlin'
+    assert str(detect_log_timezone({}, none, none)) == 'UTC'
+    with pytest.raises(ValueError):
+        detect_log_timezone({'LOG_TIMEZONE': 'Mars/Olympus'}, none, none)
+
+
 def test_housekeeping_days_disabled(monkeypatch):
     assert mlp_main._housekeeping_days('') is None
     assert mlp_main._housekeeping_days(0) is None

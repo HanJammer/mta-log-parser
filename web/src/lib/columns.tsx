@@ -333,7 +333,7 @@ export const COLUMN_MAP: Record<string, ColumnDef> = Object.fromEntries(COLUMNS.
 export const ALL_COLUMN_IDS = COLUMNS.map((c) => c.id);
 
 /** Visible columns from prefs, dropping unknown ids. */
-export function visibleColumns(ids: string[]): ColumnDef[] {
-  const out = ids.map((id) => COLUMN_MAP[id]).filter(Boolean);
+export function visibleColumns(ids: string[], excluded: readonly string[] = []): ColumnDef[] {
+  const out = ids.filter((id) => !excluded.includes(id)).map((id) => COLUMN_MAP[id]).filter(Boolean);
   return out.length ? out : [COLUMN_MAP.time];
 }
