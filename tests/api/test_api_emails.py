@@ -344,6 +344,19 @@ async def test_client_filter_matches_looked_up_name(authed, db):
     assert await ids(authed, 'client__eq=') == set()
 
 
+
+async def test_queue_id_filter_matches_the_milter_reception(authed, db):
+    d, conn = db
+    await d.table('sent_mail').insert({
+        'id': 'mx08:4jkQ1y7NmdzBQwD', 'queue_id': '4jkQ1y7NmdzBQwD', 'handoff_queue_id': '4jkQ1x2HbczBQwC',
+        'host': 'mx08', 'lines': [], 'timestamp': ts('2026-10-27T09:00:00+00:00'),
+        'first_attempt': ts('2026-10-27T09:00:00+00:00'), 'last_attempt': ts('2026-10-27T09:00:00+00:00'),
+        'mail_from': 'alice@example.com', 'mail_to': 'bob@example.org', 'status': {'code': 'sent', 'message': ''},
+        'client': {'host': 'unknown', 'ip': '192.0.2.10'}}).run(conn)
+    assert await ids(authed, 'queue_id=4jkQ1x2Hbcz') == {'mx08:4jkQ1y7NmdzBQwD'}
+    assert await ids(authed, 'queue_id__eq=4jkQ1y7NmdzBQwD') == {'mx08:4jkQ1y7NmdzBQwD'}
+    assert 'mx08:4jkQ1y7NmdzBQwD' not in await ids(authed, 'queue_id__not=4jkQ1x2HbczBQwC')
+
 async def test_stats_top_relays(authed):
     rows = await stats(authed, 'top_relays=1')
     assert {r['relay']: r['count'] for r in rows} == {

@@ -12,6 +12,12 @@ Unreleased VER.
 - provide variables in .env for user defined parser regexps override
 - parse log file from the new lines since last parsing
 
+Ver. 2.5.2
+- ~~NEW: milter hand-off (`MERGE_MILTER_HANDOFF`, default on): a reception a milter discarded (`milter-discard`, e.g. MailScanner in milter mode) is merged into the copy the milter injected again from the local host - one entry per mail, with the real client, SASL login, TLS and all log lines; paired by the queue id in a logged Received header, else by Message-ID within an hour; also across import runs~~
+- ~~NEW: the queue id filter also finds the reception's queue id (`handoff_queue_id`, shown in the message details)~~
+- ~~PERF: `MAIL_LOG_TIMESTAMP_CONVERT` is ignored (a warning is logged): it formatted every log line time as text, several hundred times slower than the rest of the import, and in UTC instead of the time zone chosen in the UI~~
+- ~~BUG: incremental import kept messages dropped by a milter (`milter-discard`, end-of-message `milter-reject`) as unfinished for `PARSE_PENDING_DAYS`~~
+
 Ver. 2.5.1
 - ~~PERF: messages are sent to RethinkDB as one JSON text per batch (`r.json`) instead of the driver's per-value query encoding: about 12x less CPU time while saving (on a day's log of 470,000 lines: 8 s -> 0.65 s), the stored documents are the same~~
 

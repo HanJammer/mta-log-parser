@@ -1,14 +1,11 @@
 from dataclasses import dataclass, field
 from datetime import datetime
-# TODO dayjs? as moment is deprecated
-import moment
 from typing import List, Optional
 
 from dateutil.parser import parse
 from privex.helpers import Dictable, is_false
 
 from mlp.settings import log_timezone
-from mlp import settings
 
 import logging
 log = logging.getLogger(__name__)
@@ -40,12 +37,7 @@ class PostfixLog(Dictable):
 
     def clean_dict(self, convert_time=str) -> dict:
         data = dict(self)
-        # log lines timestamp convert before append (for message related log view)
-        # this data conversion uses only one thread and takes too long so do it according to mail_log_timestamp_convert variable value
-        if settings.mail_log_timestamp_convert:
-            data['timestamp'] = moment.date(str(self.timestamp)).format(settings.datetime_format)
-        else:
-            data['timestamp'] = _convert(self.timestamp, convert_time)
+        data['timestamp'] = _convert(self.timestamp, convert_time)
         return data
 
 

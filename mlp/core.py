@@ -48,8 +48,9 @@ __STORE = {}
 
 # Indexes the web API relies on, created in addition to ``settings.rethink_tables``.
 EXTRA_INDEXES = {'sent_mail': ['host', 'service', 'queue_id', 'subject', 'size']}
-# Tables that are not in ``settings.rethink_tables`` (reverse DNS cache, see mlp.rdns).
-EXTRA_TABLES = ['dns_cache']
+# Tables that are not in ``settings.rethink_tables``, with their secondary indexes: reverse DNS cache (mlp.rdns),
+# receptions merged into the message a milter injected again (mlp.handoff).
+EXTRA_TABLES = {'dns_cache': [], 'handoff_stubs': ['merged_into', 'timestamp']}
 
 
 # Connections are bound to the current asyncio context: each web request (one task per request) uses its own
@@ -225,10 +226,18 @@ async def _ensure_schema(r, conn):
                 created.append(index)
         if created:
             await db.table(t).index_wait(*created).run(conn, array_limit=settings.rethink_arr_limit)
-    for t in EXTRA_TABLES:
+    for t, extra_indexes in EXTRA_TABLES.items():
         if t not in rtables:
             log.debug('Table %s did not exist. Creating.', t)
             await db.table_create(t).run(conn, array_limit=settings.rethink_arr_limit)
+        if extra_indexes:
+            idxs = await db.table(t).index_list().run(conn, array_limit=settings.rethink_arr_limit)
+            created = [i for i in extra_indexes if i not in idxs]
+            for index in created:
+                log.debug('Index %s on table %s did not exist. Creating.', index, t)
+                await db.table(t).index_create(index).run(conn, array_limit=settings.rethink_arr_limit)
+            if created:
+                await db.table(t).index_wait(*created).run(conn, array_limit=settings.rethink_arr_limit)
 
 
 async def run(query, conn, timeout: float = None, **kwargs):

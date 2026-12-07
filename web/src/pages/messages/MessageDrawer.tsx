@@ -157,6 +157,9 @@ function Detail({ e }: { e: Email }) {
           <Row label={t('col.queue_id')} mono>
             {e.queue_id}
           </Row>
+          <Row label={t('detail.handoffQueueId')} mono>
+            {e.handoff_queue_id}
+          </Row>
           <Row label={t('detail.id')} mono>
             {e.id}
           </Row>

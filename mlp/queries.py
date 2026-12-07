@@ -142,6 +142,10 @@ def candidates(fname: str, row):
         # the original sender and, for SRS-rewritten senders, the rewritten address
         srs = _s(row['srs_from'])
         return r.expr([_s(row['mail_from'])]).union(r.branch(srs.ne(''), [srs], []))
+    if fname == 'queue_id':
+        # also the queue id under which a milter took the message over before injecting it again (mlp.handoff)
+        first = _s(row['handoff_queue_id'])
+        return r.expr([_s(row['queue_id'])]).union(r.branch(first.ne(''), [first], []))
     if fname == 'log_lines':
         return _arr(row['lines']).map(lambda line: _s(line['message']))
     if '.' in fname:

@@ -53,7 +53,7 @@ def _signature() -> dict:
         timezone=str(settings.log_timezone), sasl=bool(settings.import_sasl_failures),
         hidden=list(settings.hidden_recipients), srs=bool(settings.decode_srs),
         legacy_multiple=bool(settings.legacy_multiple_status), ignore=sorted(settings.ignore_domains or []),
-        input_length=settings.datetime_input_length, convert_time=bool(settings.mail_log_timestamp_convert),
+        handoff=bool(settings.merge_milter_handoff), input_length=settings.datetime_input_length, convert_time=bool(settings.mail_log_timestamp_convert),
         datetime_format=settings.datetime_format if settings.mail_log_timestamp_convert else None,
     )
 

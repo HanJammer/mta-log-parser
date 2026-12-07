@@ -311,6 +311,7 @@
     "copyFailed": "Could not copy: the page is not served over HTTPS. Select the text and copy it by hand.",
     "noLines": "No log lines stored for this message.",
     "srsFrom": "SRS address",
+    "handoffQueueId": "Received by the milter as",
     "hiddenRecipient": "hidden",
     "hiddenRecipientHint": "Matches HIDDEN_RECIPIENTS: not counted in the recipient list, status or relay",
     "clientDns": "Name (reverse DNS)"

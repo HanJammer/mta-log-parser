@@ -30,6 +30,7 @@ Existing fields stay (old UI-independent consumers and stats code rely on them).
 | `timestamp`, `first_attempt`, `last_attempt` | time | RethinkDB time, UTC. The offset in the log line (e.g. `+02:00`) must be honoured; `LOG_TIMEZONE` applies only when the line has no offset. |
 | `mail_from` | str | **changed** (`DECODE_SRS=true`, default): an SRS-rewritten envelope sender (`SRS0=HHH=TT=example.com=john@srs.forwarder.net`, also SRS1) is stored decoded (`john@example.com`). |
 | `srs_from` | str | **new**. The SRS address `mail_from` was decoded from; absent otherwise. The `mail_from` filter matches both. |
+| `handoff_queue_id` | str | **new** (2.5.2, `MERGE_MILTER_HANDOFF=true`). Queue id of the reception a milter discarded and injected again under this message's queue id (see *Milter hand-off*); absent otherwise. The `queue_id` filter matches it too. |
 | `mail_to` | str | legacy: single address, or JSON-encoded list (strings or `{mail_to, mail_to_alias}`) when status is `multiple`. Keep as is. |
 | `mail_to_alias` | dict | legacy |
 | `recipients` | list | **new**. One entry per recipient, latest delivery attempt wins: `{to, orig_to, status: {code, message}, relay: {host, ip, port}, dsn, delay, delays, timestamp, hidden}`. `hidden: true` marks recipients matching `HIDDEN_RECIPIENTS` (addresses or shell patterns, e.g. an `always_bcc` archive copy): they are left out of `mail_to`, `multiple`, `status` and `relay` unless the message has no other recipient; a failed hidden delivery is appended to `status.message` as `[hidden recipient <addr>: <code>]`. |
@@ -71,6 +72,20 @@ Indexes: existing ones + `host`.
   (saving replaces `lines`/`recipients`). The state is written atomically and only after a save without errors;
   pending messages expire after `PARSE_PENDING_DAYS` of log time; a new version or a changed document-related setting
   discards the state (one full read).
+- Milter hand-off (2.5.2, `MERGE_MILTER_HANDOFF=true`, postfix, `mlp/handoff.py`): a milter such as MailScanner
+  takes the message (Postfix logs `milter-discard:` for the reception A) and injects it again from the local host
+  (MailScanner: QMQP), where it is queued and delivered under queue id B. B (client on a loopback address) takes over
+  A's client, `service`, `sasl_*`, `tls`, earlier `timestamp`/`first_attempt`, missing envelope values and A's lines
+  (sorted by time); `handoff_queue_id` = A. Pairing on the same host, A a `milter-discard` without deliveries, each A
+  once: (1) a logged Received header of B names A's queue id (`... with SMTP id <A>`); (2) an earlier pairing;
+  (3) same Message-ID, B received within an hour after A, the earliest A first. A is moved from `sent_mail` to the
+  table `handoff_stubs` (A's document plus `merged_into` = B's id; indexes `merged_into`, `timestamp`; housekeeping
+  deletes it with B's age), so a B rebuilt later (incremental import, deferred delivery) is merged the same way. A
+  discard never injected again stays in `sent_mail`. `milter-discard:` and `milter-reject: END-OF-MESSAGE` end a
+  message for the incremental import (no qmgr `removed` follows).
+- `MAIL_LOG_TIMESTAMP_CONVERT` (1.x: log line times stored as text in `DATETIME_FORMAT`, in UTC) is ignored since
+  2.5.2 (several hundred times slower import; the UI formats times itself). Documents imported with it keep text
+  times in `lines` until their lines are imported again.
 - Parser pattern overrides (2.5): `PARSER_{TO,FROM,SUBJECT,SIZE,CLIENT,RELAY,STATUS,MESSAGE_ID}_REGEX` replace the
   pattern of that field for the configured MTA; it must compile and have the built-in number of capture groups
   (postfix: from 1, subject 1, size 1, client 2, relay 3, status 4, message_id 1, to not supported; exim: to 3,

@@ -43,6 +43,8 @@ export interface LogLine {
 export interface Email {
   id: string;
   queue_id?: string | null;
+  /** queue id of the reception a milter discarded before injecting the message again (merged into this one) */
+  handoff_queue_id?: string | null;
   host?: string | null;
   timestamp?: string | null;
   first_attempt?: string | null;

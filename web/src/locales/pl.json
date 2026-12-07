@@ -317,6 +317,7 @@
     "copyFailed": "Nie udało się skopiować: strona nie działa przez HTTPS. Zaznacz tekst i skopiuj go ręcznie.",
     "noLines": "Dla tej wiadomości nie zapisano linii logu.",
     "srsFrom": "Adres SRS",
+    "handoffQueueId": "Przyjęta przez milter jako",
     "hiddenRecipient": "ukryty",
     "hiddenRecipientHint": "Pasuje do HIDDEN_RECIPIENTS: nie liczy się do listy odbiorców, statusu ani relaya",
     "clientDns": "Nazwa (odwrotny DNS)"

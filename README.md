@@ -60,6 +60,8 @@ from (the release a version appeared in is in brackets; details in [CHANGES.md](
   correctly instead of showing `?` or raw `=?UTF-8?…` text.
 - **Rejected and dropped mail** (2.0, 2.4): NOQUEUE rejects keep their server, client, sender and recipient; a message
   dropped by a milter (`milter-discard`) keeps its envelope and the reason.
+- **Milter hand-off** (2.5.2): when a milter such as MailScanner takes a message and injects it again, the two queue
+  entries become one: the delivered message with the real client, login and all log lines (`MERGE_MILTER_HANDOFF`).
 - **Fields from the right lines only** (2.0): a Subject header or a remote server's reply can no longer set the
   recipient, status, relay or client of a message.
 
@@ -77,6 +79,7 @@ from (the release a version appeared in is in brackets; details in [CHANGES.md](
 
 - **Import loop inside the container:** every `PARSE_INTERVAL` minutes, no host cron job.
 - **Faster saving** (2.5.1): about 12x less CPU time when writing messages to RethinkDB.
+- `MAIL_LOG_TIMESTAMP_CONVERT` is ignored (2.5.2): it slowed the import down several hundred times.
 - **Incremental import** (`PARSE_REMEMBER_POSITION=true`, postfix): only new lines are read; files are recognised by
   content across rename rotation, copytruncate and `.gz` compression; messages that span runs are completed from
   their saved lines, so the documents are the same as with a full read.
@@ -199,7 +202,7 @@ Docker notes:
    now have at least 8 characters for new accounts.
 4. The old web UI (`/emails`, `/auth`, form logins) is gone; bookmarks to `/emails?...` open the new UI.
 5. New settings — all optional — are documented in [example.env](example.env): `MAIL_HOST_NAME`,
-   `LEGACY_MULTIPLE_STATUS`, `HIDDEN_RECIPIENTS`, `DECODE_SRS`, `IMPORT_SASL_FAILURES`, `RESOLVE_CLIENT_NAMES` and `DNS_*`, `PARSE_INTERVAL`, `PARSE_REMEMBER_POSITION`, `EXCLUDE_GUI_COLUMNS`, `IMPORT_BATCH_SIZE`, `LOCK_FILE`, `SESSION_COOKIE_SECURE`, `SESSION_LIFETIME_HOURS`,
+   `LEGACY_MULTIPLE_STATUS`, `HIDDEN_RECIPIENTS`, `DECODE_SRS`, `IMPORT_SASL_FAILURES`, `MERGE_MILTER_HANDOFF`, `RESOLVE_CLIENT_NAMES` and `DNS_*`, `PARSE_INTERVAL`, `PARSE_REMEMBER_POSITION`, `EXCLUDE_GUI_COLUMNS`, `IMPORT_BATCH_SIZE`, `LOCK_FILE`, `SESSION_COOKIE_SECURE`, `SESSION_LIFETIME_HOURS`,
    `LOGIN_MAX_FAILURES*`, `RETHINK_USER`/`RETHINK_PASSWORD`, `QUERY_TIMEOUT`, `LDAP_TIMEOUT`, `MAIL_LOG_GID`; LDAP_CONNECT / LDAP_USERNAME_ATTR accept lists since 2.2.
 
 ## Security

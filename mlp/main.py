@@ -38,6 +38,7 @@ import rethinkdb.query
 from mlp import settings
 from mlp.core import close_rethink, get_rethink
 from mlp.objects import PostfixLog, PostfixMessage
+from mlp.handoff import STUB_TABLE as HANDOFF_STUB_TABLE, Lookup, merge_milter_handoffs, store_stubs
 from mlp.rdns import resolve_client_names
 from mlp.parser import (
     TimestampParser, parse_message, parse_opendkim, parse_sasl_failure, service_from_program, split_syslog, tls_established,
@@ -47,7 +48,7 @@ log = logging.getLogger(__name__)
 
 # !!! change version upon update !!!
 global VERSION
-VERSION = "2.5.1"
+VERSION = "2.5.2"
 
 lockfile = settings.lock_file
 """Absolute path of the lock file that exists while the importer runs (read by the web UI)"""
@@ -55,6 +56,8 @@ lockfile = settings.lock_file
 # Queue ids: short (hex, e.g. 3BDF04001F) or, with enable_long_queue_ids=yes, long: 10 characters of time in base 52
 # (digits and letters without vowels and "z"), "z", then the inode in base 51 (e.g. 4jdSQG1vy5zBZyBF).
 _QID = r'(?:[0-9B-DF-HJ-NP-TV-Zb-df-hj-np-tv-y]{10}z[0-9B-DF-HJ-NP-TV-Zb-df-hj-np-tv-y]{1,12}|[A-Za-z0-9]{8,15}|NOQUEUE)'
+# lines after which a queued message gets no more lines (it never reaches qmgr, so there is no "removed")
+_FINAL_MILTER = ('milter-discard:', 'milter-reject: END-OF-MESSAGE')
 postf_match = r'.*postfix.*\[.+\]\:[ \t](?!statistics|warning)(' + _QID + r')\:[ \t]+?(.*)'
 """Legacy regex (used when a line has no syslog header) to match the (1) Queue ID and the (2) Log Message"""
 
@@ -144,6 +147,9 @@ async def housekeeping(housekeeping_days):
     _sm = _sm.between(r_q.minval, a, right_bound='closed', index='timestamp').delete()
     _sm = await _sm.run(conn, array_limit=settings.rethink_arr_limit)
     result['deleted'] = _sm['deleted']
+    # receptions merged into a message injected again by a milter (mlp.handoff) go with it
+    await r.table(HANDOFF_STUB_TABLE).between(r_q.minval, a, right_bound='closed', index='timestamp').delete().run(
+        conn, array_limit=settings.rethink_arr_limit)
     result['status'] = 'true' if result['deleted'] != 0 else 'false'
     return result
 
@@ -255,8 +261,8 @@ class LogImporter:
                 self.stats['reopened'] += 1
             raw = self._raw[key] = []
         raw.append(line)
-        if msg.rstrip() == 'removed':
-            # qmgr removed the message from the queue: it is complete
+        if msg.rstrip() == 'removed' or msg.lstrip().startswith(_FINAL_MILTER):
+            # qmgr removed the message from the queue, or a milter dropped it before it was queued: it is complete
             del self._raw[key]
         return True
 
@@ -894,6 +900,9 @@ async def save_documents(docs: List[dict], batch_size: int = None) -> Counter:
 
 async def main():
     lock_created = False
+    if settings.mail_log_timestamp_convert_requested:
+        log.warning('MAIL_LOG_TIMESTAMP_CONVERT is ignored since 2.5.2 (it slowed the import down several hundred '
+                    'times; the web UI formats the times itself) - remove it from .env')
     try:
         if settings.gui_refresh_block:
             log.info('Blocking GUI updates while processing')
@@ -939,6 +948,12 @@ async def main():
 
         log.info('Converting %s log data into documents', settings.mta)
         docs = build_documents(import_output, convert_time=False)
+        handoff_stubs = []
+        if settings.merge_milter_handoff and settings.mta == 'postfix':
+            handoff_stubs, st = await merge_milter_handoffs(docs, Lookup())
+            if st['merged']:
+                log.info('Milter hand-off: %d discarded reception(s) merged into the message injected again '
+                         '(%d from earlier runs)', st['merged'], st['from_earlier_runs'])
         if settings.resolve_client_names:
             try:
                 st = await resolve_client_names(docs)
@@ -950,6 +965,12 @@ async def main():
         totals = await save_documents(docs)
         log.info('Saved: %d inserted, %d replaced, %d unchanged, %d errors',
                  totals['inserted'], totals['replaced'], totals['unchanged'], totals['errors'])
+        if handoff_stubs and not totals['errors']:
+            try:
+                await store_stubs(handoff_stubs)
+            except Exception:
+                totals['errors'] += 1
+                log.exception('Could not move the merged milter receptions to the table %s', HANDOFF_STUB_TABLE)
         if incremental is not None:
             if totals['errors']:
                 log.error('Not all messages were saved - the read positions are not updated, the next run reads '

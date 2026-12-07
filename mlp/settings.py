@@ -118,6 +118,10 @@ dns_lookup_budget = max(1.0, float(env('DNS_LOOKUP_BUDGET', '30') or 30))
 decode_srs = env_bool('DECODE_SRS', True)
 """Show the original sender of SRS-rewritten envelope senders (``SRS0=...``) in ``mail_from``; the rewritten address is kept in ``srs_from``"""
 
+merge_milter_handoff = env_bool('MERGE_MILTER_HANDOFF', True)
+"""Merge a reception discarded by a milter (``milter-discard``) into the copy the milter injected again from the local
+host (e.g. MailScanner in milter mode), see mlp.handoff"""
+
 import_batch_size = max(1, env_int('IMPORT_BATCH_SIZE', 500))
 """Number of messages per RethinkDB ``insert(..., conflict='update')`` call when importing"""
 
@@ -149,8 +153,10 @@ datetime_format = env('DATETIME_FORMAT', 'HH:mm:ss, DD.MM.YYYY')
 # add datetime_input_length var from env
 datetime_input_length = env_int('DATETIME_INPUT_LENGTH', 20)
 
-# add mail_log_timestamp_convert var from env
-mail_log_timestamp_convert = env_bool('MAIL_LOG_TIMESTAMP_CONVERT', False)
+# MAIL_LOG_TIMESTAMP_CONVERT (1.x) stored the log line times as text in DATETIME_FORMAT (in UTC). It is ignored since
+# 2.5.2: it made the import several hundred times slower, and the web UI formats every time itself in the chosen zone.
+mail_log_timestamp_convert_requested = env_bool('MAIL_LOG_TIMESTAMP_CONVERT', False)
+mail_log_timestamp_convert = False
 
 # add gui_refresh_block var from env
 gui_refresh_block = env_bool('GUI_REFRESH_BLOCK', True)
