@@ -8,6 +8,10 @@ os.environ['MAIL_HOST_NAME'] = ''
 os.environ['GUI_REFRESH_BLOCK'] = 'false'
 os.environ.setdefault('RETHINK_DB', 'mlp_test_parser')
 os.environ.setdefault('RETHINK_HOST', 'localhost')
+# parser regex overrides of the developer's environment (or a .env file) must not change what the tests parse;
+# empty values, because load_dotenv() does not replace variables that are already set
+for _f in ('TO', 'FROM', 'SUBJECT', 'SIZE', 'CLIENT', 'RELAY', 'STATUS', 'MESSAGE_ID'):
+    os.environ[f'PARSER_{_f}_REGEX'] = ''
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:

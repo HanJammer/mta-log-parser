@@ -1,0 +1,5 @@
+Mar 13 11:00:00 mx4 sm-mta[3001]: 2BDB00aa003001: from=<alice@example.org>, size=2048, class=0, nrcpts=2, msgid=<sm-2@example.org>, proto=ESMTP, daemon=MTA, relay=mail.example.org [198.51.100.20]
+Mar 13 11:00:01 mx4 sm-mta[3002]: 2BDB00aa003001: to=<bob@example.com>, ctladdr=<alice@example.org> (1000/1000), delay=00:00:01, xdelay=00:00:01, mailer=esmtp, pri=120000, relay=mx.example.com. [192.0.2.25], dsn=4.0.0, stat=Deferred: Connection refused by mx.example.com.
+Mar 13 11:00:02 mx4 sm-mta[3003]: 2BDB00bb003003: from=<carol@example.org>, size=1024, class=0, nrcpts=1, msgid=<sm-3@example.org>, proto=ESMTP, daemon=MTA, relay=mail.example.org [198.51.100.20]
+Mar 13 11:30:01 mx4 sm-mta[3004]: 2BDB00aa003001: to=<bob@example.com>, ctladdr=<alice@example.org> (1000/1000), delay=00:30:01, xdelay=00:00:01, mailer=esmtp, pri=210000, relay=mx.example.com. [192.0.2.25], dsn=2.0.0, stat=Sent (Ok: queued)
+Mar 13 11:30:01 mx4 sm-mta[3004]: 2BDB00aa003001: to=<dave@example.net>, ctladdr=<alice@example.org> (1000/1000), delay=00:30:01, xdelay=00:00:01, mailer=esmtp, pri=210000, relay=mx.example.net. [198.51.100.30], dsn=2.0.0, stat=Sent (Ok: queued)

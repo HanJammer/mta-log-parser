@@ -1,0 +1,19 @@
+2025-03-10 09:00:00 1tMulA-000Aa1-Xy <= alice@example.org H=mail.example.org [198.51.100.20]:52344 I=[192.0.2.1]:25 P=esmtps X=TLS1.3:TLS_AES_256_GCM_SHA384:256 CV=no S=4096 id=multi-1@example.org T="Team update" from <alice@example.org> for alias@example.com carol@example.net dave@example.org
+2025-03-10 09:00:01 1tMulA-000Aa1-Xy => real@example.net <alias@example.com> R=dnslookup T=remote_smtp H=mx.example.net [198.51.100.30] X=TLS1.3:TLS_AES_256_GCM_SHA384:256 CV=yes C="250 2.0.0 Ok: queued as 4Xa1"
+2025-03-10 09:00:01 1tMulA-000Aa1-Xy -> carol@example.net R=dnslookup T=remote_smtp H=mx.example.net [198.51.100.30] X=TLS1.3:TLS_AES_256_GCM_SHA384:256 CV=yes C="250 2.0.0 Ok: queued as 4Xa1"
+2025-03-10 09:00:02 1tMulA-000Aa1-Xy == dave@example.org R=dnslookup T=remote_smtp defer (-44) H=mx.example.org [203.0.113.5]: SMTP error from remote mail server after RCPT TO:<dave@example.org>: 451 4.7.1 Greylisted, try again later
+2025-03-10 09:01:00 1tOthr-000Bb2-Zz <= bob@example.com U=bob P=local S=900 id=other-1@example.com T="Lunch" from <bob@example.com> for eve@example.net
+2025-03-10 09:01:01 1tOthr-000Bb2-Zz => eve@example.net R=dnslookup T=remote_smtp H=mx.example.net [198.51.100.30] C="250 OK"
+2025-03-10 09:01:01 1tOthr-000Bb2-Zz Completed
+2025-03-10 09:05:00 1tMulA-000Aa1-Xy == dave@example.org routing defer (-51): retry time not reached
+2025-03-10 09:10:00 1tMulA-000Aa1-Xy => dave@example.org R=dnslookup T=remote_smtp H=mx.example.org [203.0.113.5] C="250 2.0.0 Ok"
+2025-03-10 09:10:00 1tMulA-000Aa1-Xy Completed
+2025-03-10 09:20:00 1tAlia-000Cc3-Qq <= alice@example.org H=mail.example.org [198.51.100.20]:52350 I=[192.0.2.1]:25 P=esmtp S=1024 id=alias-1@example.org T="Report" from <alice@example.org> for postmaster@example.com frank@example.org
+2025-03-10 09:20:01 1tAlia-000Cc3-Qq => bob <postmaster@example.com> R=localuser T=local_delivery
+2025-03-10 09:20:01 1tAlia-000Cc3-Qq => frank@example.org R=dnslookup T=remote_smtp H=mx.example.org [203.0.113.5] C="250 OK"
+2025-03-10 09:20:01 1tAlia-000Cc3-Qq Completed
+2025-03-10 09:30:00 1tDefr-000Dd4-Rr <= alice@example.org H=mail.example.org [198.51.100.20]:52360 I=[192.0.2.1]:25 P=esmtp S=800 id=defer-1@example.org T="Ping" from <alice@example.org> for grace@example.org
+2025-03-10 09:30:01 1tDefr-000Dd4-Rr == grace@example.org R=dnslookup defer (-1): host lookup did not complete
+2025-03-10 09:40:00 1tFail-000Ee5-Ss <= alice@example.org H=mail.example.org [198.51.100.20]:52370 I=[192.0.2.1]:25 P=esmtp S=700 id=fail-1@example.org T="Hi" from <alice@example.org> for nobody@unrouted.example.net
+2025-03-10 09:40:01 1tFail-000Ee5-Ss ** nobody@unrouted.example.net <nobody@unrouted.example.net>: Unrouteable address
+2025-03-10 09:40:01 1tFail-000Ee5-Ss Completed

@@ -18,7 +18,12 @@ Line level parsing: syslog header (timestamp, host, program), per-MTA field extr
 
 For postfix the field regexes are applied per line type (delivery agent, smtpd, qmgr, cleanup), so text
 coming from outside (a Subject header, a remote server's reply) cannot set fields like ``to``/``status``/``relay``.
-The other MTAs (exim, sendmail, exchange) keep their legacy regexes.
+The other MTAs (exim, sendmail, exchange) keep their legacy regexes; exim delivery lines also give per-recipient
+records (:func:`parse_exim_delivery`).
+
+``PARSER_<FIELD>_REGEX`` variables replace the pattern of one field for the configured MTA (see
+:func:`set_regex_overrides`): the ``find_*`` / ``_REGEXES`` pattern for exim, sendmail and exchange, and for postfix the
+``postf_*`` pattern of that field on the line types where it is used (``PARSER_TO_REGEX`` is not supported for postfix).
 """
 import re
 from datetime import datetime, timedelta, timezone
@@ -94,6 +99,17 @@ exim_relay = re.compile(r'.*(?:T=remote_smtp)?[?:H|I]=(\(?[a-zA-Z0-9-._]+\)?)?.\
 #exim_status = re.compile(r'.*(rejected).(.*)|(.>{1}).*T=(.*)|.*(\*\*).(.*)|.*(==).*T.*:.(.*)')
 exim_status = re.compile(r'.*(rejected).(.*)|(.>{1}).*\s(?:T|C)="?(.*)(?:"|S)|.*(\*\*).(.*)|.*(==).*(?:T=).*:\s(.*)')
 
+# exim, per-recipient delivery lines (applied to the text after the message id), see the exim spec, "Log files":
+#   => final [(parent)] [<original>] R=router T=transport [H=host [ip][:port]] ... [C="confirmation"]
+#   -> (another address of the same delivery), >> (cutthrough delivery): same form
+#   == address ... R=router [T=transport] defer (errno)[ H=host [ip]]: reason;  == address routing defer (-51): reason
+#   ** address [<original>] [R=router T=transport]: reason
+# (1) flag (2) final address, local part, pipe or file (3) parent(s) "(..)" (4) original address
+exim_delivery = re.compile(r'(=>|->|>>|\*\*|==) (:blackhole:|[^\s<]+?)((?: \([^)]*\))*)(?: <([^>]*)>)?(?=[\s:]|$)')
+exim_delivery_host = re.compile(r'(?:^|\s)H=(?:([^\s\[]+) )?\[([^\]]+)\](?::([0-9]+))?')
+exim_confirmation = re.compile(r'\sC="((?:[^"\\]|\\.)*)"|\sC=(\S+)')
+EXIM_DELIVERY_STATUS = {'=>': 'sent', '->': 'sent', '>>': 'sent', '**': 'bounced', '==': 'deferred'}
+
 
 # sendmail regexp
 sendm_to = re.compile(r'.*to=(.*), ctladdr')
@@ -135,6 +151,99 @@ if settings.mta not in _REGEXES:
 
 # kept for backwards compatibility (module level names used by older code)
 find_to, find_from, find_subject, find_size, find_client, find_relay, find_status, find_message_id = _REGEXES[settings.mta]
+
+
+########################################################################################################################
+# Regex overrides from the environment (PARSER_<FIELD>_REGEX, compatible with upstream 2.x)
+########################################################################################################################
+
+REGEX_FIELDS = ('to', 'from', 'subject', 'size', 'client', 'relay', 'status', 'message_id')
+"""Field order of the per-MTA tuples in ``_REGEXES``"""
+REGEX_ENV = {f: f'PARSER_{f.upper()}_REGEX' for f in REGEX_FIELDS}
+
+_BUILTIN_REGEXES = dict(_REGEXES)
+"""The built-in patterns; ``_REGEXES`` holds the active ones (built-in or override) per MTA"""
+
+_UNSUPPORTED_OVERRIDES = {
+    'postfix': {
+        'to': 'delivery lines are parsed by a fixed per-recipient pattern (to, orig_to, relay, status together)',
+    },
+}
+
+regex_overrides = {}
+"""``{mta: {field: compiled override}}`` - the valid overrides in effect (normally only for ``settings.mta``)"""
+
+
+def compile_regex_override(name: str, raw: Optional[str], builtin: 're.Pattern') -> Optional['re.Pattern']:
+    """
+    Compile the value of the override variable ``name``. Returns ``None`` (and logs an error) when it does not
+    compile or has a different number of capture groups than the ``builtin`` pattern it replaces; an empty value
+    returns ``None`` silently.
+    """
+    raw = (raw or '').strip()
+    if not raw:
+        return None
+    try:
+        rx = re.compile(raw)
+    except Exception as e:
+        log.error('%s is not a valid regular expression (%s) - using the built-in pattern', name, e)
+        return None
+    if rx.groups != builtin.groups:
+        log.error('%s has %d capture group(s) but the built-in pattern it replaces has %d - using the built-in pattern',
+                  name, rx.groups, builtin.groups)
+        return None
+    return rx
+
+
+def set_regex_overrides(raw: Optional[dict] = None, mta: Optional[str] = None) -> dict:
+    """
+    Validate and install the regex overrides for ``mta`` (default: ``settings.mta``), replacing any previous ones.
+
+    :param raw: ``{field: pattern}`` (fields from :data:`REGEX_FIELDS`); default: ``settings.parser_regex_overrides``
+                (the ``PARSER_*_REGEX`` variables). Empty values keep the built-in pattern.
+    :return dict: the overrides that were installed, ``{field: compiled pattern}``
+    """
+    global find_to, find_from, find_subject, find_size, find_client, find_relay, find_status, find_message_id
+    mta = mta or settings.mta
+    if raw is None:
+        raw = getattr(settings, 'parser_regex_overrides', None) or {}
+    builtin = dict(zip(REGEX_FIELDS, _BUILTIN_REGEXES[mta]))
+    installed = {}
+    for f in REGEX_FIELDS:
+        value = raw.get(f)
+        if not value or not str(value).strip():
+            continue
+        name = REGEX_ENV[f]
+        why = _UNSUPPORTED_OVERRIDES.get(mta, {}).get(f)
+        if why:
+            log.warning('%s is not supported for MTA=%s (%s) - ignoring it', name, mta, why)
+            continue
+        rx = compile_regex_override(name, str(value), builtin[f])
+        if rx is not None:
+            installed[f] = rx
+            log.info('%s: using the override %r instead of the built-in pattern', name, rx.pattern)
+    if mta == 'postfix' and 'status' in installed:
+        log.info('PARSER_STATUS_REGEX (postfix) applies to qmgr, reject and unrecognised lines; the status of '
+                 'delivery agent lines is part of the built-in delivery pattern')
+    if mta == 'exim' and installed.keys() & {'to', 'status', 'relay'}:
+        log.info('Exim: per-recipient records take %s from the override(s)',
+                 ', '.join(REGEX_ENV[f] for f in ('to', 'status', 'relay') if f in installed))
+    regex_overrides[mta] = installed
+    _REGEXES[mta] = tuple(installed.get(f, builtin[f]) for f in REGEX_FIELDS)
+    if mta == settings.mta:
+        find_to, find_from, find_subject, find_size, find_client, find_relay, find_status, find_message_id = _REGEXES[mta]
+    return dict(installed)
+
+
+_FIELD_INDEX = {f: i for i, f in enumerate(REGEX_FIELDS)}
+
+
+def _rx(mta: str, field: str) -> 're.Pattern':
+    """Active pattern (override or built-in) of ``field`` for ``mta``."""
+    return _REGEXES[mta][_FIELD_INDEX[field]]
+
+
+set_regex_overrides()
 
 
 ########################################################################################################################
@@ -301,10 +410,12 @@ def _legacy_mail_to(lm: dict, to: Optional[str], orig_to: Optional[str]):
 
 
 def _postfix_relay(spec: str, status_text: str = '') -> dict:
-    m = postf_relay.match(spec)
+    """``spec``: the part of a delivery line between ``to=<..>, [orig_to=<..>,]`` and ``status=``"""
+    m = _rx('postfix', 'relay').match(spec)
     if m is None:
         return dict(host='', ip='', port='')
     host, ip, port = m.groups()
+    host = host or ''
     if host == 'none' and status_text and 'connect to ' in status_text:
         # relay=none after a failed connection: the attempted host is more useful (legacy behaviour)
         c = postf_connect_to.search(status_text)
@@ -352,9 +463,9 @@ def parse_postfix(mline: str, program: Optional[str] = None) -> dict:
         return lm
 
     if mline.startswith('client=') and (anything or agent in POSTFIX_SMTPD_AGENTS):
-        m = postf_client.match(mline)
+        m = _rx('postfix', 'client').match(mline)
         if m is not None:
-            lm['client'] = dict(host=m.group(1), ip=m.group(2))
+            lm['client'] = dict(host=m.group(1) or '', ip=m.group(2) or '')
         if 'sasl_' in mline:
             m = postf_sasl_method.search(mline)
             if m is not None:
@@ -365,30 +476,32 @@ def parse_postfix(mline: str, program: Optional[str] = None) -> dict:
         return lm
 
     if mline.startswith('from=<') and (anything or agent == 'qmgr'):
-        m = postf_from.match(mline)
-        if m is not None:
+        m = _rx('postfix', 'from').match(mline)
+        if m is not None and m.group(1) is not None:
             lm['mail_from'] = m.group(1)
-        m = postf_size.match(mline)
-        if m is not None:
-            lm['size'] = round(float(m.group(1)) / 1024, 2)
+        m = _rx('postfix', 'size').match(mline)
+        if m is not None and m.group(1) is not None:
+            size = _kib(m.group(1))
+            if size is not None:
+                lm['size'] = size
         m = postf_nrcpt.search(mline)
         if m is not None:
             lm['nrcpt'] = int(m.group(1))
         if 'status=' in mline:
             # qmgr: from=<..>, status=expired, returned to sender
-            m = postf_status.match(mline)
+            m = _rx('postfix', 'status').match(mline)
             if m is not None and m.group(1) is not None:
                 lm['status'] = dict(code=m.group(1), message=m.group(2) or '')
         return lm
 
     if mline.startswith('message-id=') and (anything or agent == 'cleanup'):
-        m = postf_message_id.match(mline)
-        if m is not None:
+        m = _rx('postfix', 'message_id').match(mline)
+        if m is not None and m.group(1) is not None:
             lm['message_id'] = m.group(1)
         return lm
 
     if mline.startswith('reject:') or mline.startswith('milter-reject:'):
-        m = postf_status.match(mline)
+        m = _rx('postfix', 'status').match(mline)
         if m is not None and m.group(3) is not None:
             lm['status'] = dict(code=m.group(3), message=m.group(4) or '')
         t = postf_reject_tail.match(mline)
@@ -421,10 +534,13 @@ def parse_postfix(mline: str, program: Optional[str] = None) -> dict:
                 lm['client'] = dict(host=c.group(1), ip=c.group(2))
         return lm
 
-    if (anything or agent == 'cleanup') and 'header ' in mline:
-        m = postf_subject.match(mline)
-        if m is not None:
-            lm['subject'] = m.group(1)
+    if anything or agent == 'cleanup':
+        rx = _rx('postfix', 'subject')
+        # "header " is a quick pre-check for the built-in pattern only; an override may expect another format
+        if rx is not postf_subject or 'header ' in mline:
+            m = rx.match(mline)
+            if m is not None and m.group(1) is not None:
+                lm['subject'] = m.group(1)
     return lm
 
 
@@ -471,6 +587,80 @@ def _kib(value: str) -> Optional[float]:
         return round(float(value) / 1024, 2)
     except ValueError:
         return None
+
+
+def parse_exim_delivery(mline: str) -> Optional[dict]:
+    """
+    Per-recipient result of an exim delivery line (``=>``, ``->``, ``>>``, ``**``, ``==`` right after the message id),
+    or ``None``. ``to`` is the delivered address (a bare local part gets the domain of the original address, a pipe or
+    file delivery is recorded under its parent / original address); ``orig_to`` the original address if it differs.
+    """
+    m = exim_delivery.match(mline)
+    if m is None:
+        return None
+    flag, final, parents, orig = m.groups()
+    orig = orig or ''
+    parent = ''
+    if parents:
+        parent = parents[parents.index('(') + 1:parents.index(')')].strip()
+    if '@' in final:
+        to = final
+    elif final[:1] in ('/', '|', ':'):
+        # pipe, file or :blackhole:
+        to = parent or orig or final
+    else:
+        ref = orig if '@' in orig else parent
+        to = f"{final}@{ref.rsplit('@', 1)[1]}" if '@' in ref else final
+    code = EXIM_DELIVERY_STATUS[flag]
+    rest = mline[m.end():]
+    if code == 'sent':
+        c = exim_confirmation.search(rest)
+        head = rest[:c.start()] if c is not None else rest
+        text = (c.group(1) if c.group(1) is not None else c.group(2)) if c is not None else ''
+    else:
+        i = rest.find(': ')
+        if i < 0:
+            head, text = rest, rest.strip()
+        else:
+            head, text = rest[:i], rest[i + 2:].strip()
+    h = exim_delivery_host.search(head)
+    relay = dict(host=h.group(1) or '', ip=h.group(2), port=h.group(3) or '') if h is not None else dict(host='', ip='', port='')
+    return dict(to=to, orig_to=orig if orig != to else '', status=dict(code=code, message=text), relay=relay,
+                dsn='', delay=None, delays='', timestamp=None)
+
+
+def _parse_exim(mline: str) -> dict:
+    """Exim: legacy fields plus a per-recipient record (``_rcpt``) for delivery lines."""
+    lm = parse_legacy(mline)
+    rc = parse_exim_delivery(mline)
+    if rc is None:
+        return lm
+    ov = regex_overrides.get('exim') or {}
+    # an override replaces the built-in parsing of its field here too
+    if 'to' in ov:
+        if not lm.get('mail_to'):
+            return lm
+        rc['to'] = lm['mail_to']
+        alias = (lm.get('mail_to_alias') or {}).get(lm['mail_to'])
+        rc['orig_to'] = alias if alias and alias != rc['to'] else ''
+    else:
+        lm['mail_to'] = rc['to']
+        lm.pop('mail_to_alias', None)
+        if rc['orig_to']:
+            lm['mail_to_alias'] = {rc['to']: rc['orig_to']}
+    if 'status' in ov:
+        if not (lm.get('status') or {}).get('code'):
+            return lm
+        rc['status'] = dict(lm['status'])
+    else:
+        lm['status'] = dict(rc['status'])
+    if 'relay' in ov:
+        rel = lm.get('relay') or {}
+        rc['relay'] = dict(host=rel.get('host') or '', ip=rel.get('ip') or '', port=rel.get('port') or '')
+    elif rc['relay']['ip']:
+        lm['relay'] = dict(rc['relay'])
+    lm['_rcpt'] = rc
+    return lm
 
 
 def parse_legacy(mline: str) -> dict:
@@ -615,6 +805,8 @@ def parse_message(mline: str, program: Optional[str] = None) -> dict:
             lm.update(d)
             return lm
         return parse_postfix(mline, program)
+    if settings.mta == 'exim':
+        return _parse_exim(mline)
     return parse_legacy(mline)
 
 

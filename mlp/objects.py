@@ -104,9 +104,13 @@ class PostfixMessage(Dictable):
         return self.lines[-1].timestamp if self.lines else self.timestamp
 
     def merge(self, dicdata: dict):
+        previous_mail_to = self.mail_to
         for k, v in dicdata.items():
             if hasattr(self, k):
                 setattr(self, k, v)
+        # the alias belongs to the recipient it was logged with: drop it when another recipient comes along
+        if 'mail_to' in dicdata and 'mail_to_alias' not in dicdata and dicdata['mail_to'] != previous_mail_to:
+            self.mail_to_alias = {}
 
     def add_recipient(self, rcpt: dict):
         """Add a per-recipient delivery result; the latest attempt for the same address wins."""

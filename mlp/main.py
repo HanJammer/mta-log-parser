@@ -397,7 +397,13 @@ class LogImporter:
         message = self.messages.get(key)
         if message is None:
             message = self.messages[key] = PostfixMessage(timestamp=dtime, queue_id=qid, host=host or '')
-        message.merge(parse_message(msg))
+        lm = parse_message(msg)
+        rcpt = lm.pop('_rcpt', None)
+        message.merge(lm)
+        if rcpt is not None:
+            # exim delivery line
+            rcpt['timestamp'] = dtime
+            message.add_recipient(rcpt)
         # remove commas for ms exchange log
         if mta == 'exchange' and message.mail_to:
             message.mail_to = message.mail_to.replace(",", "")
@@ -407,48 +413,32 @@ class LogImporter:
     # ------------------------------------------------------------------------------------------------------------
     def _legacy_multiple(self, key: str, message: PostfixMessage, msg: str):
         """
-        Legacy detection of messages with several recipients (``mail_to`` becomes a JSON list, status ``multiple``).
+        Legacy detection of messages with several recipients (``mail_to`` becomes a JSON list, status ``multiple``),
+        used for messages without per-recipient records (``recipients``: postfix and exim delivery lines have them).
 
-        It only sees consecutive lines of the same message (as in the original code); ``recipients`` is the reliable
-        per-recipient data.
+        Collects the unique recipients of each message from its lines with a status that mention the current
+        ``mail_to``; a message with more than one is "multiple". (1.x only counted runs of consecutive lines, so
+        interleaved messages lost recipients and retries were listed twice.)
         """
-        checking_mailto_alias = {}
-        if self.mta in ('postfix', 'exim') and message.mail_to_alias:
-            alias = message.mail_to_alias.get(message.mail_to)
-            if alias is not None:
-                # samoilov test append mail_to_alias into every mail_to
-                checking_mailto_alias[key] = dict(mail_to=message.mail_to, mail_to_alias=alias)
-
-        checking_mailto = message.mail_to
-        if key == self.same_qid or self.same_qid == '':
-            if message.status.get('code') is not None:
-                # check if there are already recipients in message and there are recipients parsed
-                if checking_mailto != '' and checking_mailto is not None:
-                    if checking_mailto in msg or checking_mailto.split('@')[0] in msg:
-                        # don't add email duplicates
-                        if checking_mailto not in self.multiple_recipients[self.same_qid]:
-                            self.same_qid = key
-                            self.counter += 1
-                            # add alias dict if any
-                            if checking_mailto_alias:
-                                checking_mailto = checking_mailto_alias[key]
-                            self.multiple_recipients[self.same_qid].append(checking_mailto)
-        else:
-            if self.counter > 1:
-                self.multiple_recipients_qids.append(self.same_qid)
-            self.counter = 0
-            self.same_qid = ''
+        mail_to = message.mail_to
+        if not mail_to or message.status.get('code') is None:
+            return
+        if mail_to not in msg and mail_to.split('@')[0] not in msg:
+            return
+        listed = self.multiple_recipients.get(key)
+        if listed is None:
+            listed = self.multiple_recipients[key] = []
+        elif any((x.get('mail_to') if isinstance(x, dict) else x) == mail_to for x in listed):
+            return
+        alias = message.mail_to_alias.get(mail_to) if self.mta in ('postfix', 'exim') and message.mail_to_alias else None
+        listed.append(dict(mail_to=mail_to, mail_to_alias=alias) if alias is not None else mail_to)
 
     def _flush_multiple(self):
-        # fix for the last log line if multiple
-        if self.counter > 1:
-            self.multiple_recipients_qids.append(self.same_qid)
-        self.counter = 0
-        self.same_qid = ''
+        """Nothing to flush any more (the legacy detection no longer depends on line order); kept for callers."""
 
     def result(self) -> dict:
-        qids = set(self.multiple_recipients_qids)
-        multiple_recipients = defaultdict(list, {k: v for k, v in self.multiple_recipients.items() if k in qids})
+        multiple_recipients = defaultdict(list, {k: v for k, v in self.multiple_recipients.items() if len(v) > 1})
+        self.multiple_recipients_qids = list(multiple_recipients)
         return dict(
             messages=self.messages,
             multiple_recipients_qids=self.multiple_recipients_qids,
@@ -589,14 +579,33 @@ def build_document(key: str, msg: PostfixMessage, multiple_recipients: dict, con
         return None
     recipients = [r for r in (m.get('recipients') or []) if r.get('to')]
     if settings.legacy_multiple_status or not recipients:
-        # check if there are many recipients (legacy detection, consecutive delivery lines only)
-        if key in multiple_recipients:
-            m['mail_to'] = json.dumps(multiple_recipients[key])
+        if recipients:
+            # the unique per-recipient deliveries, not the consecutive-line detection
+            listed = _recipient_list(recipients)
+            listed = listed if len(listed) > 1 else None
+        else:
+            # legacy detection from the log lines (LogImporter._legacy_multiple), for messages without per-recipient records
+            listed = multiple_recipients.get(key)
+        if listed:
+            m['mail_to'] = json.dumps(listed)
             m['status']['code'] = 'multiple'
             m['status']['message'] = 'multiple, see log lines below'
         return m
-    _aggregate_recipients(m, recipients, multiple_recipients.get(key))
+    _aggregate_recipients(m, recipients)
     return m
+
+
+def _recipient_list(recipients: list) -> list:
+    """Unique recipients in first-seen order: the address, or ``{mail_to, mail_to_alias}`` when it has an alias."""
+    out, seen = [], set()
+    for r in recipients:
+        to = r['to']
+        if to in seen:
+            continue
+        seen.add(to)
+        alias = r.get('orig_to')
+        out.append(dict(mail_to=to, mail_to_alias=alias) if alias and alias != to else to)
+    return out
 
 
 def _srs0_tail(tail: str) -> Optional[str]:
@@ -648,7 +657,7 @@ def _network_relay(r: dict) -> bool:
     return bool(ip) and not ip.startswith('private/') and rel.get('host') not in ('', 'none', 'local')
 
 
-def _aggregate_recipients(m: dict, recipients: list, legacy_list: list = None):
+def _aggregate_recipients(m: dict, recipients: list):
     """
     Derive message level ``status``, ``relay`` and ``mail_to`` from the per recipient deliveries.
 
@@ -658,18 +667,15 @@ def _aggregate_recipients(m: dict, recipients: list, legacy_list: list = None):
     The message ``relay`` prefers a network relay over local/LMTP hand-offs.
     Recipients matching ``HIDDEN_RECIPIENTS`` are flagged ``hidden`` and left out, unless no other recipient is left.
     """
-    hidden = False
     hidden_failed = []
     if settings.hidden_recipients:
         for r in recipients:
             if is_hidden_recipient(r['to']):
-                r['hidden'] = hidden = True
+                r['hidden'] = True
         visible = [r for r in recipients if not r.get('hidden')]
         if visible:
             hidden_failed = [r for r in recipients if r.get('hidden') and _rcpt_rank(r) > 1]
             recipients = visible
-        else:
-            hidden = False
     worst = max(recipients, key=_rcpt_rank)
     rank = _rcpt_rank(worst)
     code = (worst.get('status') or {}).get('code')
@@ -692,10 +698,10 @@ def _aggregate_recipients(m: dict, recipients: list, legacy_list: list = None):
     elif net:
         m['relay'] = dict(net[-1].get('relay'))
 
-    addresses = []
-    for r in recipients:
-        if r['to'] not in addresses:
-            addresses.append(r['to'])
+    listed = _recipient_list(recipients)
+    addresses = [x['mail_to'] if isinstance(x, dict) else x for x in listed]
+    # aliases of the recipients shown, each under its own address (never one left over from another recipient)
+    m['mail_to_alias'] = {x['mail_to']: x['mail_to_alias'] for x in listed if isinstance(x, dict)}
     m['multiple'] = len(addresses) > 1
     if m['multiple']:
         if len(addresses) > 1 and m['status']['code'] != 'unknown':
@@ -703,9 +709,9 @@ def _aggregate_recipients(m: dict, recipients: list, legacy_list: list = None):
             for r in recipients:
                 counts[(r.get('status') or {}).get('code') or 'unknown'] += 1
             summary = ', '.join(f'{v} {k}' for k, v in sorted(counts.items(), key=lambda kv: -kv[1]))
-            m['status']['message'] = f'{len(addresses)} recipients: {summary}. ' + (m['status'].get('message') or '')
-        # legacy JSON list (aliases kept when the legacy detection found them)
-        m['mail_to'] = json.dumps(legacy_list if legacy_list and not hidden and len(legacy_list) >= len(addresses) else addresses)
+            m['status']['message'] = (f'{len(addresses)} recipients: {summary}. ' + (m['status'].get('message') or '')).rstrip()
+        # legacy JSON list: one entry per unique recipient, {mail_to, mail_to_alias} for an aliased one
+        m['mail_to'] = json.dumps(listed)
     else:
         m['mail_to'] = addresses[0]
     if hidden_failed:

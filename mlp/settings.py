@@ -218,3 +218,14 @@ _ERRORS: List[AppError] = [
 ]
 ERRORS: Dict[str, AppError] = {err.code: err for err in _ERRORS}
 DEFAULT_ERR: AppError = ERRORS['UNKNOWN_ERROR']
+
+parser_regex_overrides = {
+    f: env(f'PARSER_{f.upper()}_REGEX', '')
+    for f in ('to', 'from', 'subject', 'size', 'client', 'relay', 'status', 'message_id')
+}
+"""
+``PARSER_TO_REGEX``, ``PARSER_FROM_REGEX``, ``PARSER_SUBJECT_REGEX``, ``PARSER_SIZE_REGEX``, ``PARSER_CLIENT_REGEX``,
+``PARSER_RELAY_REGEX``, ``PARSER_STATUS_REGEX``, ``PARSER_MESSAGE_ID_REGEX``: replace the built-in pattern of one field
+for the configured MTA (empty = built-in). An override must compile and have as many capture groups as the pattern it
+replaces, otherwise it is ignored with an error in the log. See :func:`mlp.parser.set_regex_overrides`.
+"""
