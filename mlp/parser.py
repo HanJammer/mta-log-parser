@@ -36,7 +36,7 @@ log = logging.getLogger(__name__)
 #postf_to = re.compile(r'^.*to=<([^>]*)>,.*orig_to=<[^>]*>|^.*to=<([^>]*)>')
 postf_to = re.compile(r'^.*to=<([^>]*)>,.*orig_to=<([^>]*)>|^.*to=<([^>]*)>')
 postf_from = re.compile(r'.*from=<([a-zA-Z0-9-+_.=]+@[a-zA-Z0-9-+_.]+)>')
-postf_subject = re.compile(r'.*header\s(?i:subject):\s(.*)\sfrom\s')
+postf_subject = re.compile(r'.*header\s(?i:subject):\s?(.*)\sfrom\s')    # some clients omit the space after "Subject:"
 postf_size = re.compile(r'.*size=([0-9]{1,}),.*')
 postf_message_id = re.compile(r'.*message-id=<(.*)>')
 postf_status = re.compile(r'.*status=([a-zA-Z0-9-_.]+) (.*)?|.*(reject):\s.*:\s([0-9].*);\s')

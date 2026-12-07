@@ -583,6 +583,15 @@ def test_long_queue_ids():
     assert s['status']['code'] == 'sent' and s['relay']['ip'] == '192.0.2.25'
 
 
+def test_subject_without_space_after_colon():
+    lm = parse_postfix('warning: header Subject:Faktura 12 from localhost[127.0.0.1]; from=<a@example.com> '
+                       'to=<b@example.com> proto=ESMTP', 'postfix/cleanup')
+    assert lm['subject'] == 'Faktura 12'
+    lm = parse_postfix('warning: header Subject: Faktura 12 from localhost[127.0.0.1]; from=<a@example.com> '
+                       'to=<b@example.com> proto=ESMTP', 'postfix/cleanup')
+    assert lm['subject'] == 'Faktura 12'
+
+
 def test_housekeeping_days_disabled(monkeypatch):
     assert mlp_main._housekeeping_days('') is None
     assert mlp_main._housekeeping_days(0) is None
