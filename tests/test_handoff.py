@@ -234,3 +234,47 @@ def test_db_setting_off(db, monkeypatch):
     out = _import_in_parts(db, [])
     assert {A1, A2, B1, B2} <= set(out['sent_mail']) and not out[STUB_TABLE]
     assert out['sent_mail'][B1]['client']['host'] == 'localhost'
+
+
+async def _put_stubs(rows):
+    from mlp import core
+    db, conn, r = await core.get_rethink()
+    await db.table(STUB_TABLE).insert(rows).run(conn)
+    await core.close_rethink()
+
+
+def _old_stub(doc_id, merged_into, days):
+    from datetime import datetime, timezone
+    t = datetime(2026, 11, 2, 10, 0, tzinfo=timezone.utc) - timedelta(days=days)
+    qid = doc_id.split(':', 1)[1]
+    return {'id': doc_id, 'queue_id': qid, 'host': 'mx9', 'merged_into': merged_into, 'timestamp': t,
+            'first_attempt': t, 'last_attempt': t, 'message_id': 'old-%s@example.org' % qid, 'lines': [],
+            'client': {'host': 'unknown', 'ip': '192.0.2.99'},
+            'status': {'code': 'unknown', 'message': 'milter-discard: milter triggers DISCARD action'}}
+
+
+@needs_db
+def test_db_reused_queue_ids_are_not_taken_for_old_receptions(db):
+    # receptions merged weeks ago whose queue ids come again: one with A3's id (a new discard, never injected again)
+    # and one merged into a message with B2's id
+    _reset_connection()
+    asyncio.run(_put_stubs([_old_stub(A3, 'mx9:OLDMESSAGE1', 20), _old_stub('mx9:4jkQ0a1BcdzBQwA', B2, 20)]))
+    out = _import_in_parts(db, [])
+    mail = out['sent_mail']
+    assert A3 in mail and mail[A3]['client']['ip'] == '192.0.2.40'
+    assert mail[B2]['handoff_queue_id'] == '4jkQ2b5PqrzBQwF' and mail[B2]['client']['ip'] == '192.0.2.20'
+
+
+@needs_db
+def test_db_housekeeping_removes_old_receptions(db, monkeypatch):
+    from datetime import datetime, timezone
+    monkeypatch.setattr(settings, 'housekeeping_days', '7')
+    old = _old_stub('mx9:4jkQ0a1BcdzBQwA', 'mx9:OLDMESSAGE1', 0)
+    old['timestamp'] = datetime.now(timezone.utc) - timedelta(days=30)
+    recent = _old_stub('mx9:4jkQ0a2BcdzBQwB', 'mx9:OLDMESSAGE2', 0)
+    recent['timestamp'] = datetime.now(timezone.utc) - timedelta(days=1)
+    _reset_connection()
+    asyncio.run(_put_stubs([old, recent]))
+    (db / 'mail.log').write_bytes(b'')
+    out = _main()
+    assert set(out[STUB_TABLE]) == {'mx9:4jkQ0a2BcdzBQwB'}

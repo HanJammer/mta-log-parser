@@ -31,6 +31,10 @@ log = logging.getLogger(__name__)
 STUB_TABLE = 'handoff_stubs'
 STUB_INDEXES = ['merged_into', 'timestamp']
 WINDOW = timedelta(hours=1)
+# a reception named in a Received header is accepted at most this long before the message injected again (short queue
+# ids are reused, and stored receptions are kept until housekeeping)
+LINK_WINDOW = timedelta(days=1)
+_SAME_TIME = timedelta(milliseconds=1)   # RethinkDB keeps times in milliseconds
 _DISCARD = 'milter-discard:'
 # "... with SMTP id 4jdSQG1vy5zBZyBF ..."; a folded header is logged with "?" for the line break
 _RECEIVED_ID = re.compile(r'\bwith[\s?]+[A-Za-z0-9-]+[\s?]+id[\s?]+([0-9A-Za-z]{8,30})(?![0-9A-Za-z])')
@@ -93,6 +97,22 @@ def _in_window(stub: dict, b: dict) -> bool:
     return s_first <= b_first and b_first - (s_last or s_first) <= WINDOW
 
 
+def _plausible(stub: dict, b: dict) -> bool:
+    """Could ``stub`` (found by id) be the reception of ``b``: received before it and not long before."""
+    s_first, s_last, b_first = _time(stub, 'first_attempt'), _time(stub, 'last_attempt'), _time(b, 'first_attempt')
+    if s_first is None or b_first is None or s_first > b_first:
+        return False
+    if stub.get('message_id') and b.get('message_id') and stub['message_id'] != b['message_id']:
+        return False
+    return b_first - (s_last or s_first) <= (LINK_WINDOW if stub.get('id') in linked_ids(b) else WINDOW)
+
+
+def _same_reception(stored: dict, current: dict) -> bool:
+    """A stored stub with this id is the same reception (not an older one whose queue id was reused)."""
+    a, b = _time(stored, 'timestamp'), _time(current, 'timestamp')
+    return a is not None and b is not None and abs(a - b) < _SAME_TIME         and (stored.get('message_id') or '') == (current.get('message_id') or '')
+
+
 def _earliest(*values):
     vals = [v for v in values if isinstance(v, datetime)]
     return min(vals) if vals else values[0]
@@ -143,12 +163,12 @@ class Lookup:
             out.setdefault(row.get('merged_into'), row)
         return out
 
-    async def merged(self, ids: List[str]) -> set:
-        """Which of these stubs were merged into a message before."""
+    async def merged(self, ids: List[str]) -> Dict[str, dict]:
+        """Stored stubs with these ids (merged into a message before): ``{id: {id, timestamp, message_id}}``."""
         from mlp.core import get_rethink, run
         db, conn, _ = await get_rethink()
-        rows = await run(db.table(STUB_TABLE).get_all(*ids).pluck('id'), conn)
-        return {row['id'] for row in rows}
+        rows = await run(db.table(STUB_TABLE).get_all(*ids).pluck('id', 'timestamp', 'message_id'), conn)
+        return {row['id']: row for row in rows}
 
     async def stubs(self, ids: List[str], message_ids: List[str], start: Optional[datetime],
                     end: Optional[datetime]) -> List[dict]:
@@ -161,9 +181,10 @@ class Lookup:
             rows += await run(table.get_all(*ids), conn)
         if message_ids and start is not None and end is not None:
             wanted = r.expr(sorted(set(message_ids)))
+            # the cheap status test first: most messages in the window are not discards
             q = table.between(start, end, index='timestamp', right_bound='closed').filter(
-                lambda d: wanted.contains(d['message_id'].default(''))
-                & d['status']['message'].default('').coerce_to('string').match('^' + _DISCARD))
+                lambda d: d['status']['message'].default('').coerce_to('string').match('^' + _DISCARD)
+                & wanted.contains(d['message_id'].default('')))
             rows += await run(q, conn)
         return rows
 
@@ -191,7 +212,7 @@ async def merge_milter_handoffs(docs: List[dict], lookup: Optional[Lookup] = Non
     for b in cands:
         for sid in linked_ids(b):
             s = mem_stubs.get(sid)
-            if s is not None and sid not in used:
+            if s is not None and sid not in used and _plausible(s, b):
                 take(b, s)
                 break
 
@@ -201,8 +222,10 @@ async def merge_milter_handoffs(docs: List[dict], lookup: Optional[Lookup] = Non
         prev = await lookup.previous([b['id'] for b in unpaired()])
         for b in unpaired():
             s = prev.get(b['id'])
-            if s is not None and s['id'] not in used:
-                take(b, mem_stubs.get(s['id'], s))
+            if s is not None and s['id'] in mem_stubs:
+                s = mem_stubs[s['id']]   # read again in this run
+            if s is not None and s['id'] not in used and _plausible(s, b):
+                take(b, s)
                 if s['id'] not in mem_stubs:
                     stats['from_earlier_runs'] += 1
         rest = unpaired()
@@ -217,7 +240,7 @@ async def merge_milter_handoffs(docs: List[dict], lookup: Optional[Lookup] = Non
             for b in rest:
                 for sid in linked_ids(b):
                     s = db_stubs.get(sid)
-                    if s is not None and sid not in used:
+                    if s is not None and sid not in used and _plausible(s, b):
                         take(b, s)
                         stats['from_earlier_runs'] += 1
                         break
@@ -249,7 +272,8 @@ async def merge_milter_handoffs(docs: List[dict], lookup: Optional[Lookup] = Non
         # a stub read again on its own (its message was merged in an earlier run) must not show up again
         rest = [sid for sid in mem_stubs if sid not in used]
         if rest:
-            drop |= await lookup.merged(rest)
+            stored = await lookup.merged(rest)
+            drop |= {sid for sid, row in stored.items() if _same_reception(row, mem_stubs[sid])}
     if drop:
         docs[:] = [d for d in docs if d['id'] not in drop]
     return stubs, stats
