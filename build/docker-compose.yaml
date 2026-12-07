@@ -9,6 +9,8 @@ services:
       context: .
       dockerfile: Dockerfile
     command: /app/run.sh ${COMMAND:-prod}
+    # tini as PID 1: forwards stop signals and reaps the processes of the import loop (PARSE_INTERVAL)
+    init: true
     ports:
       - ${PORT}:${PORT}
     restart: always
