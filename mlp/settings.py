@@ -104,6 +104,10 @@ other recipient.
 import_sasl_failures = env_bool('IMPORT_SASL_FAILURES', True)
 """Import failed SASL logins of smtpd (no queue id) as ``reject`` records with the client and the SASL user name"""
 
+import_oauth2_proxy = env_bool('IMPORT_OAUTH2_PROXY', True)
+"""Read the logs of email-oauth2-proxy found among the mail logs (MTA=postfix): SMTP transactions sent through the proxy
+and refused logins, see mlp.oauthproxy"""
+
 resolve_client_names = env_bool('RESOLVE_CLIENT_NAMES', False)
 """Look up PTR names of clients logged as ``unknown`` (in ``RESOLVE_NETWORKS``) when importing; see :mod:`mlp.rdns`"""
 resolve_networks = [n.strip() for n in env_csv('RESOLVE_NETWORKS', [

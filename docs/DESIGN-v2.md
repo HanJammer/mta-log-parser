@@ -96,6 +96,44 @@ Indexes: existing ones + `host`.
   mail_to_alias}` for an aliased one; `mail_to_alias` holds only the shown recipients' aliases.
 - Failed SASL logins (2.3, `IMPORT_SASL_FAILURES`, default on): the smtpd line `warning: <host>[<ip>]: SASL <method> authentication failed: <reason>[, sasl_username=<user>]` has no queue id; it becomes a record like a NOQUEUE reject - synthetic `queue_id` (hash of host, time and line, stable across imports), `status` `reject` with the message `SASL <method> authentication failed: <reason>`, `client`, `sasl_method`, `sasl_username` (capped at 256 characters), `service`, `tls`, no sender or recipients. Only accepted from `*smtpd` programs and at the start of the warning.
 
+- email-oauth2-proxy (2.6, `IMPORT_OAUTH2_PROXY`, default on, MTA=postfix, `mlp/oauthproxy.py`): lines of
+  [email-oauth2-proxy](https://github.com/simonrob/email-oauth2-proxy) run with `--debug` among the mail logs are
+  recognised by their text (`SMTP|IMAP|POP (<client>-{<local>}-<server>[; <account>]) ...`, `Accepting new connection
+  from ...`, the proxy's account errors), whatever the syslog program name. A proxy in a container without `/dev/log`
+  logs every line twice (stdout with its own `YYYY-MM-DD HH:MM:SS: ` prefix, stderr without); per host and line text
+  each copy goes to its stream's counter and a line is used while its stream has seen it more often than the other
+  (60 s memory, digests only). Sessions are keyed by host + client address:port, only the client side of the proxy is
+  read (`-->` client data, `<--` data sent to the client); the proxy's own exchange with the server (`    <--`) only
+  explains a refused login.
+  - SMTP: after the login (`235`) commands and replies are paired in order (pipelining); each `MAIL FROM` starts a
+    document: `service` `oauth2-proxy`, synthetic `queue_id` (hash of host, client, session start, transaction
+    number), `client` (`unknown` + address), `sasl_username` = the proxy's account, `sasl_method` = what the client
+    used with the proxy, `relay` = the proxy's server (`host`, `port`), `mail_from`, `recipients` (a refused `RCPT`
+    keeps its reply, the others get the reply to the message), `status` from the reply to the end of data (2xx sent,
+    4xx deferred, 5xx bounced; a refused `MAIL` for the whole transaction), `dsn`, `delay` (MAIL FROM -> final
+    reply), `size` (the content size logged by a patched proxy, else `SIZE=`), `message_id` (patched proxy's marker,
+    else the `Message-ID` header of the first content chunk, else `<...>` in the 2xx reply as Microsoft 365 sends it),
+    `subject` (unpatched proxy: `Subject` header of the first chunk). The session's lines since the previous
+    transaction (connection, EHLO, login) go with the transaction; message content is never stored (`--> [ message
+    content, not stored ]`). A transaction still open at the end of the lines read is saved with status `unknown` and
+    completed by a later run.
+  - Refused logins: a `5xx` reply to the client after `AUTH` (SMTP), a tagged `NO`/`BAD` after `LOGIN`/
+    `AUTHENTICATE` (IMAP), `-ERR` (POP) -> `reject` record (`service` `oauth2-proxy[/imap|/pop]`), message
+    `<proto> login refused by the proxy: <reply> (server: <server's 5xx>) [<account error>]`.
+  - Account errors (`Caught exception while requesting OAuth 2.0 credentials for account X`, `Please visit the
+    following URL to authenticate account X`, ...): tied to the next refused login of the host within 120 s (same
+    account first); one followed by a successful login of that account is dropped (the proxy recovered); the rest
+    become `reject` records `OAuth 2.0 account error: <text>` (URLs replaced by `<URL>`). This is all that is left
+    when the proxy runs without `--debug`.
+  - IMAP/POP sessions are followed only until their login. Healthchecks (connect + disconnect) leave nothing.
+  - `--redact-content` (a patch for the proxy, branch `redact-content` of the fork github.com/HanJammer/email-oauth2-proxy)
+    keeps commands and replies in `--debug` but logs `--> [ Message content removed from proxy log: <N> bytes[;
+    Message-ID: <id>] ]` (`(incomplete)` when the client went away) instead of SMTP content and `[ Client|Server data
+    removed from proxy log: <N> bytes ]` instead of IMAP/POP traffic after the login.
+  - Incremental import: open sessions keep their accepted raw lines (an unpatched proxy's content lines replaced by a
+    marker with size, Message-ID and Subject), account errors younger than 120 s and the duplicate counters as
+    pending entries `oauth2-proxy|...`; they are restored at the start of the next run.
+
 ## HTTP API (JSON)
 
 All paths are under `PATH_PREFIX`. Every `/api/*` endpoint answers JSON; unauthenticated calls get

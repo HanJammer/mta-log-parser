@@ -38,6 +38,7 @@ import rethinkdb.query
 from mlp import settings
 from mlp.core import close_rethink, get_rethink
 from mlp.objects import PostfixLog, PostfixMessage
+from mlp import oauthproxy
 from mlp.handoff import STUB_TABLE as HANDOFF_STUB_TABLE, Lookup, merge_milter_handoffs, store_stubs
 from mlp.rdns import resolve_client_names
 from mlp.parser import (
@@ -48,7 +49,7 @@ log = logging.getLogger(__name__)
 
 # !!! change version upon update !!!
 global VERSION
-VERSION = "2.5.2"
+VERSION = "2.6.0"
 
 lockfile = settings.lock_file
 """Absolute path of the lock file that exists while the importer runs (read by the web UI)"""
@@ -235,6 +236,8 @@ class LogImporter:
         """Raw lines of the messages of this run that are not finished yet (qmgr ``removed`` drops them)"""
         self._replayed: Dict[str, set] = {}
         self._replaying = False
+        # email-oauth2-proxy lines among the postfix logs (mlp.oauthproxy)
+        self._proxy = oauthproxy.ProxyLogParser(self.messages, self.stats)             if self.mta == 'postfix' and settings.import_oauth2_proxy else None
 
     def enable_tracking(self, pending: Dict[str, dict] = None, tls: dict = None):
         """
@@ -246,6 +249,10 @@ class LogImporter:
         self._raw = {}
         if tls:
             self._tls.update(tls)
+        proxy_state = {k: self._pending.pop(k) for k in list(self._pending) if k.startswith(oauthproxy.KEY_PREFIX)}
+        if self._proxy is not None:
+            self._proxy.tracking = True
+            self._proxy.restore(proxy_state, self._feed_postfix)
 
     def _track(self, key: str, line: str, msg: str) -> bool:
         """Remember a raw line of a queued message; False if it is a line replayed from the saved state already."""
@@ -298,6 +305,8 @@ class LogImporter:
         out = dict(self._pending or {})
         if self._raw is None:
             return out
+        if self._proxy is not None:
+            out.update(self._proxy.export())
         qids = set(self.multiple_recipients_qids)
         for key, lines in self._raw.items():
             message = self.messages.get(key)
@@ -356,13 +365,16 @@ class LogImporter:
 
     # ------------------------------------------------------------------------------------------------------------
     def _feed_postfix(self, line: str):
-        if 'postfix' not in line and 'opendkim' not in line:
+        proxy = self._proxy
+        if 'postfix' not in line and 'opendkim' not in line and (proxy is None or not oauthproxy.candidate(line)):
             return
         dtime, pos, kind = self.ts.parse(line)
         hdr = split_syslog(line, pos) if kind == 'iso' or kind == 'bsd' else None
         if hdr is not None:
             host, program, pid, rest = hdr
             is_dkim = program == 'opendkim'
+            if proxy is not None and not is_dkim and 'postfix' not in program and proxy.feed(dtime, host, rest, line):
+                return
             if not is_dkim and 'postfix' not in program:
                 return
             m = _postf_qid.match(rest)
@@ -542,6 +554,8 @@ class LogImporter:
         """Nothing to flush any more (the legacy detection no longer depends on line order); kept for callers."""
 
     def result(self) -> dict:
+        if self._proxy is not None:
+            self._proxy.finish()
         multiple_recipients = defaultdict(list, {k: v for k, v in self.multiple_recipients.items() if len(v) > 1})
         self.multiple_recipients_qids = list(multiple_recipients)
         return dict(

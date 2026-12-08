@@ -12,6 +12,10 @@ Unreleased VER.
 - provide variables in .env for user defined parser regexps override
 - parse log file from the new lines since last parsing
 
+Ver. 2.6.0
+- ~~NEW: logs of email-oauth2-proxy (`IMPORT_OAUTH2_PROXY`, default on): each SMTP transaction through the proxy becomes an entry (account, client, recipients with their replies, the provider's final reply as sent / deferred / bounced, Message-ID, size), refused logins (SMTP, IMAP, POP) and the proxy's OAuth account errors become rejected entries; duplicate lines of a proxy in a container are dropped; message content is never stored; works with the incremental import~~
+- ~~NEW: a patch for the proxy (`--redact-content`) keeps message content out of its debug log, see README~~
+
 Ver. 2.5.2
 - ~~NEW: milter hand-off (`MERGE_MILTER_HANDOFF`, default on): a reception a milter discarded (`milter-discard`, e.g. MailScanner in milter mode) is merged into the copy the milter injected again from the local host - one entry per mail, with the real client, SASL login, TLS and all log lines; paired by the queue id in a logged Received header, else by Message-ID within an hour; also across import runs~~
 - ~~NEW: the queue id filter also finds the reception's queue id (`handoff_queue_id`, shown in the message details)~~

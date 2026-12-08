@@ -62,6 +62,11 @@ from (the release a version appeared in is in brackets; details in [CHANGES.md](
   dropped by a milter (`milter-discard`) keeps its envelope and the reason.
 - **Milter hand-off** (2.5.2): when a milter such as MailScanner takes a message and injects it again, the two queue
   entries become one: the delivered message with the real client, login and all log lines (`MERGE_MILTER_HANDOFF`).
+- **email-oauth2-proxy** (2.6): the logs of [email-oauth2-proxy](https://github.com/simonrob/email-oauth2-proxy)
+  (an OAuth 2.0 gateway to Microsoft 365 / Gmail) among the mail logs show each message sent through it - account,
+  client, recipients, the provider's reply (sent / deferred / bounced, e.g. `SendAsDenied`) - and every refused login
+  with its reason (`IMPORT_OAUTH2_PROXY`). Needs the proxy's `--debug`; see
+  [Logs of email-oauth2-proxy](#logs-of-email-oauth2-proxy) for keeping message content out of the logs.
 - **Fields from the right lines only** (2.0): a Subject header or a remote server's reply can no longer set the
   recipient, status, relay or client of a message.
 
@@ -185,6 +190,25 @@ Docker notes:
 - Include the previous rotated file so messages that span a rotation stay complete:
   `MAIL_LOG_FILENAME=mail.log,mail.log.1`.
 
+### Logs of email-oauth2-proxy
+
+[email-oauth2-proxy](https://github.com/simonrob/email-oauth2-proxy) lets clients that only know passwords (a Postfix
+relay, Thunderbird) send through Microsoft 365 or Gmail. MLP reads its log lines from the same files as the mail logs
+(any syslog program name, `MTA=postfix`):
+
+- Run the proxy with `--debug`: only then does it log the commands and replies MLP needs. Without it MLP can show
+  just the proxy's OAuth account errors.
+- `--debug` also logs the **content of every message and of every IMAP session** (mail bodies, attachments). The
+  patched proxy from the `redact-content` branch of
+  [HanJammer/email-oauth2-proxy](https://github.com/HanJammer/email-oauth2-proxy/tree/redact-content) adds
+  `--redact-content`: commands and replies stay, content is replaced by its size and Message-ID. Use
+  `--no-gui --debug --redact-content`, e.g. by replacing `emailproxy.py` in the proxy's image with the patched one.
+- A proxy in a container usually logs every line twice (stdout and stderr): MLP uses one copy.
+- MLP never stores message content, also not from an unpatched proxy (it takes only the `Message-ID` and `Subject`
+  headers).
+- Entries have the service `oauth2-proxy` (refused IMAP/POP logins: `oauth2-proxy/imap`, `oauth2-proxy/pop`); the
+  account the proxy logged in with is the SASL user. Turn the import off with `IMPORT_OAUTH2_PROXY=false`.
+
 ## Upgrading
 
 `./upgrade.sh` pulls the code (`git pull --ff-only`), rebuilds the image and restarts the containers. Data and
@@ -202,7 +226,7 @@ Docker notes:
    now have at least 8 characters for new accounts.
 4. The old web UI (`/emails`, `/auth`, form logins) is gone; bookmarks to `/emails?...` open the new UI.
 5. New settings — all optional — are documented in [example.env](example.env): `MAIL_HOST_NAME`,
-   `LEGACY_MULTIPLE_STATUS`, `HIDDEN_RECIPIENTS`, `DECODE_SRS`, `IMPORT_SASL_FAILURES`, `MERGE_MILTER_HANDOFF`, `RESOLVE_CLIENT_NAMES` and `DNS_*`, `PARSE_INTERVAL`, `PARSE_REMEMBER_POSITION`, `EXCLUDE_GUI_COLUMNS`, `IMPORT_BATCH_SIZE`, `LOCK_FILE`, `SESSION_COOKIE_SECURE`, `SESSION_LIFETIME_HOURS`,
+   `LEGACY_MULTIPLE_STATUS`, `HIDDEN_RECIPIENTS`, `DECODE_SRS`, `IMPORT_SASL_FAILURES`, `MERGE_MILTER_HANDOFF`, `IMPORT_OAUTH2_PROXY`, `RESOLVE_CLIENT_NAMES` and `DNS_*`, `PARSE_INTERVAL`, `PARSE_REMEMBER_POSITION`, `EXCLUDE_GUI_COLUMNS`, `IMPORT_BATCH_SIZE`, `LOCK_FILE`, `SESSION_COOKIE_SECURE`, `SESSION_LIFETIME_HOURS`,
    `LOGIN_MAX_FAILURES*`, `RETHINK_USER`/`RETHINK_PASSWORD`, `QUERY_TIMEOUT`, `LDAP_TIMEOUT`, `MAIL_LOG_GID`; LDAP_CONNECT / LDAP_USERNAME_ATTR accept lists since 2.2.
 
 ## Security
