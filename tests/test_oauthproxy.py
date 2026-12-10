@@ -12,6 +12,8 @@ from mlp.main import LogImporter, build_documents
 from test_incremental import _full_docs, _line_starts, _merge, _read, _run, _write, _append
 
 FIXTURE = fixture_path('oauth2_proxy.log')
+SERVICE = 'docker-mail-oauth2-proxy-1'
+"""The fixture's program name (log tag) without its container id"""
 
 
 @pytest.fixture(scope='module')
@@ -45,7 +47,7 @@ def _text(docs) -> str:
 def test_documents(docs):
     # 3 finished transactions + 1 open one, 3 refused logins, 1 account error; no healthcheck, no IMAP login that worked
     assert len(docs) == 8
-    assert all(d['host'] == 'proxy1' and d['service'].startswith('oauth2-proxy') for d in docs.values())
+    assert all(d['host'] == 'proxy1' and d['service'].startswith(SERVICE) for d in docs.values())
 
 
 def test_sent_message_with_logged_content(docs):
@@ -56,7 +58,7 @@ def test_sent_message_with_logged_content(docs):
     assert d['sasl_username'] == 'alice@example.com' and d['sasl_method'] == 'plain'
     assert d['client'] == {'host': 'unknown', 'ip': '192.0.2.28'}
     assert d['relay'] == {'host': 'smtp.example.net', 'ip': '', 'port': '587'}
-    assert d['service'] == 'oauth2-proxy'
+    assert d['service'] == SERVICE
     assert d['size'] == round(444 / 1024, 2)          # SIZE= of MAIL FROM
     assert d['message_id'] == '<6158e783-0001@example.com>'
     assert d['subject'] == 'Wiadomość testowa'
@@ -122,7 +124,7 @@ def test_login_refused_by_the_provider(docs):
 
 
 def test_imap_login_refused(docs):
-    d = _by(docs, service='oauth2-proxy/imap')
+    d = _by(docs, service=SERVICE + '/imap')
     assert d['status'] == {'code': 'reject', 'message': 'IMAP login refused by the proxy: a1 NO AUTHENTICATE failed.'}
     assert d['client']['ip'] == '192.0.2.50'
     assert d['relay']['host'] == 'imap.example.net'
@@ -161,6 +163,64 @@ def test_mixed_with_postfix_lines(tmp_path, docs):
     _write(tmp_path / 'mail.log', _read(fixture_path('postfix_rfc3339.log')) + _read(FIXTURE))
     both = _full_docs(tmp_path / 'mail.log')
     assert both == {**postfix, **docs}
+
+
+def test_service_names_from_the_settings(monkeypatch):
+    monkeypatch.setattr(settings, 'oauth2_proxy_names', [('other-*', 'wrong'), ('docker-mail-oauth2-*', 'oauth-proxy-a')])
+    services = sorted({d['service'] for d in _full_docs(FIXTURE).values()})
+    assert services == ['oauth-proxy-a', 'oauth-proxy-a/imap']
+
+
+def test_service_name():
+    assert oauthproxy.service_name('') == 'oauth2-proxy'
+    assert oauthproxy.service_name('mail-oauth2-1') == 'mail-oauth2-1'
+    assert oauthproxy.service_name('docker-mail-proxy-1-5e6f7a8b9c0d') == 'docker-mail-proxy-1'
+
+
+def test_two_proxies_on_one_host(tmp_path, docs, monkeypatch):
+    """
+    Two containers on one host log the same lines at the same time (the second one each line once, between the two
+    copies of the first one's): each is followed on its own and named by its tag.
+    """
+    monkeypatch.setattr(settings, 'oauth2_proxy_names', [('mail-oauth2-b', 'oauth-proxy-b')])
+    lines = _read(FIXTURE).decode('utf-8').splitlines(keepends=True)
+    merged = []
+    for line in lines:
+        if not oauthproxy._STAMP.match(line.split(': ', 1)[1]):
+            merged.append(line.replace('docker-mail-oauth2-proxy-1-0a1b2c3d4e5f', 'mail-oauth2-b'))
+        merged.append(line)
+    _write(tmp_path / 'mail.log', ''.join(merged).encode('utf-8'))
+    both = _full_docs(tmp_path / 'mail.log')
+    a = {k: v for k, v in both.items() if v['service'].startswith(SERVICE)}
+    b = {k: v for k, v in both.items() if v['service'].startswith('oauth-proxy-b')}
+    assert len(a) == len(b) == len(docs) == len(both) // 2
+    assert _no_times(a) == _no_times(docs)
+    for d in b.values():
+        d['service'] = d['service'].replace('oauth-proxy-b', SERVICE)
+    assert _no_times(b) == _no_times(docs)
+
+
+def test_proxy_restart_closes_its_sessions(tmp_path):
+    """The open transaction at the end is closed when its proxy stops; another proxy's stop does not close it."""
+    data = _read(FIXTURE).decode('utf-8')
+    last = data.rstrip('\n').rsplit('\n', 1)[1]
+    ts = last.split(' ', 1)[0]
+    stop = f'{ts} proxy1 docker-mail-oauth2-proxy-1-0a1b2c3d4e5f[1536]: 2026-12-08 09:00:00: Stopping Email OAuth 2.0 Proxy\n'
+    other = stop.replace('docker-mail-oauth2-proxy-1-0a1b2c3d4e5f', 'mail-oauth2-b')
+    _write(tmp_path / 'other.log', (data + other).encode('utf-8'))
+    d = _by(_full_docs(tmp_path / 'other.log'), mail_from='ivan@example.com')
+    assert d['status']['message'].startswith('transaction in progress')
+    _write(tmp_path / 'stop.log', (data + stop).encode('utf-8'))
+    d = _by(_full_docs(tmp_path / 'stop.log'), mail_from='ivan@example.com')
+    assert d['status']['code'] in ('unknown', 'deferred') and not d['status']['message'].startswith('transaction in')
+
+
+def test_space_left_by_interleaved_copies():
+    imp = LogImporter()
+    line = ('2026-12-08T09:48:00.000200+01:00 proxy1 p[1]: 2026-12-08 08:48:00:  '
+            'SMTP ([::ffff:192.0.2.9]:1-{[::ffff:192.0.2.2]:587}-smtp.example.net:587) --> [ Client disconnected ]')
+    imp._feed_postfix(line)
+    assert imp.stats.get('proxy_lines') == 1
 
 
 def test_setting_off(monkeypatch):

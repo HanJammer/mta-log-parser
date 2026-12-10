@@ -100,13 +100,17 @@ Indexes: existing ones + `host`.
   [email-oauth2-proxy](https://github.com/simonrob/email-oauth2-proxy) run with `--debug` among the mail logs are
   recognised by their text (`SMTP|IMAP|POP (<client>-{<local>}-<server>[; <account>]) ...`, `Accepting new connection
   from ...`, the proxy's account errors), whatever the syslog program name. A proxy in a container without `/dev/log`
-  logs every line twice (stdout with its own `YYYY-MM-DD HH:MM:SS: ` prefix, stderr without); per host and line text
+  logs every line twice (stdout with its own `YYYY-MM-DD HH:MM:SS: ` prefix, stderr without); per proxy and line text
   each copy goes to its stream's counter and a line is used while its stream has seen it more often than the other
-  (60 s memory, digests only). Sessions are keyed by host + client address:port, only the client side of the proxy is
+  (60 s memory, digests only). A proxy is its host + syslog program name (2.6.1: several containers on one host are
+  followed apart); its name for `service` (2.6.1) is the first `OAUTH2_PROXY_NAMES` entry `pattern=name` whose
+  case-insensitive shell pattern matches the program name, else the program name without a trailing `-<12 hex>`
+  container id, `oauth2-proxy` without a program name. `Initialising Email OAuth` / `Stopping Email OAuth` close the
+  proxy's open sessions. Sessions are keyed by proxy + client address:port, only the client side of the proxy is
   read (`-->` client data, `<--` data sent to the client); the proxy's own exchange with the server (`    <--`) only
   explains a refused login.
   - SMTP: after the login (`235`) commands and replies are paired in order (pipelining); each `MAIL FROM` starts a
-    document: `service` `oauth2-proxy`, synthetic `queue_id` (hash of host, client, session start, transaction
+    document: `service` = the proxy's name, synthetic `queue_id` (hash of host, client, session start, transaction
     number), `client` (`unknown` + address), `sasl_username` = the proxy's account, `sasl_method` = what the client
     used with the proxy, `relay` = the proxy's server (`host`, `port`), `mail_from`, `recipients` (a refused `RCPT`
     keeps its reply, the others get the reply to the message), `status` from the reply to the end of data (2xx sent,
@@ -118,10 +122,10 @@ Indexes: existing ones + `host`.
     content, not stored ]`). A transaction still open at the end of the lines read is saved with status `unknown` and
     completed by a later run.
   - Refused logins: a `5xx` reply to the client after `AUTH` (SMTP), a tagged `NO`/`BAD` after `LOGIN`/
-    `AUTHENTICATE` (IMAP), `-ERR` (POP) -> `reject` record (`service` `oauth2-proxy[/imap|/pop]`), message
+    `AUTHENTICATE` (IMAP), `-ERR` (POP) -> `reject` record (`service` `<name>[/imap|/pop]`), message
     `<proto> login refused by the proxy: <reply> (server: <server's 5xx>) [<account error>]`.
   - Account errors (`Caught exception while requesting OAuth 2.0 credentials for account X`, `Please visit the
-    following URL to authenticate account X`, ...): tied to the next refused login of the host within 120 s (same
+    following URL to authenticate account X`, ...): tied to the next refused login of the same proxy within 120 s (same
     account first); one followed by a successful login of that account is dropped (the proxy recovered); the rest
     become `reject` records `OAuth 2.0 account error: <text>` (URLs replaced by `<URL>`). This is all that is left
     when the proxy runs without `--debug`.

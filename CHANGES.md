@@ -12,6 +12,11 @@ Unreleased VER.
 - provide variables in .env for user defined parser regexps override
 - parse log file from the new lines since last parsing
 
+Ver. 2.6.1
+- ~~NEW: the service of email-oauth2-proxy entries is the proxy's name: its syslog program name (container log tag, without a trailing container id) or a name set in `OAUTH2_PROXY_NAMES` (`pattern=name`, e.g. one per Microsoft 365 tenant)~~
+- ~~BUG: several proxies on one host were followed as one (sessions, duplicate lines and account errors mixed up)~~
+- ~~NEW: a proxy restart closes its open sessions~~
+
 Ver. 2.6.0
 - ~~NEW: logs of email-oauth2-proxy (`IMPORT_OAUTH2_PROXY`, default on): each SMTP transaction through the proxy becomes an entry (account, client, recipients with their replies, the provider's final reply as sent / deferred / bounced, Message-ID, size), refused logins (SMTP, IMAP, POP) and the proxy's OAuth account errors become rejected entries; duplicate lines of a proxy in a container are dropped; message content is never stored; works with the incremental import~~
 - ~~NEW: a patch for the proxy (`--redact-content`) keeps message content out of its debug log, see README~~

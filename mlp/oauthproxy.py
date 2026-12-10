@@ -22,8 +22,13 @@ IMAP and POP sessions are followed only until they log in.
 Lines are recognised by their content (``SMTP (<client>-{<local>}-<server>[; <account>]) ...``), whatever the syslog
 program name is. When the proxy runs in a container without ``/dev/log`` every line reaches syslog twice (stdout with the
 proxy's own timestamp, stderr without it); the second copy is dropped.
+
+Each proxy is told apart by its host and syslog program name (the container's log tag): several proxies on one host are
+followed separately. That name, mapped by ``OAUTH2_PROXY_NAMES`` (``settings.oauth2_proxy_names``), is the documents'
+``service`` (``<name>`` for SMTP, ``<name>/imap``, ``<name>/pop``).
 """
 import codecs
+import fnmatch
 import hashlib
 import json
 import logging
@@ -31,11 +36,13 @@ import re
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Tuple
 
+from mlp import settings
 from mlp.objects import PostfixLog, PostfixMessage
 
 log = logging.getLogger(__name__)
 
 SERVICE = 'oauth2-proxy'
+"""The service of a proxy whose lines carry no syslog program name"""
 KEY_PREFIX = 'oauth2-proxy|'
 """Prefix of the incremental import's pending entries that belong to this module"""
 
@@ -69,6 +76,10 @@ _IMAP_POP_COMMANDS = ('CAPABILITY', 'ID', 'AUTHENTICATE', 'LOGIN', 'STARTTLS', '
 """Client data that starts otherwise is not stored (content of a session whose start was not read, a lost reply)"""
 _KEPT = '[ mlp content '
 """Marker that replaces the content lines of an unpatched proxy in the incremental import's saved lines"""
+_DOCKER_ID = re.compile(r'-[0-9a-f]{12}$')
+"""A container id at the end of a log tag (``{{.Name}}-{{.ID}}``): it changes with every new container"""
+_LIFECYCLE = ('Initialising Email OAuth', 'Stopping Email OAuth')
+"""The proxy (re)starts or stops: its open sessions are gone"""
 _ACCOUNT_ERRORS = (
     'Caught exception while requesting OAuth 2.0 credentials for account', 'Retrying login due to exception',
     'No password provided for account', 'Proxy config file entry missing for account', 'Invalid password to decrypt',
@@ -80,7 +91,27 @@ _ACCOUNT_ERRORS = (
 
 def candidate(line: str) -> bool:
     """Cheap test before the syslog header is parsed: could this be a proxy line?"""
-    return 'SMTP (' in line or 'IMAP (' in line or 'POP (' in line or ' account' in line or 'new connection' in line
+    return ('SMTP (' in line or 'IMAP (' in line or 'POP (' in line or ' account' in line or 'new connection' in line
+            or 'Email OAuth' in line)
+
+
+def service_name(program: str) -> str:
+    """
+    The ``service`` of a proxy's documents: the first ``OAUTH2_PROXY_NAMES`` entry whose pattern matches the syslog
+    program name, else the program name without a trailing container id.
+    """
+    if not program:
+        return SERVICE
+    name = _names.get(program)
+    if name is None:
+        low = program.lower()
+        name = next((n for pattern, n in settings.oauth2_proxy_names if fnmatch.fnmatchcase(low, pattern)), None)
+        name = _names[program] = name or _DOCKER_ID.sub('', program) or SERVICE
+    return name
+
+
+_names: Dict[str, str] = {}
+"""program -> service name (cleared by :class:`ProxyLogParser`, the settings may change between imports in tests)"""
 
 
 def _bytes(text: str) -> bytes:
@@ -134,9 +165,10 @@ class _Tx:
 
 
 class _Session:
-    def __init__(self, proto: str, host: str, client: str, ts: datetime):
+    def __init__(self, proto: str, host: str, program: str, client: str, ts: datetime):
         self.proto = proto
         self.host = host
+        self.program = program
         self.client = client
         self.started = ts
         self.server = ''
@@ -170,11 +202,13 @@ class ProxyLogParser:
         self.messages = messages
         self.stats = stats if stats is not None else {}
         self.tracking = tracking
-        self.sessions: Dict[Tuple[str, str], _Session] = {}
-        self._seen: Dict[Tuple[str, str], list] = {}
+        self.sessions: Dict[Tuple[str, str, str], _Session] = {}
+        """(host, program, client) -> open session"""
+        self._seen: Dict[Tuple[str, str, str], list] = {}
         self._seen_checked: Optional[datetime] = None
-        self._errors: Dict[str, List[list]] = {}
-        """host -> [[ts, account, text, raw line]] account errors not yet tied to a login"""
+        self._errors: Dict[Tuple[str, str], List[list]] = {}
+        """(host, program) -> [[ts, account, text, raw line]] account errors not yet tied to a login"""
+        _names.clear()
         self._replaying = False
         self._newest: Optional[datetime] = None
         """Time of the newest proxy line read (the clock for account errors that are still waiting for their login)"""
@@ -183,11 +217,12 @@ class ProxyLogParser:
     def _count(self, key: str, n: int = 1):
         self.stats[key] = self.stats.get(key, 0) + n
 
-    def feed(self, dtime: Optional[datetime], host: str, rest: str, line: str) -> bool:
+    def feed(self, dtime: Optional[datetime], host: str, rest: str, line: str, program: str = '') -> bool:
         """One syslog line (``rest`` = text after ``program[pid]: ``). False if it is not a proxy line."""
         m = _STAMP.match(rest)
         stamped = m is not None
-        text = rest[m.end():] if stamped else rest
+        # (interleaved copies may leave a space before the text)
+        text = (rest[m.end():] if stamped else rest).lstrip(' ')
         kind = self._kind(text)
         if kind is None:
             return False
@@ -196,15 +231,18 @@ class ProxyLogParser:
         self._count('proxy_lines')
         if self._newest is None or dtime > self._newest:
             self._newest = dtime
-        if not self._replaying and not self._first_copy(host, text, stamped, dtime):
+        if not self._replaying and not self._first_copy(host, program, text, stamped, dtime):
             self._count('proxy_duplicate_lines')
             return True
         if kind == 'session':
-            self._session_line(dtime, host, text, line)
+            self._session_line(dtime, host, program, text, line)
         elif kind == 'accept':
-            self._accept(dtime, host, text, line)
+            self._accept(dtime, host, program, text, line)
         elif kind == 'account':
-            self._account_error(dtime, host, text, line)
+            self._account_error(dtime, (host, program), text, line)
+        elif kind == 'lifecycle':
+            for key in [k for k in self.sessions if k[0] == host and k[1] == program]:
+                self._close(self.sessions.pop(key), dtime)
         return True
 
     @staticmethod
@@ -217,15 +255,17 @@ class ProxyLogParser:
             return 'ignore'
         if text.startswith(_ACCOUNT_ERRORS):
             return 'account'
+        if text.startswith(_LIFECYCLE):
+            return 'lifecycle'
         return None
 
-    def _first_copy(self, host: str, text: str, stamped: bool, dtime: datetime) -> bool:
+    def _first_copy(self, host: str, program: str, text: str, stamped: bool, dtime: datetime) -> bool:
         """
         True unless the line is the second copy of a line read before. Each copy goes to its own stream (with or
         without the proxy's timestamp); a line is new while its stream has seen it more often than the other one.
         """
         # a digest, not the text: the state of the incremental import must not hold message content
-        key = (host, hashlib.blake2b(text[:DEDUP_KEY_LENGTH].encode('utf-8', 'replace'), digest_size=12).hexdigest())
+        key = (host, program, hashlib.blake2b(text[:DEDUP_KEY_LENGTH].encode('utf-8', 'replace'), digest_size=12).hexdigest())
         e = self._seen.get(key)
         if e is None:
             e = self._seen[key] = [0, 0, dtime]
@@ -240,21 +280,21 @@ class ProxyLogParser:
         return e[i] > e[1 - i]
 
     # ------------------------------------------------------------------------------------------------------------
-    def _accept(self, dtime, host, text, line):
+    def _accept(self, dtime, host, program, text, line):
         m = _ACCEPT.match(text)
         if m is None:
             return
         client, proto = m.groups()
-        key = (host, client)
+        key = (host, program, client)
         old = self.sessions.pop(key, None)
         if old is not None:
             self._close(old, dtime)
-        s = self.sessions[key] = _Session(proto, host, client, dtime)
+        s = self.sessions[key] = _Session(proto, host, program, client, dtime)
         self._count('proxy_sessions')
         self._keep(s, line)
         s.lines.append((dtime, _clip(text)))
 
-    def _session_line(self, dtime, host, text, line):
+    def _session_line(self, dtime, host, program, text, line):
         m = _SESSION.match(text)
         if m is None:
             return
@@ -262,14 +302,14 @@ class ProxyLogParser:
         if server is None:
             # without --debug the prefix holds the local address only: no session to follow
             if '[ Successfully authenticated' in rest and account:
-                self._login_ok(host, dtime, account)
+                self._login_ok((host, program), dtime, account)
             return
-        key = (host, client)
+        key = (host, program, client)
         s = self.sessions.get(key)
         if s is None:
             # a session whose start was not read (file rotated, first import, forgotten): an IMAP/POP session is taken
             # as logged in (nothing to read), an SMTP session as logged in if the line names the account
-            s = self.sessions[key] = _Session(proto, host, client, dtime)
+            s = self.sessions[key] = _Session(proto, host, program, client, dtime)
             if proto != 'SMTP' or account:
                 s.authenticated = True
         s.server = server
@@ -294,7 +334,7 @@ class ProxyLogParser:
         if rest.startswith('[ Successfully authenticated'):
             self._authenticated(s)
             s.lines.append((dtime, _clip(rest)))
-            self._login_ok(host, dtime, s.account)
+            self._login_ok((host, program), dtime, s.account)
             if s.proto != 'SMTP':
                 self._forget(s)
             return
@@ -541,19 +581,20 @@ class ProxyLogParser:
                 return
 
     # ------------------------------------------------------------------------------------------------------------
-    def _account_error(self, dtime, host, text, line):
+    def _account_error(self, dtime, stream: Tuple[str, str], text, line):
         m = _ACCOUNT.search(text)
         account = m.group(1).strip('`\'"') if m else ''
         text = _clip(_URL.sub('<URL>', text), 500)
-        self._errors.setdefault(host, []).append([dtime, account, text, line])
+        self._errors.setdefault(stream, []).append([dtime, account, text, line])
         self._count('proxy_account_errors')
 
-    def _take_error(self, host: str, dtime: datetime, account: str = '', same_only: bool = False) -> Optional[list]:
+    def _take_error(self, stream: Tuple[str, str], dtime: datetime, account: str = '',
+                    same_only: bool = False) -> Optional[list]:
         """
-        The latest account error of ``host`` shortly before ``dtime`` (removed from the waiting ones): of ``account``
-        if there is one, else (unless ``same_only``) of any account.
+        The latest account error of the proxy ``stream`` (host, program) shortly before ``dtime`` (removed from the
+        waiting ones): of ``account`` if there is one, else (unless ``same_only``) of any account.
         """
-        errors = self._errors.get(host)
+        errors = self._errors.get(stream)
         if not errors:
             return None
         recent = [i for i in range(len(errors)) if timedelta(0) <= dtime - errors[i][0] <= ACCOUNT_ERROR_WINDOW]
@@ -564,13 +605,13 @@ class ProxyLogParser:
             return errors.pop(recent[-1])
         return None
 
-    def _login_ok(self, host: str, dtime: datetime, account: str):
+    def _login_ok(self, stream: Tuple[str, str], dtime: datetime, account: str):
         # an error the proxy recovered from (e.g. "Retrying login ...") is not a refused login
-        while self._take_error(host, dtime, account, same_only=True) is not None:
+        while self._take_error(stream, dtime, account, same_only=True) is not None:
             pass
 
     def _auth_failure(self, s: _Session, dtime, reply: str):
-        error = self._take_error(s.host, dtime, s.account)
+        error = self._take_error((s.host, s.program), dtime, s.account)
         reason = reply
         if s.auth_server_error and s.auth_server_error not in reply:
             reason += f' (server: {s.auth_server_error})'
@@ -588,7 +629,7 @@ class ProxyLogParser:
         msg = self._message(s.host, qid, dtime, lines or [(dtime, reply)])
         msg.merge(dict(
             client=dict(host='unknown', ip=_ip(s.client)), sasl_method=s.auth_attempt.lower(), sasl_username=account,
-            service=self._service(s.proto), relay=self._relay(s.server),
+            service=self._service(s.proto, s.program), relay=self._relay(s.server),
             status=dict(code='reject', message=f'{s.proto} login refused by the proxy: {reason}'),
         ))
         s.auth_attempt = ''
@@ -597,8 +638,9 @@ class ProxyLogParser:
 
     # ------------------------------------------------------------------------------------------------------------
     @staticmethod
-    def _service(proto: str) -> str:
-        return SERVICE if proto == 'SMTP' else f'{SERVICE}/{proto.lower()}'
+    def _service(proto: str, program: str) -> str:
+        name = service_name(program)
+        return name if proto == 'SMTP' else f'{name}/{proto.lower()}'
 
     @staticmethod
     def _relay(server: str) -> dict:
@@ -654,7 +696,7 @@ class ProxyLogParser:
         dsn = _DSN.match(status['message'][4:]) if status['message'][:3].isdigit() else None
         fields = dict(
             mail_from=tx.mail_from, client=dict(host='unknown', ip=_ip(s.client)), sasl_username=s.account,
-            sasl_method=s.method.lower(), service=self._service(s.proto), relay=relay, status=status,
+            sasl_method=s.method.lower(), service=self._service(s.proto, s.program), relay=relay, status=status,
             message_id=tx.message_id or self._reply_id(data), subject=tx.subject,
             dsn=dsn.group(1) if dsn else '', delay=delay,
         )
@@ -693,20 +735,21 @@ class ProxyLogParser:
             if s.tx is not None:
                 self._finish_tx(s, s.last, final=False)
         newest = self._newest
-        for host, errors in self._errors.items():
+        for stream, errors in self._errors.items():
             keep = []
             for e in errors:
                 if self.tracking and newest is not None and newest - e[0] <= ACCOUNT_ERROR_WINDOW:
                     keep.append(e)
                     continue
-                self._standalone_error(host, e)
-            self._errors[host] = keep
+                self._standalone_error(stream, e)
+            self._errors[stream] = keep
 
-    def _standalone_error(self, host: str, e: list):
+    def _standalone_error(self, stream: Tuple[str, str], e: list):
+        host, program = stream
         dtime, account, text, _line = e
         qid = self._qid(host, account, dtime, 'account-error')
         msg = self._message(host, qid, dtime, [(dtime, text)])
-        msg.merge(dict(sasl_username=account, service=SERVICE,
+        msg.merge(dict(sasl_username=account, service=service_name(program),
                        status=dict(code='reject', message=f'OAuth 2.0 account error: {text}')))
         self._count('proxy_account_error_records')
 
@@ -714,14 +757,15 @@ class ProxyLogParser:
     def export(self) -> Dict[str, dict]:
         """Open sessions, recent account errors and the duplicate detection: pending entries of the incremental import."""
         out = {}
-        for (host, client), s in self.sessions.items():
+        for (host, program, client), s in self.sessions.items():
             if s.raw:
-                out[f'{KEY_PREFIX}{host}|{client}'] = dict(lines=list(s.raw), last=s.last.isoformat())
-        for host, errors in self._errors.items():
+                out[f'{KEY_PREFIX}{host}|{program}|{client}'] = dict(lines=list(s.raw), last=s.last.isoformat())
+        for (host, program), errors in self._errors.items():
             if errors:
-                out[f'{KEY_PREFIX}errors|{host}'] = dict(lines=[e[3] for e in errors], last=errors[-1][0].isoformat())
+                out[f'{KEY_PREFIX}errors|{host}|{program}'] = dict(lines=[e[3] for e in errors],
+                                                                    last=errors[-1][0].isoformat())
         if self._seen:
-            seen = [[h, t, v[0], v[1], v[2].isoformat()] for (h, t), v in self._seen.items() if v[0] != v[1]]
+            seen = [[h, p, t, v[0], v[1], v[2].isoformat()] for (h, p, t), v in self._seen.items() if v[0] != v[1]]
             if seen:
                 last = max(v[2] for v in self._seen.values())
                 out[f'{KEY_PREFIX}seen'] = dict(lines=[], seen=seen, last=last.isoformat())
@@ -730,11 +774,12 @@ class ProxyLogParser:
     def restore(self, pending: Dict[str, dict], feed_line):
         """Continue from :meth:`export` of the previous run; ``feed_line`` feeds a raw line back through the importer."""
         seen = (pending.get(f'{KEY_PREFIX}seen') or {}).get('seen') or []
-        for h, t, a, b, ts in seen:
+        for entry in seen:
             try:
-                self._seen[(h, t)] = [a, b, datetime.fromisoformat(ts)]
+                h, p, t, a, b, ts = entry
+                self._seen[(h, p, t)] = [a, b, datetime.fromisoformat(ts)]
             except (TypeError, ValueError):
-                continue
+                continue  # also the 2.6.0 format without the program name
         self._replaying = True
         try:
             for key in sorted(k for k in pending if k.startswith(KEY_PREFIX) and k != f'{KEY_PREFIX}seen'):

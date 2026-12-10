@@ -206,8 +206,11 @@ relay, Thunderbird) send through Microsoft 365 or Gmail. MLP reads its log lines
 - A proxy in a container usually logs every line twice (stdout and stderr): MLP uses one copy.
 - MLP never stores message content, also not from an unpatched proxy (it takes only the `Message-ID` and `Subject`
   headers).
-- Entries have the service `oauth2-proxy` (refused IMAP/POP logins: `oauth2-proxy/imap`, `oauth2-proxy/pop`); the
-  account the proxy logged in with is the SASL user. Turn the import off with `IMPORT_OAUTH2_PROXY=false`.
+- The service of an entry is the proxy's syslog program name - the container's log tag, without a trailing container
+  id (refused IMAP/POP logins: `<name>/imap`, `<name>/pop`). Several proxies, also on one host, are kept apart. Give
+  them names with `OAUTH2_PROXY_NAMES`, `pattern=name` entries separated by commas, e.g.
+  `OAUTH2_PROXY_NAMES=mta-proxy-tenant-a-*=oauth-proxy-a,mta-proxy-tenant-b-*=oauth-proxy-b`. The account the proxy
+  logged in with is the SASL user. Turn the import off with `IMPORT_OAUTH2_PROXY=false`.
 
 ## Upgrading
 
@@ -226,7 +229,7 @@ relay, Thunderbird) send through Microsoft 365 or Gmail. MLP reads its log lines
    now have at least 8 characters for new accounts.
 4. The old web UI (`/emails`, `/auth`, form logins) is gone; bookmarks to `/emails?...` open the new UI.
 5. New settings — all optional — are documented in [example.env](example.env): `MAIL_HOST_NAME`,
-   `LEGACY_MULTIPLE_STATUS`, `HIDDEN_RECIPIENTS`, `DECODE_SRS`, `IMPORT_SASL_FAILURES`, `MERGE_MILTER_HANDOFF`, `IMPORT_OAUTH2_PROXY`, `RESOLVE_CLIENT_NAMES` and `DNS_*`, `PARSE_INTERVAL`, `PARSE_REMEMBER_POSITION`, `EXCLUDE_GUI_COLUMNS`, `IMPORT_BATCH_SIZE`, `LOCK_FILE`, `SESSION_COOKIE_SECURE`, `SESSION_LIFETIME_HOURS`,
+   `LEGACY_MULTIPLE_STATUS`, `HIDDEN_RECIPIENTS`, `DECODE_SRS`, `IMPORT_SASL_FAILURES`, `MERGE_MILTER_HANDOFF`, `IMPORT_OAUTH2_PROXY`, `OAUTH2_PROXY_NAMES`, `RESOLVE_CLIENT_NAMES` and `DNS_*`, `PARSE_INTERVAL`, `PARSE_REMEMBER_POSITION`, `EXCLUDE_GUI_COLUMNS`, `IMPORT_BATCH_SIZE`, `LOCK_FILE`, `SESSION_COOKIE_SECURE`, `SESSION_LIFETIME_HOURS`,
    `LOGIN_MAX_FAILURES*`, `RETHINK_USER`/`RETHINK_PASSWORD`, `QUERY_TIMEOUT`, `LDAP_TIMEOUT`, `MAIL_LOG_GID`; LDAP_CONNECT / LDAP_USERNAME_ATTR accept lists since 2.2.
 
 ## Security

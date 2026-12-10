@@ -49,7 +49,7 @@ log = logging.getLogger(__name__)
 
 # !!! change version upon update !!!
 global VERSION
-VERSION = "2.6.0"
+VERSION = "2.6.1"
 
 lockfile = settings.lock_file
 """Absolute path of the lock file that exists while the importer runs (read by the web UI)"""
@@ -373,7 +373,7 @@ class LogImporter:
         if hdr is not None:
             host, program, pid, rest = hdr
             is_dkim = program == 'opendkim'
-            if proxy is not None and not is_dkim and 'postfix' not in program and proxy.feed(dtime, host, rest, line):
+            if proxy is not None and not is_dkim and 'postfix' not in program and proxy.feed(dtime, host, rest, line, program):
                 return
             if not is_dkim and 'postfix' not in program:
                 return

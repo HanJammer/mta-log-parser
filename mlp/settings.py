@@ -108,6 +108,17 @@ import_oauth2_proxy = env_bool('IMPORT_OAUTH2_PROXY', True)
 """Read the logs of email-oauth2-proxy found among the mail logs (MTA=postfix): SMTP transactions sent through the proxy
 and refused logins, see mlp.oauthproxy"""
 
+oauth2_proxy_names = [
+    (pattern.strip().lower(), name.strip())
+    for pattern, sep, name in (e.partition('=') for e in env_csv('OAUTH2_PROXY_NAMES', []))
+    if sep and pattern.strip() and name.strip()
+]
+"""
+Service names of the proxies, by their syslog program name (the container's log tag): ``pattern=name`` entries, the
+pattern a case-insensitive shell pattern, the first match wins, e.g. ``proxy-tenant-a-*=oauth-proxy-a``. A proxy without
+a match is named by its program name (a trailing container id removed), a line without one ``oauth2-proxy``.
+"""
+
 resolve_client_names = env_bool('RESOLVE_CLIENT_NAMES', False)
 """Look up PTR names of clients logged as ``unknown`` (in ``RESOLVE_NETWORKS``) when importing; see :mod:`mlp.rdns`"""
 resolve_networks = [n.strip() for n in env_csv('RESOLVE_NETWORKS', [
