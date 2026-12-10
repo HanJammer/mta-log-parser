@@ -102,6 +102,9 @@ def test_message_refused_at_the_end_of_data(docs):
     assert d['status']['message'].startswith('554 5.2.252 SendAsDenied')
     assert d['dsn'] == '5.2.252'
     assert d['message_id'] == '<relay-0003@example.com>'
+    # --redact-content-keep-subject: the Subject as sent, decoded by MLP; the first one has none
+    assert d['subject'] == 'Zamówienie 42; [pilne]'
+    assert not _by(docs, mail_from='carol@example.com').get('subject')
     # the second transaction of the session does not repeat the login lines
     assert not any('Accepting new connection' in l['message'] for l in d['lines'])
     assert d['lines'][0]['message'].startswith("--> b'MAIL FROM:<erin@example.com>")

@@ -12,6 +12,9 @@ Unreleased VER.
 - provide variables in .env for user defined parser regexps override
 - parse log file from the new lines since last parsing
 
+Ver. 2.6.2
+- ~~NEW: the subject of messages sent through email-oauth2-proxy also with the content kept out of its log: the patched proxy's new `--redact-content-keep-subject` logs the Subject header next to the Message-ID, MLP reads it~~
+
 Ver. 2.6.1
 - ~~NEW: the service of email-oauth2-proxy entries is the proxy's name: its syslog program name (container log tag, without a trailing container id) or a name set in `OAUTH2_PROXY_NAMES` (`pattern=name`, e.g. one per Microsoft 365 tenant)~~
 - ~~BUG: several proxies on one host were followed as one (sessions, duplicate lines and account errors mixed up)~~

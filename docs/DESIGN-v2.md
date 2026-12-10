@@ -132,7 +132,8 @@ Indexes: existing ones + `host`.
   - IMAP/POP sessions are followed only until their login. Healthchecks (connect + disconnect) leave nothing.
   - `--redact-content` (a patch for the proxy, branch `redact-content` of the fork github.com/HanJammer/email-oauth2-proxy)
     keeps commands and replies in `--debug` but logs `--> [ Message content removed from proxy log: <N> bytes[;
-    Message-ID: <id>] ]` (`(incomplete)` when the client went away) instead of SMTP content and `[ Client|Server data
+    Message-ID: <id>][; Subject: <as sent>] ]` (Subject with `--redact-content-keep-subject`, 2.6.2; `(incomplete)`
+    when the client went away) instead of SMTP content and `[ Client|Server data
     removed from proxy log: <N> bytes ]` instead of IMAP/POP traffic after the login.
   - Incremental import: open sessions keep their accepted raw lines (an unpatched proxy's content lines replaced by a
     marker with size, Message-ID and Subject), account errors younger than 120 s and the duplicate counters as

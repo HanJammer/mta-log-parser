@@ -15,7 +15,8 @@ the session through. With ``--debug`` it logs every command and reply of a sessi
   (the proxy runs without ``--debug``) become ``reject`` records of their own.
 
 Message content is never stored: the proxy patched with ``--redact-content`` logs only its size and ``Message-ID``
-(``--> [ Message content removed from proxy log: 491 bytes; Message-ID: <id> ]``); from an unpatched proxy only the
+(``--> [ Message content removed from proxy log: 491 bytes; Message-ID: <id> ]``), with
+``--redact-content-keep-subject`` also the ``Subject`` header (``...; Subject: <as sent> ]``); from an unpatched proxy only the
 ``Message-ID`` and ``Subject`` headers of the first chunk are taken and the content lines are replaced in the document.
 IMAP and POP sessions are followed only until they log in.
 
@@ -68,7 +69,8 @@ _DSN = re.compile(r'^([245]\.\d{1,3}\.\d{1,3})\b')
 _ADDR = re.compile(r'<([^>]*)>')
 _SIZE = re.compile(r'\bSIZE=(\d+)', re.I)
 _BDAT = re.compile(r'^BDAT\s+(\d+)(\s+LAST)?\s*$', re.I)
-_REDACTED = re.compile(r'^\[ Message content removed from proxy log: (\d+) bytes(?:; Message-ID: (.*?))?( \(incomplete\))? \]$')
+_REDACTED = re.compile(r'^\[ Message content removed from proxy log: (\d+) bytes(?:; Message-ID: (.*?))?(?:; Subject: (.*?))?'
+                       r'( \(incomplete\))? \]$')
 _SMTP_COMMANDS = ('EHLO', 'HELO', 'MAIL', 'RCPT', 'DATA', 'BDAT', 'RSET', 'QUIT', 'NOOP', 'AUTH', 'STARTTLS', 'VRFY',
                   'EXPN', 'HELP', 'XCLIENT', 'XFORWARD', 'ETRN', '[[')
 _IMAP_POP_COMMANDS = ('CAPABILITY', 'ID', 'AUTHENTICATE', 'LOGIN', 'STARTTLS', 'NOOP', 'LOGOUT', 'USER', 'PASS', 'APOP',
@@ -382,7 +384,9 @@ class ProxyLogParser:
                 s.tx.size = int(r.group(1))
                 if r.group(2):
                     s.tx.message_id = r.group(2).strip()
-                s.tx.incomplete = bool(r.group(3))
+                if r.group(3):
+                    s.tx.subject = r.group(3).strip()  # --redact-content-keep-subject (encoded words decoded later)
+                s.tx.incomplete = bool(r.group(4))
                 s.in_content = False
                 s.tx.lines.append((dtime, '--> ' + data))
             elif data.startswith(_KEPT) and s.tx is not None:

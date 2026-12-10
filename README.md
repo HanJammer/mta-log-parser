@@ -203,6 +203,7 @@ relay, Thunderbird) send through Microsoft 365 or Gmail. MLP reads its log lines
   [HanJammer/email-oauth2-proxy](https://github.com/HanJammer/email-oauth2-proxy/tree/redact-content) adds
   `--redact-content`: commands and replies stay, content is replaced by its size and Message-ID. Use
   `--no-gui --debug --redact-content`, e.g. by replacing `emailproxy.py` in the proxy's image with the patched one.
+  To see the subjects in MLP too, use `--redact-content-keep-subject` instead: it also logs the `Subject` header.
 - A proxy in a container usually logs every line twice (stdout and stderr): MLP uses one copy.
 - MLP never stores message content, also not from an unpatched proxy (it takes only the `Message-ID` and `Subject`
   headers).
