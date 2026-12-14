@@ -233,6 +233,16 @@ export async function handle(method: string, path: string, query: Query | undefi
       services: [...new Set(all.map((e) => e.service ?? ''))].filter(Boolean).sort(),
     });
   }
+  const rel = /^\/related\/(.+)$/.exec(path);
+  if (rel) {
+    const id = decodeURIComponent(rel[1]);
+    const e = all.find((x) => x.id === id);
+    if (!e) return err(404, 'NOT_FOUND', `Message ${id} not found`);
+    const key = (m?: string | null) => (m ?? '').replace(/^<|>$/g, '').toLowerCase();
+    const k = key(e.message_id);
+    const result = k ? all.filter((x) => x.id !== id && key(x.message_id) === k) : [];
+    return json(200, { error: false, result });
+  }
   const em = /^\/emails\/(.+)$/.exec(path);
   if (em) {
     const id = decodeURIComponent(em[1]);

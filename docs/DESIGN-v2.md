@@ -47,7 +47,8 @@ Existing fields stay (old UI-independent consumers and stats code rely on them).
 | `tls` | bool | **new** (best effort). True when a `TLS connection established` line of the same smtpd/smtp process precedes the message lines. May be left `null` if not cheap to compute. |
 | `lines` | list of `{timestamp, queue_id, message}` | raw log lines; **not** returned by the list API any more (see below). |
 
-Indexes: existing ones + `host`.
+Indexes: existing ones + `host`; `message_key` (2.7): the `message_id` without `<>`, lower case (Postfix logs it without
+brackets, email-oauth2-proxy and Exchange Online with them), used by the related messages API.
 
 ## Parser / importer
 
@@ -139,6 +140,46 @@ Indexes: existing ones + `host`.
     marker with size, Message-ID and Subject), account errors younger than 120 s and the duplicate counters as
     pending entries `oauth2-proxy|...`; they are restored at the start of the next run.
 
+## Exchange Online message trace (2.7, `mlp/exchange_online.py`)
+
+Messages of Microsoft 365 tenants, read from the Microsoft Graph message trace API (the Reporting Web Service it replaced
+was retired in April 2026), stored as `sent_mail` documents next to the mail logs.
+
+- Configuration: tenants in a TOML file (`EXCHANGE_ONLINE_CONFIG`, default `/app/exchange-online/tenants.toml`, a
+  directory mounted read-only by docker compose), one `[[tenant]]` table each: `name` (shown as the server, `host`;
+  letters, digits, `.`, `_`, `-`), `tenant_id` (GUID or domain), `client_id` (app registration), and either
+  `client_secret` / `client_secret_file`, or `certificate_file` (PEM with the certificate, and the private key unless
+  `private_key_file` is given; or PKCS#12 `.pfx`/`.p12`) with an optional `certificate_password`; optional `enabled`
+  (default true) and `details` (`failed` default, `all`, `none`). Relative file names are relative to the config file.
+  `IMPORT_EXCHANGE_ONLINE=false` turns the whole import off (kill switch); no config file = off.
+- The app: Entra app registration with the application permission `ExchangeMessageTrace.Read.All` (admin consent), in a
+  tenant where the service principal of the message trace API (app id `8bd644d1-64a1-4d4b-ae52-2e0cbf64e373`) exists.
+  Token: client credentials (`POST https://login.microsoftonline.com/<tenant>/oauth2/v2.0/token`, scope
+  `https://graph.microsoft.com/.default`), the certificate as a client assertion (JWT `PS256` with `x5t#S256`,
+  `aud` = token URL, `iss` = `sub` = client id, 10 minutes).
+- Reading: `GET /v1.0/admin/exchange/tracing/messageTraces?$filter=receivedDateTime ge <start> and receivedDateTime le
+  <end>&$top=5000`, following `@odata.nextLink` as given; windows of at most 10 days, never older than 90 days. Each
+  run (at most every `EXCHANGE_ONLINE_INTERVAL` minutes, default 5) reads from the end of the last window minus
+  `EXCHANGE_ONLINE_OVERLAP_MINUTES` (default 60, statuses change and records arrive late), or from the oldest message
+  still pending (at most 2 days back); the first run reads `EXCHANGE_ONLINE_INITIAL_DAYS` (default 1, max 90). A window
+  is saved only when read to its end; the position advances only after a clean save. Per run at most
+  `EXCHANGE_ONLINE_RUN_SECONDS` (default 120) for all tenants. Throttling (429), errors and a missing permission stop
+  that tenant for this run only and never the mail log import. State: `instance/exchange_online_state.json`
+  (positions, a hash per recent trace to skip unchanged ones, failure reasons; no tokens or secrets).
+- Documents: one per trace record `id` (records of several recipients with the same `id` are one document): `id`
+  `"<tenant name>:<trace id>"`, `host` = tenant name, `queue_id` = trace id, `service` `exchange-online`, `timestamp` =
+  earliest `receivedDateTime`, `mail_from` = `senderAddress`, `subject`, `message_id`, `size` (KiB), `client` = `{host:
+  "unknown", ip: fromIP}`, `recipients` (`relay.ip` = `toIP`), aggregated like Postfix (worst recipient, hidden
+  recipients, `IGNORE_DOMAINS`). Status: `delivered`, `expanded` -> `sent`; `failed` -> `bounced`; `pending` ->
+  `deferred`; `quarantined`, `filteredAsSpam` -> `reject`; `gettingStatus`, `recalled`, other -> `unknown`; the
+  message names the Exchange status. `lines`: one line per record, plus the events of
+  `getDetailsByRecipient(recipientAddress='...')` (`event (action): description`) for the recipients chosen by
+  `details` (`failed`: failed, quarantined, filtered as spam), at most `EXCHANGE_ONLINE_MAX_DETAILS` (default 20)
+  calls per tenant and run; the description of the last failing event becomes the recipient's status message (and
+  `dsn`). Message content is not available from the API.
+- `manage.py exotest [name]` (`run.sh exotest`): checks the config, gets a token and reads the last hour of each tenant
+  (a few records printed raw).
+
 ## HTTP API (JSON)
 
 All paths are under `PATH_PREFIX`. Every `/api/*` endpoint answers JSON; unauthenticated calls get
@@ -187,6 +228,10 @@ Answer: `{error: false, result: [...], count, remaining, page, total_pages}`; do
 `lines`**.
 
 GET `/api/emails/<id>` — one document with `lines`. `404` if missing.
+
+GET `/api/related/<id>` (2.7) — other documents with the same Message-ID (index `message_key`), from any server, mail
+log or tenant: `{error: false, result: [{id, host, service, queue_id, timestamp, mail_from, mail_to, subject, status},
+…]}` ordered by time, at most 50; `[]` when the document has no Message-ID; `404` if the document is missing.
 
 GET `/api/facets` — values for filter pickers: `{hosts: ["mx08", …], statuses: [...], services: [...]}`
 (distinct over the stored data; cheap enough via index on `host`).

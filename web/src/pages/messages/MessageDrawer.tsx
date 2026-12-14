@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronUp, Copy, Link2, Lock, LockOpen, WrapText, X } from 'lucide-react';
-import { useEmail } from '../../api/hooks';
+import { useEmail, useRelated } from '../../api/hooks';
 import type { Email } from '../../api/types';
 import { copyText } from '../../lib/clipboard';
 import { formatClient, formatDelay, formatRelay, formatSize, formatTime, recipientsOf, tzLabel } from '../../lib/format';
@@ -18,6 +18,8 @@ interface Props {
   onClose: () => void;
   onPrev?: () => void;
   onNext?: () => void;
+  /** open another message in the drawer (related messages) */
+  onOpen?: (id: string) => void;
   state: ListState;
 }
 
@@ -26,7 +28,7 @@ async function copy(text: string, ok: string, fail: string) {
   else toast('warning', fail, { detail: text.length < 2000 ? text : undefined, ms: 15000 });
 }
 
-export function MessageDrawer({ id, onClose, onPrev, onNext, state }: Props) {
+export function MessageDrawer({ id, onClose, onPrev, onNext, onOpen, state }: Props) {
   const { t } = useTranslation();
   const q = useEmail(id);
 
@@ -77,7 +79,7 @@ export function MessageDrawer({ id, onClose, onPrev, onNext, state }: Props) {
           </div>
         )}
         {q.isError && <Empty title={t('detail.notFound')}>{errorText(q.error, t)}</Empty>}
-        {q.data && <Detail e={q.data} />}
+        {q.data && <Detail e={q.data} onOpen={onOpen} />}
       </div>
     </Drawer>
   );
@@ -102,7 +104,61 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function Detail({ e }: { e: Email }) {
+function Related({ id, onOpen }: { id: string; onOpen?: (id: string) => void }) {
+  const { t } = useTranslation();
+  const { timeZone } = usePrefs();
+  const q = useRelated(id);
+  const rows = q.data ?? [];
+  if (!rows.length) return null;
+  return (
+    <section className="dsection">
+      <h3 title={t('detail.relatedHint')}>
+        {t('detail.related')} <span className="count">{rows.length}</span>
+      </h3>
+      <div className="rtable-wrap">
+        <table className="rtable related">
+          <thead>
+            <tr>
+              <th>{t('col.time')}</th>
+              <th>{t('col.host')}</th>
+              <th>{t('col.service')}</th>
+              <th>{t('col.queue_id')}</th>
+              <th>{t('col.status')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr
+                key={r.id}
+                className={onOpen ? 'is-link' : undefined}
+                tabIndex={onOpen ? 0 : undefined}
+                title={onOpen ? t('detail.relatedOpen') : undefined}
+                onClick={onOpen ? () => onOpen(r.id) : undefined}
+                onKeyDown={
+                  onOpen
+                    ? (ev) => {
+                        if (ev.key === 'Enter') onOpen(r.id);
+                      }
+                    : undefined
+                }
+              >
+                <td className="mono small">{r.timestamp ? formatTime(r.timestamp, timeZone) : ''}</td>
+                <td className="mono small">{r.host}</td>
+                <td className="mono small">{r.service}</td>
+                <td className="mono small">{r.queue_id}</td>
+                <td title={r.status?.message ?? undefined}>
+                  <StatusBadge code={r.status?.code} compact title={r.status?.message ?? undefined} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function Detail({ e, onOpen }: { e: Email; onOpen?: (id: string) => void }) {
   const { t } = useTranslation();
   const { timeZone } = usePrefs();
   const [wrap, setWrap] = useState(true);
@@ -277,6 +333,8 @@ function Detail({ e }: { e: Email }) {
           </ul>
         )}
       </section>
+
+      <Related id={e.id} onOpen={onOpen} />
 
       <section className="dsection">
         <div className="dsection-head">

@@ -49,7 +49,7 @@ log = logging.getLogger(__name__)
 
 # !!! change version upon update !!!
 global VERSION
-VERSION = "2.6.2"
+VERSION = "2.7.0"
 
 lockfile = settings.lock_file
 """Absolute path of the lock file that exists while the importer runs (read by the web UI)"""
@@ -912,6 +912,72 @@ async def save_documents(docs: List[dict], batch_size: int = None) -> Counter:
     return totals
 
 
+async def import_mail_logs(files: List[str]):
+    """Import the mail log files: parse, build the documents and save them."""
+    log.info('Importing %s log file(s): %s', settings.mta, ', '.join(files))
+    incremental = None
+    if settings.parse_remember_position and settings.mta != 'postfix':
+        log.warning('PARSE_REMEMBER_POSITION works with MTA=postfix only - reading all %s log files completely',
+                    settings.mta)
+    elif settings.parse_remember_position:
+        from mlp.incremental import IncrementalImport
+        incremental = IncrementalImport()
+    if incremental is not None:
+        import_output = incremental.run(files)
+    else:
+        import_output = await import_log(files)
+
+    log.info('Converting %s log data into documents', settings.mta)
+    docs = build_documents(import_output, convert_time=False)
+    handoff_stubs = []
+    if settings.merge_milter_handoff and settings.mta == 'postfix':
+        handoff_stubs, st = await merge_milter_handoffs(docs, Lookup())
+        if st['merged']:
+            log.info('Milter hand-off: %d discarded reception(s) merged into the message injected again '
+                     '(%d from earlier runs)', st['merged'], st['from_earlier_runs'])
+    if settings.resolve_client_names:
+        try:
+            st = await resolve_client_names(docs)
+            log.info('Reverse DNS: %d unknown client address(es), %d looked up, %d with a name',
+                     st['addresses'], st['looked_up'], st['named'])
+        except Exception:
+            log.exception('Reverse DNS failed - importing without client names')
+    log.info('Total of %d message entries, saving in batches of %d', len(docs), settings.import_batch_size)
+    totals = await save_documents(docs)
+    log.info('Saved: %d inserted, %d replaced, %d unchanged, %d errors',
+             totals['inserted'], totals['replaced'], totals['unchanged'], totals['errors'])
+    if handoff_stubs and not totals['errors']:
+        try:
+            await store_stubs(handoff_stubs)
+        except Exception:
+            totals['errors'] += 1
+            log.exception('Could not move the merged milter receptions to the table %s', HANDOFF_STUB_TABLE)
+    if incremental is not None:
+        if totals['errors']:
+            log.error('Not all messages were saved - the read positions are not updated, the next run reads '
+                      'the same lines again')
+        else:
+            incremental.commit()
+
+
+def exchange_online_configured() -> bool:
+    return settings.import_exchange_online and bool(settings.exchange_online_config) and \
+        os.path.exists(settings.exchange_online_config)
+
+
+async def import_exchange_online():
+    """The Exchange Online message trace (mlp.exchange_online); its errors never stop the mail log import."""
+    if not settings.import_exchange_online:
+        if settings.exchange_online_config and os.path.exists(settings.exchange_online_config):
+            log.info('Exchange Online: off (IMPORT_EXCHANGE_ONLINE=false)')
+        return
+    try:
+        from mlp.exchange_online import run_import
+        await run_import(save_documents)
+    except Exception:
+        log.exception('Exchange Online import failed')
+
+
 async def main():
     lock_created = False
     if settings.mail_log_timestamp_convert_requested:
@@ -944,53 +1010,18 @@ async def main():
             log.info('Housekeeping is not configured so there will be no deletion of old data! Pay attention to the disk space!')
 
         files = resolve_log_files()
-        if not files:
-            log.error('No log files found (MAIL_LOG_PATH=%s, MAIL_LOG_FILENAME=%s)', settings.mail_log_path, settings.mail_log_filename)
-            return
-        log.info('Importing %s log file(s): %s', settings.mta, ', '.join(files))
-        incremental = None
-        if settings.parse_remember_position and settings.mta != 'postfix':
-            log.warning('PARSE_REMEMBER_POSITION works with MTA=postfix only - reading all %s log files completely',
-                        settings.mta)
-        elif settings.parse_remember_position:
-            from mlp.incremental import IncrementalImport
-            incremental = IncrementalImport()
-        if incremental is not None:
-            import_output = incremental.run(files)
-        else:
-            import_output = await import_log(files)
-
-        log.info('Converting %s log data into documents', settings.mta)
-        docs = build_documents(import_output, convert_time=False)
-        handoff_stubs = []
-        if settings.merge_milter_handoff and settings.mta == 'postfix':
-            handoff_stubs, st = await merge_milter_handoffs(docs, Lookup())
-            if st['merged']:
-                log.info('Milter hand-off: %d discarded reception(s) merged into the message injected again '
-                         '(%d from earlier runs)', st['merged'], st['from_earlier_runs'])
-        if settings.resolve_client_names:
-            try:
-                st = await resolve_client_names(docs)
-                log.info('Reverse DNS: %d unknown client address(es), %d looked up, %d with a name',
-                         st['addresses'], st['looked_up'], st['named'])
-            except Exception:
-                log.exception('Reverse DNS failed - importing without client names')
-        log.info('Total of %d message entries, saving in batches of %d', len(docs), settings.import_batch_size)
-        totals = await save_documents(docs)
-        log.info('Saved: %d inserted, %d replaced, %d unchanged, %d errors',
-                 totals['inserted'], totals['replaced'], totals['unchanged'], totals['errors'])
-        if handoff_stubs and not totals['errors']:
-            try:
-                await store_stubs(handoff_stubs)
-            except Exception:
-                totals['errors'] += 1
-                log.exception('Could not move the merged milter receptions to the table %s', HANDOFF_STUB_TABLE)
-        if incremental is not None:
-            if totals['errors']:
-                log.error('Not all messages were saved - the read positions are not updated, the next run reads '
-                          'the same lines again')
+        try:
+            if files:
+                await import_mail_logs(files)
+            elif exchange_online_configured():
+                log.info('No mail log files found (MAIL_LOG_PATH=%s, MAIL_LOG_FILENAME=%s) - importing Exchange Online '
+                         'only', settings.mail_log_path, settings.mail_log_filename)
             else:
-                incremental.commit()
+                log.error('No log files found (MAIL_LOG_PATH=%s, MAIL_LOG_FILENAME=%s)', settings.mail_log_path,
+                          settings.mail_log_filename)
+        finally:
+            # after the mail logs (a long catch-up of a tenant never delays them), also when they failed
+            await import_exchange_online()
         log.info('Finished!')
     finally:
         await close_rethink()

@@ -318,6 +318,9 @@
     "noLines": "Для этого письма строки лога не сохранены.",
     "srsFrom": "SRS-адрес",
     "handoffQueueId": "Принято milter как",
+    "related": "Связанные письма",
+    "relatedHint": "То же письмо (тот же Message-ID) на других серверах, прокси или клиентах Exchange Online",
+    "relatedOpen": "Открыть это письмо",
     "hiddenRecipient": "скрыт",
     "hiddenRecipientHint": "Совпадает с HIDDEN_RECIPIENTS: не учитывается в списке адресатов, статусе и релее",
     "clientDns": "Имя (обратный DNS)"

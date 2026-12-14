@@ -12,6 +12,13 @@ Unreleased VER.
 - provide variables in .env for user defined parser regexps override
 - parse log file from the new lines since last parsing
 
+Ver. 2.7.0
+- ~~NEW: Exchange Online tenants: the message trace of any number of Microsoft 365 tenants (Microsoft Graph), each shown under its own name as the server - sender, recipients with their status, subject, Message-ID, size, client IP, and for failed, quarantined or spam-filtered recipients Exchange's processing events with the reason; tenants in `exchange-online/tenants.toml`, sign-in with a client secret or a certificate (PEM or PFX) per tenant; read every `EXCHANGE_ONLINE_INTERVAL` minutes with an overlap, within Microsoft's request limits; errors of one tenant never stop the mail log import or other tenants~~
+- ~~NEW: `IMPORT_EXCHANGE_ONLINE=false` turns the Exchange Online import off at once (kill switch); `enabled = false` per tenant~~
+- ~~NEW: `run.sh exotest [tenant]` checks the configuration, the sign-in and the last hour of message trace~~
+- ~~NEW: related messages: the message details list the same mail seen by other servers, proxies and tenants (same Message-ID; new index `message_key`, API `/api/related/<id>`)~~
+- ~~NEW: the import also runs without mail log files (Exchange Online only)~~
+
 Ver. 2.6.2
 - ~~NEW: the subject of messages sent through email-oauth2-proxy also with the content kept out of its log: the patched proxy's new `--redact-content-keep-subject` logs the Subject header next to the Message-ID, MLP reads it~~
 

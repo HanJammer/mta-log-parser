@@ -153,7 +153,7 @@ export function MessagesPage() {
         />
       </div>
 
-      <MessageDrawer id={state.msg} onClose={() => update({ msg: undefined })} onPrev={prev} onNext={next} state={state} />
+      <MessageDrawer id={state.msg} onClose={() => update({ msg: undefined })} onPrev={prev} onNext={next} onOpen={open} state={state} />
     </div>
   );
 }

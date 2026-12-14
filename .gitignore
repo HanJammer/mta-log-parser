@@ -20,3 +20,7 @@ instance/
 node_modules/
 !tests/fixtures/*.log
 .claude/worktrees/
+
+# Exchange Online tenants: secrets and certificates stay local (only the example is in the repository)
+exchange-online/*
+!exchange-online/tenants.example.toml

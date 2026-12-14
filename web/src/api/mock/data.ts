@@ -269,6 +269,29 @@ export function mockEmails(): Email[] {
   const now = Date.now();
   const list: Email[] = [];
   for (let i = 0; i < 1400; i++) list.push(makeEmail(i, now));
+  // every 9th message with a Message-ID also went out through an Exchange Online tenant (related messages)
+  list
+    .filter((e, i) => i % 9 === 0 && e.message_id)
+    .forEach((e, i) => {
+      const tenant = i % 2 ? 'company-b' : 'company-a';
+      const qid = `0f${(i * 7919).toString(16).padStart(6, '0')}-1c2d-4e5f-8a9b-${(i * 104729).toString(16).padStart(12, '0')}`;
+      const delivered = e.status?.code === 'sent';
+      list.push({
+        ...e,
+        id: `${tenant}:${qid}`,
+        queue_id: qid,
+        host: tenant,
+        service: 'exchange-online',
+        message_id: e.message_id,
+        client: { host: 'unknown', ip: e.relay?.ip ?? '' },
+        relay: {},
+        sasl_method: null,
+        sasl_username: null,
+        status: { code: delivered ? 'sent' : 'deferred', message: `${delivered ? 'Delivered' : 'Pending'} (Exchange Online message trace)` },
+        recipients: (e.recipients ?? []).map((r) => ({ ...r, relay: {}, dsn: '', delay: null, delays: '', status: { code: delivered ? 'sent' : 'deferred', message: delivered ? 'Delivered' : 'Pending' } })),
+        lines: [{ timestamp: e.timestamp ?? '', queue_id: qid, message: `${delivered ? 'Delivered' : 'Pending'}: ${e.mail_from} -> ${e.recipients?.[0]?.to ?? ''}` }],
+      } as Email);
+    });
   list.sort((a, b) => (b.timestamp ?? '').localeCompare(a.timestamp ?? ''));
   cache = list;
   return list;

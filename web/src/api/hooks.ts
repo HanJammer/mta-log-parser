@@ -1,23 +1,13 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type Query } from './client';
-import type {
-  Email,
-  EmailList,
-  Facets,
-  HostStats,
-  Session,
-  TimelinePoint,
-  TopRecipient,
-  TopRelay,
-  TopSender,
-  User,
-} from './types';
+import type { Email, EmailList, Facets, HostStats, Session, TimelinePoint, TopRecipient, TopRelay, TopSender, User, RelatedEmail } from './types';
 import { toApiFilterQuery, type Filters, type ListState } from '../lib/filters';
 
 export const keys = {
   session: ['session'] as const,
   emails: (s: unknown) => ['emails', s] as const,
   email: (id: string) => ['email', id] as const,
+  related: (id: string) => ['related', id] as const,
   facets: ['facets'] as const,
   processing: ['process_check'] as const,
   users: ['users'] as const,
@@ -55,6 +45,15 @@ export function useEmails(state: ListState, limit: number, refreshSec: number, e
     placeholderData: keepPreviousData,
     refetchInterval: refreshSec > 0 ? refreshSec * 1000 : false,
     enabled,
+    retry: false,
+  });
+}
+
+export function useRelated(id: string | undefined) {
+  return useQuery({
+    queryKey: keys.related(id ?? ''),
+    queryFn: () => api.get<{ result: RelatedEmail[] }>(`/related/${encodeId(id!)}`).then((r) => r.result),
+    enabled: !!id,
     retry: false,
   });
 }

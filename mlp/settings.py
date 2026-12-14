@@ -119,6 +119,24 @@ pattern a case-insensitive shell pattern, the first match wins, e.g. ``proxy-ten
 a match is named by its program name (a trailing container id removed), a line without one ``oauth2-proxy``.
 """
 
+import_exchange_online = env_bool('IMPORT_EXCHANGE_ONLINE', True)
+"""Read the message trace of the Exchange Online tenants in ``EXCHANGE_ONLINE_CONFIG`` (see mlp.exchange_online).
+``false`` turns it off at once (kill switch) without touching the tenants file."""
+exchange_online_config = env('EXCHANGE_ONLINE_CONFIG', '/app/exchange-online/tenants.toml')
+"""TOML file with the tenants (``[[tenant]]`` tables); no file = no Exchange Online import"""
+exchange_online_state = env('EXCHANGE_ONLINE_STATE', '')
+"""State file of the Exchange Online import (default ``<INSTANCE_PATH>/exchange_online_state.json``)"""
+exchange_online_interval = env_int('EXCHANGE_ONLINE_INTERVAL', 5)
+"""Minutes between two reads of the message trace (Microsoft allows 100 requests per 5 minutes per tenant)"""
+exchange_online_overlap_minutes = env_int('EXCHANGE_ONLINE_OVERLAP_MINUTES', 60)
+"""Each read goes back this far before the end of the previous one (statuses change, records arrive late)"""
+exchange_online_initial_days = float(env('EXCHANGE_ONLINE_INITIAL_DAYS', '1') or 1)
+"""How far back the first read of a tenant goes (days, at most 90)"""
+exchange_online_max_details = env_int('EXCHANGE_ONLINE_MAX_DETAILS', 20)
+"""Detail requests (processing events of one recipient) per tenant and run"""
+exchange_online_run_seconds = env_int('EXCHANGE_ONLINE_RUN_SECONDS', 120)
+"""Time limit of one run for all tenants; the rest is read in the next run"""
+
 resolve_client_names = env_bool('RESOLVE_CLIENT_NAMES', False)
 """Look up PTR names of clients logged as ``unknown`` (in ``RESOLVE_NETWORKS``) when importing; see :mod:`mlp.rdns`"""
 resolve_networks = [n.strip() for n in env_csv('RESOLVE_NETWORKS', [

@@ -29,6 +29,7 @@ help_text = textwrap.dedent('''\
         runserver         - Run the Quart dev server (DO NOT USE IN PRODUCTION. USE Hypercorn)
         parse             - Parse the mail log and import it into the DB
         ldaptest <login>  - Check the LDAP configuration step by step for one login (asks for the password)
+        exotest [tenant]  - Check the Exchange Online tenants: configuration, sign-in, the last hour of message trace
 
 ''')
 
@@ -62,6 +63,12 @@ def runldaptest(opt):
     sys.exit(0 if auth.ldap_diagnose(opt.login, password) else 1)
 
 
+def runexotest(opt):
+    import sys
+    from mlp import exchange_online
+    sys.exit(0 if exchange_online.check(opt.tenant) else 1)
+
+
 def runparse(opt):
     from mlp.main import main
     asyncio.run(main())
@@ -76,6 +83,10 @@ p_ldap = subparser.add_parser('ldaptest', description='Check the LDAP login of o
 p_ldap.add_argument('login', help='Login as the user would type it')
 p_ldap.add_argument('--no-password', action='store_true', help='Only bind the service account and search')
 p_ldap.set_defaults(func=runldaptest)
+
+p_exo = subparser.add_parser('exotest', description='Check the Exchange Online tenants (EXCHANGE_ONLINE_CONFIG)')
+p_exo.add_argument('tenant', nargs='?', help='Name of one tenant (default: all)')
+p_exo.set_defaults(func=runexotest)
 
 p_parse = subparser.add_parser('parse', description='Parse the mail log and import it into the DB')
 p_parse.set_defaults(func=runparse)

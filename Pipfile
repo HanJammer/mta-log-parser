@@ -21,6 +21,7 @@ datefinder = "*"
 python-ldap = "*"
 hypercorn = "*"
 dnspython = "*"
+cryptography = "*"
 
 [requires]
 python_version = "3.12"

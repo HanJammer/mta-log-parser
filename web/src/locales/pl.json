@@ -318,6 +318,9 @@
     "noLines": "Dla tej wiadomości nie zapisano linii logu.",
     "srsFrom": "Adres SRS",
     "handoffQueueId": "Przyjęta przez milter jako",
+    "related": "Powiązane wiadomości",
+    "relatedHint": "Ta sama wiadomość (ten sam Message-ID) widziana przez inne serwery, proxy lub dzierżawy Exchange Online",
+    "relatedOpen": "Otwórz tę wiadomość",
     "hiddenRecipient": "ukryty",
     "hiddenRecipientHint": "Pasuje do HIDDEN_RECIPIENTS: nie liczy się do listy odbiorców, statusu ani relaya",
     "clientDns": "Nazwa (odwrotny DNS)"

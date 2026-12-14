@@ -75,6 +75,9 @@ export interface Email {
   lines?: LogLine[];
 }
 
+/** Another entry of the same mail (same Message-ID): another server, proxy or Exchange Online tenant */
+export type RelatedEmail = Pick<Email, 'id' | 'host' | 'service' | 'queue_id' | 'timestamp' | 'mail_from' | 'mail_to' | 'subject' | 'status'>;
+
 export interface EmailList {
   error: boolean;
   result: Email[];

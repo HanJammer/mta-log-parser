@@ -758,6 +758,13 @@ body.is-resizing {
 .tag-srs {
   cursor: help;
 }
+.rtable.related tr.is-link {
+  cursor: pointer;
+}
+.rtable.related tr.is-link:hover td,
+.rtable.related tr.is-link:focus-visible td {
+  background: var(--row-hover);
+}
 .rtable tr.is-hidden-rcpt td {
   color: var(--ink-3);
 }

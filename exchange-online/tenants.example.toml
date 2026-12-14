@@ -1,0 +1,25 @@
+# Exchange Online tenants of MTA Log Parser (copy to tenants.toml in this directory and fill in).
+# Each [[tenant]] is one Microsoft 365 tenant with its own app registration. The app needs the application permission
+# ExchangeMessageTrace.Read.All (Microsoft Graph) with admin consent - see "Exchange Online tenants" in README.md.
+# Relative file names are relative to this directory (mounted read-only at /app/exchange-online).
+# The app runs as uid 1000: it must be able to read this file and the secret/certificate files.
+
+# Client secret
+[[tenant]]
+name = "company-a"                                   # shown as the server; letters, digits, ".", "_", "-"
+tenant_id = "00000000-0000-0000-0000-000000000000"   # Directory (tenant) ID, or a domain such as company-a.example.com
+client_id = "00000000-0000-0000-0000-000000000000"   # Application (client) ID of the app registration
+client_secret_file = "company-a.secret"              # a file with the secret value (or client_secret = "...")
+#details = "failed"   # processing events of failed / quarantined / spam recipients (default); "all" or "none"
+#enabled = true       # false: skip this tenant
+
+# Certificate (the public part uploaded to the app registration)
+[[tenant]]
+name = "company-b"
+tenant_id = "00000000-0000-0000-0000-000000000000"
+client_id = "00000000-0000-0000-0000-000000000000"
+certificate_file = "company-b.pem"       # PEM with the certificate and its private key (RSA)
+#private_key_file = "company-b.key"      # if the key is in a separate PEM file
+# or a PKCS#12 file:
+#certificate_file = "company-b.pfx"
+#certificate_password_file = "company-b.pfx-password"   # or certificate_password = "..."

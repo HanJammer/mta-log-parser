@@ -1,0 +1,773 @@
+"""
+Exchange Online message trace of Microsoft 365 tenants, read from the Microsoft Graph API and stored as ``sent_mail``
+documents next to the mail logs (``docs/DESIGN-v2.md``, *Exchange Online message trace*).
+
+Each tenant is configured in a TOML file (``EXCHANGE_ONLINE_CONFIG``) with its name (shown as the server), the app
+registration and either a client secret or a certificate. Every run of the import (at most every
+``EXCHANGE_ONLINE_INTERVAL`` minutes) reads the trace records received since the end of the previous window, minus an
+overlap (statuses change, records arrive late), turns them into documents and saves them. Errors of one tenant are
+logged and never stop the other tenants or the mail log import. ``IMPORT_EXCHANGE_ONLINE=false`` turns it all off.
+
+Nothing here logs or saves secrets, tokens or message content (the API does not give the content).
+"""
+import base64
+import hashlib
+import json
+import logging
+import os
+import re
+import time
+import tomllib
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from typing import Callable, Dict, Iterable, List, NamedTuple, Optional, Tuple
+
+from mlp import settings
+from mlp.objects import PostfixLog, PostfixMessage
+
+log = logging.getLogger(__name__)
+
+SERVICE = 'exchange-online'
+LOGIN_URL = 'https://login.microsoftonline.com'
+GRAPH_URL = 'https://graph.microsoft.com'
+TRACES_PATH = '/v1.0/admin/exchange/tracing/messageTraces'
+SCOPE = 'https://graph.microsoft.com/.default'
+ASSERTION_TYPE = 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer'
+API_APP_ID = '8bd644d1-64a1-4d4b-ae52-2e0cbf64e373'
+"""App id of the message trace API: its service principal must exist in the tenant"""
+
+MAX_WINDOW = timedelta(days=10)
+"""Longest time range of one query"""
+RETENTION = timedelta(days=90)
+"""How far back the API answers (a little less, so that a window never starts before it)"""
+PENDING_LOOKBACK = timedelta(days=2)
+"""Messages still pending are read again for at most this long"""
+END_MARGIN = timedelta(minutes=2)
+"""The end of a window must not be later than Microsoft's clock: stay a little behind ours"""
+PAGE_SIZE = 5000
+REQUEST_TIMEOUT = 60
+TRACE_KEEP = timedelta(days=3)
+"""How long the state remembers a trace (longer than any window re-reads it)"""
+MAX_MESSAGE = 1000
+"""Longer texts from the API (event descriptions) are shortened"""
+
+NAME_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$')
+_DSN = re.compile(r'\b([245]\.\d{1,3}\.\d{1,3})\b')
+
+# Exchange status (lower case) -> (MLP status code, text)
+STATUS_MAP = {
+    'delivered': ('sent', 'Delivered'),
+    'expanded': ('sent', 'Expanded (distribution group)'),
+    'failed': ('bounced', 'Failed'),
+    'pending': ('deferred', 'Pending'),
+    'quarantined': ('reject', 'Quarantined'),
+    'filteredasspam': ('reject', 'Filtered as spam'),
+    'gettingstatus': ('unknown', 'Getting status'),
+    'recalled': ('unknown', 'Recalled'),
+}
+NOT_FINAL = ('pending', 'gettingstatus')
+"""Statuses that change later: such messages are read again"""
+DETAIL_STATUSES = {
+    'failed': ('failed', 'quarantined', 'filteredasspam'),
+    'all': None,
+    'none': (),
+}
+
+
+class ConfigError(Exception):
+    """The tenants file is missing a value or has a wrong one."""
+
+
+class GraphError(Exception):
+    """An error answer of Microsoft Entra ID or Microsoft Graph."""
+
+    def __init__(self, message: str, status: int = 0, code: str = ''):
+        super().__init__(message)
+        self.status = status
+        self.code = code
+
+
+class Throttled(GraphError):
+    """429: too many requests for this tenant (100 per 5 minutes per API)."""
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# Configuration
+# ----------------------------------------------------------------------------------------------------------------------
+
+@dataclass
+class Tenant:
+    name: str
+    tenant_id: str
+    client_id: str
+    client_secret: str = field(default='', repr=False)
+    certificate_file: str = ''
+    private_key_file: str = ''
+    certificate_password: str = field(default='', repr=False)
+    enabled: bool = True
+    details: str = 'failed'
+
+    @property
+    def auth(self) -> str:
+        return 'certificate' if self.certificate_file else 'secret'
+
+
+def _read_text(path: str) -> str:
+    with open(path, encoding='utf-8') as f:
+        return f.read().strip()
+
+
+def load_tenants(path: str) -> List[Tenant]:
+    """The tenants of the TOML file at ``path`` (``ConfigError`` with the reason if it is wrong)."""
+    try:
+        with open(path, 'rb') as f:
+            data = tomllib.load(f)
+    except tomllib.TOMLDecodeError as e:
+        raise ConfigError(f'{path}: not valid TOML: {e}')
+    base = os.path.dirname(os.path.abspath(path))
+    entries = data.get('tenant', [])
+    if not isinstance(entries, list):
+        raise ConfigError(f'{path}: tenants are [[tenant]] tables')
+    known = {'name', 'tenant_id', 'client_id', 'client_secret', 'client_secret_file', 'certificate_file',
+             'private_key_file', 'certificate_password', 'certificate_password_file', 'enabled', 'details'}
+    tenants, names = [], set()
+    for i, e in enumerate(entries, 1):
+        where = f'{path}, tenant #{i}'
+        if not isinstance(e, dict):
+            raise ConfigError(f'{where}: not a table')
+        unknown = sorted(set(e) - known)
+        if unknown:
+            raise ConfigError(f'{where}: unknown setting(s) {", ".join(unknown)}')
+        name = str(e.get('name') or '').strip()
+        if not NAME_RE.match(name):
+            raise ConfigError(f'{where}: "name" must be 1-63 letters, digits, ".", "_" or "-" (it is shown as the server)')
+        where = f'{path}, tenant "{name}"'
+        if name.lower() in names:
+            raise ConfigError(f'{where}: the name is used twice')
+        names.add(name.lower())
+        for k in ('tenant_id', 'client_id'):
+            if not str(e.get(k) or '').strip():
+                raise ConfigError(f'{where}: "{k}" is missing')
+
+        def file_of(key):
+            value = str(e.get(key) or '').strip()
+            return os.path.join(base, value) if value else ''
+
+        secret = str(e.get('client_secret') or '').strip()
+        if e.get('client_secret_file'):
+            if secret:
+                raise ConfigError(f'{where}: give "client_secret" or "client_secret_file", not both')
+            try:
+                secret = _read_text(file_of('client_secret_file'))
+            except OSError as ex:
+                raise ConfigError(f'{where}: cannot read client_secret_file: {ex.strerror}')
+        cert = file_of('certificate_file')
+        if bool(secret) == bool(cert):
+            raise ConfigError(f'{where}: give either a client secret or a certificate_file')
+        password = str(e.get('certificate_password') or '')
+        if e.get('certificate_password_file'):
+            try:
+                password = _read_text(file_of('certificate_password_file'))
+            except OSError as ex:
+                raise ConfigError(f'{where}: cannot read certificate_password_file: {ex.strerror}')
+        details = str(e.get('details', 'failed')).strip().lower()
+        if details not in DETAIL_STATUSES:
+            raise ConfigError(f'{where}: "details" must be failed, all or none')
+        enabled = e.get('enabled', True)
+        if not isinstance(enabled, bool):
+            raise ConfigError(f'{where}: "enabled" must be true or false')
+        tenants.append(Tenant(
+            name=name, tenant_id=str(e['tenant_id']).strip(), client_id=str(e['client_id']).strip(),
+            client_secret=secret, certificate_file=cert, private_key_file=file_of('private_key_file'),
+            certificate_password=password, enabled=enabled, details=details,
+        ))
+    return tenants
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# HTTP and authentication
+# ----------------------------------------------------------------------------------------------------------------------
+
+class Response(NamedTuple):
+    status: int
+    headers: dict
+    body: bytes
+
+
+Transport = Callable[[str, str, Optional[bytes], Dict[str, str]], Response]
+
+
+def http_request(method: str, url: str, data: Optional[bytes], headers: Dict[str, str]) -> Response:
+    """One HTTPS request (stdlib); an HTTP error status is returned, not raised."""
+    req = urllib.request.Request(url, data=data, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT) as r:
+            return Response(r.status, dict(r.headers), r.read())
+    except urllib.error.HTTPError as e:
+        return Response(e.code, dict(e.headers or {}), e.read() or b'')
+
+
+def _b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b'=').decode('ascii')
+
+
+def _error_text(resp: Response) -> Tuple[str, str]:
+    """(code, message) of an Entra or Graph error answer, without trace ids and timestamps."""
+    try:
+        data = json.loads(resp.body or b'{}')
+    except ValueError:
+        return '', resp.body[:200].decode('utf-8', 'replace')
+    if isinstance(data.get('error'), dict):     # Graph
+        return str(data['error'].get('code') or ''), str(data['error'].get('message') or '')
+    # Entra: the reason only, without its trace id, correlation id and time
+    text = re.split(r'\s*(?:\r?\n|Trace ID:)', str(data.get('error_description') or ''))[0]
+    return str(data.get('error') or ''), text
+
+
+class Credential:
+    """The certificate and private key of a tenant, read once."""
+
+    def __init__(self, tenant: Tenant):
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.serialization import pkcs12
+
+        password = tenant.certificate_password.encode('utf-8') if tenant.certificate_password else None
+        try:
+            with open(tenant.certificate_file, 'rb') as f:
+                data = f.read()
+        except OSError as e:
+            raise ConfigError(f'tenant "{tenant.name}": cannot read certificate_file: {e.strerror}')
+        try:
+            if tenant.certificate_file.lower().endswith(('.pfx', '.p12')):
+                key, cert, _extra = pkcs12.load_key_and_certificates(data, password)
+            else:
+                cert = x509.load_pem_x509_certificate(data)
+                key_data = data
+                if tenant.private_key_file:
+                    with open(tenant.private_key_file, 'rb') as f:
+                        key_data = f.read()
+                key = serialization.load_pem_private_key(key_data, password)
+        except (ValueError, TypeError, OSError) as e:
+            raise ConfigError(f'tenant "{tenant.name}": cannot load the certificate or its private key ({e})')
+        if cert is None or key is None:
+            raise ConfigError(f'tenant "{tenant.name}": the certificate file has no certificate or no private key')
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        if not isinstance(key, rsa.RSAPrivateKey):
+            raise ConfigError(f'tenant "{tenant.name}": the private key must be an RSA key')
+        der = cert.public_bytes(serialization.Encoding.DER)
+        self.key = key
+        self.not_after = cert.not_valid_after_utc
+        self.x5t_s256 = _b64url(hashlib.sha256(der).digest())
+        self._hashes = hashes
+
+    def assertion(self, tenant: Tenant, now: float) -> str:
+        """The signed JWT that proves the app's identity (PS256)."""
+        from cryptography.hazmat.primitives.asymmetric import padding
+        header = {'alg': 'PS256', 'typ': 'JWT', 'x5t#S256': self.x5t_s256}
+        claims = {
+            'aud': f'{LOGIN_URL}/{tenant.tenant_id}/oauth2/v2.0/token', 'iss': tenant.client_id,
+            'sub': tenant.client_id, 'jti': str(uuid.uuid4()), 'nbf': int(now), 'iat': int(now), 'exp': int(now) + 600,
+        }
+        signing_input = (_b64url(json.dumps(header, separators=(',', ':')).encode()) + '.' +
+                         _b64url(json.dumps(claims, separators=(',', ':')).encode()))
+        hashes = self._hashes
+        signature = self.key.sign(
+            signing_input.encode('ascii'),
+            padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=padding.PSS.DIGEST_LENGTH),
+            hashes.SHA256())
+        return signing_input + '.' + _b64url(signature)
+
+
+class GraphClient:
+    """Token and message trace requests of one tenant."""
+
+    def __init__(self, tenant: Tenant, transport: Transport = http_request, clock: Callable[[], float] = time.time):
+        self.tenant = tenant
+        self.transport = transport
+        self.clock = clock
+        self.requests = 0
+        self._token: Optional[str] = None
+        self._token_until = 0.0
+        self._credential: Optional[Credential] = None
+
+    def token(self) -> str:
+        if self._token and self.clock() < self._token_until - 60:
+            return self._token
+        t = self.tenant
+        form = {'client_id': t.client_id, 'scope': SCOPE, 'grant_type': 'client_credentials'}
+        if t.auth == 'certificate':
+            if self._credential is None:
+                self._credential = Credential(t)
+            form['client_assertion_type'] = ASSERTION_TYPE
+            form['client_assertion'] = self._credential.assertion(t, self.clock())
+        else:
+            form['client_secret'] = t.client_secret
+        url = f'{LOGIN_URL}/{urllib.parse.quote(t.tenant_id, safe="")}/oauth2/v2.0/token'
+        resp = self.transport('POST', url, urllib.parse.urlencode(form).encode('ascii'),
+                              {'Content-Type': 'application/x-www-form-urlencoded', 'Accept': 'application/json'})
+        if resp.status != 200:
+            code, text = _error_text(resp)
+            raise GraphError(f'sign-in failed (HTTP {resp.status} {code}): {text}', resp.status, code)
+        try:
+            data = json.loads(resp.body)
+            self._token = data['access_token']
+            self._token_until = self.clock() + float(data.get('expires_in') or 3599)
+        except (ValueError, KeyError, TypeError):
+            raise GraphError('sign-in failed: the answer has no access token', resp.status)
+        return self._token
+
+    def get(self, url: str) -> dict:
+        resp = self.transport('GET', url, None, {'Authorization': f'Bearer {self.token()}',
+                                                 'Accept': 'application/json'})
+        self.requests += 1
+        if resp.status == 429:
+            raise Throttled('too many requests (HTTP 429): Microsoft allows 100 per 5 minutes per tenant', 429)
+        if resp.status != 200:
+            code, text = _error_text(resp)
+            raise GraphError(f'HTTP {resp.status} {code}: {text}', resp.status, code)
+        try:
+            return json.loads(resp.body)
+        except ValueError:
+            raise GraphError('the answer is not JSON', resp.status)
+
+    def traces(self, start: datetime, end: datetime) -> List[dict]:
+        """All trace records received in [start, end] (every page)."""
+        flt = f'receivedDateTime ge {_iso(start)} and receivedDateTime le {_iso(end)}'
+        url = f'{GRAPH_URL}{TRACES_PATH}?' + urllib.parse.urlencode({'$filter': flt, '$top': str(PAGE_SIZE)},
+                                                                     quote_via=urllib.parse.quote)
+        rows = []
+        while url:
+            data = self.get(url)
+            rows.extend(r for r in data.get('value') or [] if isinstance(r, dict))
+            url = data.get('@odata.nextLink')
+        return rows
+
+    def details(self, trace_id: str, recipient: str) -> List[dict]:
+        """The processing events of one recipient of a trace."""
+        address = recipient.replace("'", "''")      # an OData string literal
+        url = (f'{GRAPH_URL}{TRACES_PATH}/{urllib.parse.quote(trace_id, safe="")}/getDetailsByRecipient('
+               f"recipientAddress='{urllib.parse.quote(address, safe='@')}')")
+        data = self.get(url)
+        return [r for r in data.get('value') or [] if isinstance(r, dict)]
+
+
+def _iso(t: datetime) -> str:
+    return t.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def _parse_time(value) -> Optional[datetime]:
+    if not value or not isinstance(value, str):
+        return None
+    try:
+        t = datetime.fromisoformat(value.replace('Z', '+00:00'))
+    except ValueError:
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# Trace records -> documents
+# ----------------------------------------------------------------------------------------------------------------------
+
+def _clip(text: str, n: int = MAX_MESSAGE) -> str:
+    text = ' '.join(str(text or '').split())
+    return text if len(text) <= n else text[:n] + '…'
+
+
+def _status(row: dict) -> str:
+    return str(row.get('status') or '').strip().lower()
+
+
+def map_status(status: str) -> Tuple[str, str]:
+    code, text = STATUS_MAP.get(status.lower(), ('unknown', ''))
+    return code, (text or f'Status {status}' if status else 'No status') + ' (Exchange Online message trace)'
+
+
+def wants_details(tenant: Tenant, rows: Iterable[dict]) -> List[str]:
+    """Recipients of a trace whose processing events are read (``details`` of the tenant)."""
+    statuses = DETAIL_STATUSES[tenant.details]
+    out = []
+    for r in rows:
+        to = str(r.get('recipientAddress') or '')
+        if to and to not in out and (statuses is None or _status(r) in statuses):
+            out.append(to)
+    return out
+
+
+def failure_reason(events: List[dict]) -> str:
+    """The description of the last event that is not a plain step (Fail, Drop, Quarantine, ...)."""
+    plain = ('receive', 'submit', 'deliver', 'send', 'expand', 'resolve', 'transfer', 'spam diagnostics')
+    for e in reversed(events):
+        if str(e.get('event') or '').strip().lower() not in plain and e.get('description'):
+            return _clip(e['description'], 500)
+    return ''
+
+
+def build_message(tenant: Tenant, trace_id: str, rows: List[dict],
+                  events: Optional[Dict[str, List[dict]]] = None,
+                  reasons: Optional[Dict[str, str]] = None) -> Optional[PostfixMessage]:
+    """The message of one trace (its records, one per recipient), with the processing events read for it."""
+    times = [t for t in (_parse_time(r.get('receivedDateTime')) for r in rows) if t]
+    if not times:
+        return None
+    first = min(times)
+    msg = PostfixMessage(timestamp=first, queue_id=trace_id, host=tenant.name)
+    lines = []
+    for r in rows:
+        t = _parse_time(r.get('receivedDateTime')) or first
+        lines.append((t, f"{r.get('status') or 'no status'}: {r.get('senderAddress') or '<>'} -> "
+                         f"{r.get('recipientAddress') or '?'} (from {r.get('fromIP') or '-'}, to {r.get('toIP') or '-'}, "
+                         f"{r.get('size') if r.get('size') is not None else '?'} bytes)"))
+    for to, evs in (events or {}).items():
+        for e in evs:
+            t = _parse_time(e.get('dateTime')) or first
+            action = f" ({e.get('action')})" if e.get('action') else ''
+            lines.append((t, _clip(f"{to}: {e.get('event') or 'event'}{action}: {e.get('description') or ''}")))
+    lines.sort(key=lambda x: x[0])
+    msg.lines = [PostfixLog(timestamp=t, queue_id=trace_id, message=m) for t, m in lines]
+    head = rows[0]
+    size = next((r.get('size') for r in rows if isinstance(r.get('size'), (int, float))), None)
+    fields = dict(
+        mail_from=str(head.get('senderAddress') or ''), subject=str(head.get('subject') or ''),
+        message_id=str(head.get('messageId') or ''), service=SERVICE,
+        client=dict(host='unknown', ip=str(head.get('fromIP') or '')),
+    )
+    if size is not None:
+        fields['size'] = round(size / 1024, 2)
+    msg.merge(fields)
+    for r in rows:
+        to = str(r.get('recipientAddress') or '')
+        if not to:
+            continue
+        code, text = map_status(_status(r) or str(r.get('status') or ''))
+        reason = (reasons or {}).get(to, '')
+        if reason:
+            text = f'{text}: {reason}'
+        dsn = _DSN.search(reason) if reason else None
+        msg.add_recipient(dict(
+            to=to, orig_to='', status=dict(code=code, message=text),
+            relay=dict(host='', ip=str(r.get('toIP') or ''), port=''), dsn=dsn.group(1) if dsn else '',
+            delay=None, delays='', timestamp=_parse_time(r.get('receivedDateTime')) or first,
+        ))
+    return msg
+
+
+def group_rows(rows: Iterable[dict]) -> Dict[str, List[dict]]:
+    """Trace records by their id (one id per message; the records are its recipients)."""
+    out: Dict[str, List[dict]] = {}
+    for r in rows:
+        tid = str(r.get('id') or '').strip()
+        if tid:
+            out.setdefault(tid, []).append(r)
+    return out
+
+
+HASHED_FIELDS = ('id', 'messageId', 'receivedDateTime', 'senderAddress', 'recipientAddress', 'subject', 'size',
+                 'fromIP', 'toIP', 'status')
+
+
+def rows_hash(rows: List[dict]) -> str:
+    """Digest of what a document is made of (other fields may change without the message changing)."""
+    data = sorted(json.dumps([r.get(k) for k in HASHED_FIELDS], default=str) for r in rows)
+    return hashlib.sha256('\n'.join(data).encode('utf-8')).hexdigest()[:16]
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# State and the import run
+# ----------------------------------------------------------------------------------------------------------------------
+
+def state_path() -> str:
+    return settings.exchange_online_state or os.path.join(settings.instance_path, 'exchange_online_state.json')
+
+
+def load_state(path: str) -> dict:
+    try:
+        with open(path, encoding='utf-8') as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) and isinstance(data.get('tenants'), dict) else {'tenants': {}}
+    except FileNotFoundError:
+        return {'tenants': {}}
+    except (OSError, ValueError):
+        log.warning('Exchange Online: the state file %s cannot be read - starting over', path)
+        return {'tenants': {}}
+
+
+def save_state(path: str, state: dict):
+    os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
+    tmp = path + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(state, f, separators=(',', ':'))
+    os.replace(tmp, path)
+
+
+def windows(st: dict, now: datetime, overlap: timedelta, initial: timedelta) -> List[Tuple[datetime, datetime]]:
+    """The windows to read for a tenant with state ``st``: [start, end] pieces of at most 10 days."""
+    end = now - END_MARGIN
+    oldest = now - RETENTION + timedelta(hours=1)
+    last = _parse_time(st.get('last_end'))
+    if last is None:
+        start = end - initial
+    else:
+        start = min(last, end) - overlap
+        pending = [_parse_time(v.get('t')) for v in (st.get('traces') or {}).values() if v.get('p')]
+        pending = [t for t in pending if t and t >= end - PENDING_LOOKBACK]
+        if pending:
+            start = min(start, min(pending))
+    start = max(start, oldest)
+    out = []
+    while start < end:
+        piece = min(start + MAX_WINDOW, end)
+        out.append((start, piece))
+        start = piece
+    return out
+
+
+@dataclass
+class TenantResult:
+    name: str
+    records: int = 0
+    documents: int = 0
+    unchanged: int = 0
+    details: int = 0
+    details_skipped: int = 0
+    error: str = ''
+    done: bool = False
+
+
+def process_window(client: GraphClient, st: dict, rows: List[dict], budget: List[int],
+                   result: TenantResult) -> Tuple[List[PostfixMessage], Dict[str, dict]]:
+    """Messages to save for the records of one window, and the trace entries to remember once they are saved."""
+    tenant = client.tenant
+    traces = st.get('traces') or {}
+    messages, remember = [], {}
+    for tid, trows in group_rows(rows).items():
+        h = rows_hash(trows)
+        prev = traces.get(tid) or {}
+        wanted = wants_details(tenant, trows)[:max(1, settings.exchange_online_max_details)]
+        if prev.get('h') == h and (prev.get('d') or not wanted):
+            result.unchanged += 1
+            continue
+        events, reasons, detailed = {}, {}, False
+        if wanted and budget[0] < len(wanted):
+            # no detail requests left in this run: a message already saved stays as it is (its event lines would be
+            # replaced by none), a new one is saved without them; both are read again in a later run
+            result.details_skipped += 1
+            if prev:
+                remember[tid] = dict(prev, p=True)
+                continue
+        elif wanted:
+            for to in wanted:
+                budget[0] -= 1
+                result.details += 1
+                try:
+                    evs = client.details(tid, to)
+                except Throttled:
+                    raise
+                except GraphError as e:
+                    # one recipient the API cannot answer for must not hold the tenant up: saved without its events
+                    log.warning('Exchange Online "%s": no details for one recipient of %s: %s', tenant.name, tid, e)
+                    evs = []
+                events[to] = evs
+                reason = failure_reason(evs)
+                if reason:
+                    reasons[to] = reason
+            detailed = True
+        msg = build_message(tenant, tid, trows, events, reasons)
+        if msg is None:
+            continue
+        messages.append(msg)
+        remember[tid] = {'t': _iso(msg.timestamp), 'h': h, 'd': detailed,
+                         'p': any(_status(r) in NOT_FINAL for r in trows) or bool(wanted and not detailed)}
+    return messages, remember
+
+
+def documents(messages: List[PostfixMessage]) -> List[dict]:
+    """``sent_mail`` documents, with the same rules as the mail logs (status of the worst recipient, hidden recipients,
+    ``IGNORE_DOMAINS``)."""
+    from mlp.main import build_documents
+    return build_documents({'messages': {m.id: m for m in messages}, 'multiple_recipients': {}})
+
+
+def _prune(st: dict, now: datetime):
+    limit = now - TRACE_KEEP
+    st['traces'] = {k: v for k, v in (st.get('traces') or {}).items()
+                    if (_parse_time(v.get('t')) or limit) > limit}
+
+
+async def import_tenant(tenant: Tenant, st: dict, save, now: datetime, deadline: float,
+                        transport: Transport = http_request, clock: Callable[[], float] = time.time) -> TenantResult:
+    """Read, convert and save the new trace records of one tenant; ``st`` (its state) is updated after each save."""
+    import asyncio
+    result = TenantResult(tenant.name)
+    client = GraphClient(tenant, transport, clock)
+    budget = [max(0, settings.exchange_online_max_details)]
+    overlap = timedelta(minutes=max(0, settings.exchange_online_overlap_minutes))
+    initial = timedelta(days=min(90, max(0.01, settings.exchange_online_initial_days)))
+    try:
+        for start, end in windows(st, now, overlap, initial):
+            if clock() > deadline:
+                log.info('Exchange Online "%s": time is up for this run, continuing from %s next time',
+                         tenant.name, _iso(start))
+                return result
+            rows = await asyncio.to_thread(client.traces, start, end)
+            result.records += len(rows)
+            messages, remember = await asyncio.to_thread(process_window, client, st, rows, budget, result)
+            docs = documents(messages)
+            if docs:
+                totals = await save(docs)
+                if totals.get('errors'):
+                    result.error = f'{totals["errors"]} document(s) could not be saved'
+                    return result
+            result.documents += len(docs)
+            st.setdefault('traces', {}).update(remember)
+            st['last_end'] = _iso(end)
+        result.done = True
+    except Throttled as e:
+        result.error = str(e)
+    except GraphError as e:
+        result.error = str(e) + _hint(e)
+    except ConfigError as e:
+        result.error = str(e)
+    except OSError as e:
+        result.error = f'connection failed: {e}'
+    finally:
+        _prune(st, now)
+    return result
+
+
+AADSTS_HINTS = {
+    'AADSTS90002': ' - check tenant_id',
+    'AADSTS700016': ' - no such app in this tenant: check client_id and tenant_id',
+    'AADSTS7000215': ' - the client secret is wrong: use its value, not its id',
+    'AADSTS7000222': ' - the client secret has expired: create a new one',
+    'AADSTS700027': ' - the certificate is not uploaded to the app registration (or has expired)',
+    'AADSTS700024': ' - check the clock of the server (the signed assertion is out of its time range)',
+}
+
+
+def _hint(e: GraphError) -> str:
+    text = str(e)
+    for code, hint in AADSTS_HINTS.items():
+        if code + ':' in text:
+            return hint
+    if 'Service principal-less' in text or 'service principal' in text.lower() and e.status == 401:
+        return (f' - create the service principal of the message trace API in the tenant '
+                f'(New-MgServicePrincipal -AppId {API_APP_ID}; it can take a few hours)')
+    if e.status == 403:
+        return ' - the app needs the application permission ExchangeMessageTrace.Read.All with admin consent'
+    if e.code in ('invalid_client', 'unauthorized_client'):
+        return ' - check client_id and the client secret or certificate'
+    return ''
+
+
+def enabled_tenants() -> List[Tenant]:
+    """The tenants to import (none when the import is off or not configured)."""
+    if not settings.import_exchange_online:
+        return []
+    path = settings.exchange_online_config
+    if not path or not os.path.exists(path):
+        return []
+    return [t for t in load_tenants(path) if t.enabled]
+
+
+async def run_import(save, now: Optional[datetime] = None, transport: Transport = http_request,
+                     clock: Callable[[], float] = time.time) -> List[TenantResult]:
+    """One import run for all tenants (called by the mail log import; does nothing before its interval is up)."""
+    if not settings.import_exchange_online:
+        log.info('Exchange Online: off (IMPORT_EXCHANGE_ONLINE=false)')
+        return []
+    try:
+        tenants = enabled_tenants()
+    except ConfigError as e:
+        log.error('Exchange Online: %s - nothing imported', e)
+        return []
+    if not tenants:
+        return []
+    now = now or datetime.now(timezone.utc)
+    path = state_path()
+    state = load_state(path)
+    last_run = _parse_time(state.get('last_run'))
+    interval = timedelta(minutes=max(1, settings.exchange_online_interval))
+    if last_run is not None and timedelta(0) <= now - last_run < interval - timedelta(seconds=30):
+        return []
+    state['last_run'] = _iso(now)
+    deadline = clock() + max(10, settings.exchange_online_run_seconds)
+    results = []
+    names = {t.name for t in tenants}
+    for tenant in tenants:
+        st = state['tenants'].setdefault(tenant.name, {})
+        if clock() > deadline:
+            log.info('Exchange Online "%s": skipped, the time for this run is up', tenant.name)
+            continue
+        res = await import_tenant(tenant, st, save, now, deadline, transport, clock)
+        results.append(res)
+        if res.error:
+            log.error('Exchange Online "%s": %s', tenant.name, res.error)
+        log.info('Exchange Online "%s": %d record(s), %d document(s) saved, %d unchanged, %d detail request(s)%s',
+                 tenant.name, res.records, res.documents, res.unchanged, res.details,
+                 f', {res.details_skipped} message(s) without details (limit EXCHANGE_ONLINE_MAX_DETAILS)'
+                 if res.details_skipped else '')
+        try:
+            save_state(path, state)
+        except OSError as e:
+            log.error('Exchange Online: cannot write the state file %s: %s', path, e)
+    # tenants removed from the config are forgotten
+    state['tenants'] = {k: v for k, v in state['tenants'].items() if k in names}
+    try:
+        save_state(path, state)
+    except OSError as e:
+        log.error('Exchange Online: cannot write the state file %s: %s', path, e)
+    return results
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# exotest
+# ----------------------------------------------------------------------------------------------------------------------
+
+def check(name: Optional[str] = None, out=print, transport: Transport = http_request) -> bool:
+    """``manage.py exotest``: the configuration, a token and the last hour of each tenant (or of ``name``)."""
+    path = settings.exchange_online_config
+    if not settings.import_exchange_online:
+        out('IMPORT_EXCHANGE_ONLINE=false: the import is off (checking the configuration anyway)')
+    if not path or not os.path.exists(path):
+        out(f'No tenants file at {path} (EXCHANGE_ONLINE_CONFIG)')
+        return False
+    try:
+        tenants = load_tenants(path)
+    except ConfigError as e:
+        out(f'Configuration error: {e}')
+        return False
+    if name:
+        tenants = [t for t in tenants if t.name.lower() == name.lower()]
+        if not tenants:
+            out(f'No tenant named "{name}" in {path}')
+            return False
+    ok = True
+    for t in tenants:
+        out(f'--- {t.name} (tenant {t.tenant_id}, app {t.client_id}, {t.auth}{"" if t.enabled else ", disabled"})')
+        client = GraphClient(t, transport)
+        try:
+            if t.auth == 'certificate':
+                cred = Credential(t)
+                out(f'certificate: valid until {cred.not_after:%Y-%m-%d}, x5t#S256 {cred.x5t_s256}')
+            client.token()
+            out('sign-in: OK')
+            now = datetime.now(timezone.utc)
+            rows = client.traces(now - timedelta(hours=1) - END_MARGIN, now - END_MARGIN)
+            out(f'message trace, last hour: {len(rows)} record(s), {len(group_rows(rows))} trace id(s)')
+            for r in rows[:5]:
+                out('  ' + json.dumps({k: r.get(k) for k in ('id', 'receivedDateTime', 'status', 'senderAddress',
+                                                             'recipientAddress', 'messageId', 'size', 'fromIP',
+                                                             'toIP')}, ensure_ascii=False))
+        except (GraphError, ConfigError) as e:
+            out(f'ERROR: {e}{_hint(e) if isinstance(e, GraphError) else ""}')
+            ok = False
+        except OSError as e:
+            out(f'ERROR: connection failed: {e}')
+            ok = False
+    return ok

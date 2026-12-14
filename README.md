@@ -67,6 +67,13 @@ from (the release a version appeared in is in brackets; details in [CHANGES.md](
   client, recipients, the provider's reply (sent / deferred / bounced, e.g. `SendAsDenied`) - and every refused login
   with its reason (`IMPORT_OAUTH2_PROXY`). Needs the proxy's `--debug`; see
   [Logs of email-oauth2-proxy](#logs-of-email-oauth2-proxy) for keeping message content out of the logs.
+- **Exchange Online tenants** (2.7): the message trace of any number of Microsoft 365 tenants, read from Microsoft
+  Graph, each tenant shown under its own name as the server: sender, recipients with their delivery status, subject,
+  Message-ID, size, client address, and for failed recipients the events that explain why. Sign-in with a client secret
+  or a certificate, chosen per tenant; `IMPORT_EXCHANGE_ONLINE=false` turns it off at once. See
+  [Exchange Online tenants](#exchange-online-tenants).
+- **Related messages** (2.7): the message details list the same mail as seen elsewhere - other mail servers, proxies,
+  tenants - found by its Message-ID.
 - **Fields from the right lines only** (2.0): a Subject header or a remote server's reply can no longer set the
   recipient, status, relay or client of a message.
 
@@ -212,6 +219,60 @@ relay, Thunderbird) send through Microsoft 365 or Gmail. MLP reads its log lines
   them names with `OAUTH2_PROXY_NAMES`, `pattern=name` entries separated by commas, e.g.
   `OAUTH2_PROXY_NAMES=mta-proxy-tenant-a-*=oauth-proxy-a,mta-proxy-tenant-b-*=oauth-proxy-b`. The account the proxy
   logged in with is the SASL user. Turn the import off with `IMPORT_OAUTH2_PROXY=false`.
+
+### Exchange Online tenants
+
+MLP reads the **message trace** of Microsoft 365 tenants through Microsoft Graph (the API that replaced the Reporting
+Web Service `MessageTrace` in 2026) every `EXCHANGE_ONLINE_INTERVAL` minutes (default 5) and stores every message next
+to the mail logs. The server column shows the tenant's name. Message content is not available from the API and never
+stored.
+
+What an entry shows: sender, recipients with their status (Delivered and Expanded -> sent, Failed -> bounced, Pending
+-> deferred, Quarantined and FilteredAsSpam -> reject, others -> unknown, the Exchange status named in the message),
+subject, Message-ID, size, the sending IP (client) and the receiving IP of outgoing mail (relay), service
+`exchange-online`. The log lines show the trace records and, for failed, quarantined or spam-filtered recipients
+(`details` per tenant: `failed`, `all`, `none`), Exchange's processing events with the reason, which also becomes the
+recipient's status message.
+
+**One app registration per tenant** (in Microsoft Entra admin center, by an administrator of that tenant):
+
+1. App registrations -> New registration (single tenant). Note the *Application (client) ID* and the *Directory
+   (tenant) ID*.
+2. API permissions -> Add a permission -> Microsoft Graph -> Application permissions ->
+   `ExchangeMessageTrace.Read.All` -> Grant admin consent.
+3. The message trace API needs its service principal in the tenant (once per tenant, it can take a few hours to work):
+   `Connect-MgGraph -Scopes Application.ReadWrite.All` then
+   `New-MgServicePrincipal -AppId 8bd644d1-64a1-4d4b-ae52-2e0cbf64e373`.
+4. Certificates & secrets: either a **client secret** (note its value; it expires) or a **certificate** (upload the
+   public part, `.cer`/`.pem`; MLP gets the certificate with its RSA private key as PEM or `.pfx`). A self-signed one
+   is fine, e.g.
+   `openssl req -x509 -newkey rsa:2048 -nodes -days 730 -subj "/CN=mlp-message-trace" -keyout key.pem -out cert.pem`
+   (upload `cert.pem`, give MLP both: `cat cert.pem key.pem > company-b.pem`).
+
+**Configuration**: copy `exchange-online/tenants.example.toml` to `exchange-online/tenants.toml` next to
+`docker-compose.yaml` (the directory is mounted read-only at `/app/exchange-online`) and add one `[[tenant]]` per
+tenant: `name` (shown as the server), `tenant_id`, `client_id`, and `client_secret` / `client_secret_file`, or
+`certificate_file` (with `private_key_file` or `certificate_password` / `certificate_password_file` when needed).
+The app runs as uid 1000: `chown -R 1000 exchange-online && chmod -R go-rwx exchange-online` keeps the secrets readable
+for it only. `enabled = false` skips one tenant.
+
+Check it with `docker compose exec mlp /app/run.sh exotest` (or `exotest <name>`): it signs in to each tenant and
+prints a few records of the last hour (with the reason and a hint if something is missing).
+
+- **Turn it off**: `IMPORT_EXCHANGE_ONLINE=false` in `.env` and `docker compose up -d` - nothing is read any more, the
+  tenants file stays. Entries already imported stay too (housekeeping removes them with age).
+- The first read of a tenant goes back `EXCHANGE_ONLINE_INITIAL_DAYS` (default 1, at most 90 - the trace keeps 90
+  days). Then each read starts `EXCHANGE_ONLINE_OVERLAP_MINUTES` (default 60) before the end of the previous one,
+  because records arrive late and statuses change; messages still pending are read again for up to two days.
+  Unchanged messages are not saved again.
+- Microsoft allows 100 requests per 5 minutes per tenant: details are read for at most `EXCHANGE_ONLINE_MAX_DETAILS`
+  recipients per tenant and run (the rest in the next runs), and a run stops after `EXCHANGE_ONLINE_RUN_SECONDS`
+  (default 120) and continues later. Errors (sign-in, permission, throttling) are logged for that tenant only and never
+  stop the mail log import or other tenants.
+- The trace has one record per recipient; records with the same trace id are one entry. The same mail sent through a
+  Postfix relay or email-oauth2-proxy and seen in a tenant is listed once per source: the message details show the
+  others under **Related messages** (same Message-ID).
+- Only the global Microsoft 365 cloud (graph.microsoft.com).
 
 ## Upgrading
 

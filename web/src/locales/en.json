@@ -312,6 +312,9 @@
     "noLines": "No log lines stored for this message.",
     "srsFrom": "SRS address",
     "handoffQueueId": "Received by the milter as",
+    "related": "Related messages",
+    "relatedHint": "The same mail (same Message-ID) seen by other servers, proxies or Exchange Online tenants",
+    "relatedOpen": "Open this message",
     "hiddenRecipient": "hidden",
     "hiddenRecipientHint": "Matches HIDDEN_RECIPIENTS: not counted in the recipient list, status or relay",
     "clientDns": "Name (reverse DNS)"

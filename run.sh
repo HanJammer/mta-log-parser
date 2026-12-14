@@ -122,6 +122,10 @@ case "$1" in
         shift
         python3 manage.py ldaptest "$@"
         ;;
+    exotest)
+        shift
+        python3 manage.py exotest "$@"
+        ;;
     *)
         echo "Runner script for MTA Log Parser"
         echo ""
@@ -133,6 +137,7 @@ case "$1" in
         msg yellow "\t prod - Start the production Hypercorn server and the import loop (every PARSE_INTERVAL minutes, 0 = off)"
         msg yellow "\t parse - Parse and import the mail log once (also: cron)"
         msg yellow "\t ldaptest <login> - Check the LDAP login of one user step by step"
+        msg yellow "\t exotest [tenant] - Check the Exchange Online tenants (sign-in, last hour of message trace)"
         msg
         ;;
 esac

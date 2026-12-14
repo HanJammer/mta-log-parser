@@ -21,6 +21,8 @@ services:
       - ./.env:/app/.env:ro
       - mlp_instance:/app/instance
       - ${MAIL_LOG_PATH}:${MAIL_LOG_PATH}:ro
+      # Exchange Online tenants (tenants.toml, secrets, certificates); see README, "Exchange Online tenants"
+      - ./exchange-online:/app/exchange-online:ro
     depends_on:
       - rethinkdb
     networks:

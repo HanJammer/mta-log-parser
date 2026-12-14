@@ -15,7 +15,7 @@ from quart import Blueprint, Response, current_app, g, jsonify, request, session
 from rethinkdb import r
 
 from mlp import api, auth, settings, stats
-from mlp.core import get_rethink, run
+from mlp.core import get_rethink, message_key, run
 from mlp.queries import FilterError, apply_filters, parse_filters, parse_order
 from mlp.security import csrf_ok
 
@@ -353,6 +353,29 @@ async def api_email(email_id):
     if doc is None:
         return api.error('NOT_FOUND', 'No message with this id.', 404)
     return jsonify(doc)
+
+
+RELATED_FIELDS = ('id', 'host', 'service', 'queue_id', 'timestamp', 'mail_from', 'mail_to', 'subject', 'status')
+RELATED_LIMIT = 50
+
+
+@bp.route('/api/related/<path:email_id>', methods=['GET'])
+@login_required
+async def api_related(email_id):
+    """Other messages with the same Message-ID: the same mail seen by another server, proxy or tenant."""
+    db, conn, _ = await get_rethink()
+    if len(email_id) > 512:
+        return api.error('NOT_FOUND', 'No message with this id.', 404)
+    table = db.table(EMAILS_TABLE)
+    doc = await run(table.get(email_id).pluck('id', 'message_id').default(None), conn)
+    if doc is None:
+        return api.error('NOT_FOUND', 'No message with this id.', 404)
+    key = message_key(doc.get('message_id'))
+    if not key:
+        return jsonify({'error': False, 'result': []})
+    rows = await run(table.get_all(key, index='message_key').filter(r.row['id'].ne(email_id))
+                     .pluck(*RELATED_FIELDS).order_by('timestamp').limit(RELATED_LIMIT), conn)
+    return jsonify({'error': False, 'result': rows})
 
 
 @bp.route('/api/facets', methods=['GET'])

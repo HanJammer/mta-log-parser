@@ -19,6 +19,7 @@ import asyncio
 from contextvars import ContextVar
 import json
 import logging
+import re
 import rethinkdb.ast
 import rethinkdb.query
 
@@ -47,7 +48,22 @@ __STORE = {}
 
 
 # Indexes the web API relies on, created in addition to ``settings.rethink_tables``.
-EXTRA_INDEXES = {'sent_mail': ['host', 'service', 'queue_id', 'subject', 'size']}
+EXTRA_INDEXES = {'sent_mail': ['host', 'service', 'queue_id', 'subject', 'size', 'message_key']}
+# The same Message-ID as logged by Postfix (without <>), email-oauth2-proxy and Exchange Online (with them).
+MESSAGE_KEY_RE = r'^<?(.*?)>?$'
+
+
+def message_key(message_id) -> str:
+    """Key of the ``message_key`` index for a Message-ID (``<>`` removed, lower case); ``''`` when there is none."""
+    m = re.match(MESSAGE_KEY_RE, message_id or '')
+    return m.group(1).lower() if m else ''
+
+
+def message_key_index(doc):
+    """ReQL of :func:`message_key` for the index; documents without a Message-ID are left out of it."""
+    key = doc['message_id'].default('').coerce_to('string').match(MESSAGE_KEY_RE)['groups'][0]['str'].downcase()
+    rq = RethinkDB()
+    return rq.branch(key.eq(''), rq.error('no message id'), key)
 # Tables that are not in ``settings.rethink_tables``, with their secondary indexes: reverse DNS cache (mlp.rdns),
 # receptions merged into the message a milter injected again (mlp.handoff).
 EXTRA_TABLES = {'dns_cache': [], 'handoff_stubs': ['merged_into', 'timestamp']}
@@ -221,6 +237,8 @@ async def _ensure_schema(r, conn):
                 log.debug('Index %s on table %s did not exist. Creating.', index, t)
                 if index == 'status_code':
                     await db.table(t).index_create(index, r.row['status']['code'], multi=True).run(conn, array_limit=settings.rethink_arr_limit)
+                elif index == 'message_key':
+                    await db.table(t).index_create(index, message_key_index).run(conn, array_limit=settings.rethink_arr_limit)
                 else:
                     await db.table(t).index_create(index).run(conn, array_limit=settings.rethink_arr_limit)
                 created.append(index)
