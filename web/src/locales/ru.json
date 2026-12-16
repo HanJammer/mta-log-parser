@@ -183,6 +183,7 @@
     "deferred": "Отложено",
     "bounced": "Рикошет",
     "reject": "Отклонено",
+    "quarantined": "Карантин",
     "multiple": "Несколько",
     "unknown": "Неизвестно"
   },

@@ -47,9 +47,10 @@ async def test_tenant_documents_are_saved_listed_and_related(authed, db, exo_con
                                                       'action': 'Drop', 'description': '550 5.1.10 Recipient not found'}]})
     (res,) = await exo.run_import(save_documents, now=NOW, transport=graph, clock=lambda: 0.0)
     assert (res.error, res.documents) == ('', 1)
+    doc_id = 'tenant-a:' + exo.queue_id_of(exo.group_key(graph.rows[0]))
 
-    doc = await (await authed.get('/api/emails/tenant-a:t-1')).get_json()
-    assert doc['host'] == 'tenant-a' and doc['service'] == 'exchange-online' and doc['queue_id'] == 't-1'
+    doc = await (await authed.get(f'/api/emails/{doc_id}')).get_json()
+    assert doc['host'] == 'tenant-a' and doc['service'] == 'exchange-online' and doc['queue_id'] == doc_id.split(':')[1]
     assert doc['status']['code'] == 'bounced' and doc['multiple'] is True
     assert 'bob@example.org' in doc['mail_to'] and 'carol@example.org' in doc['mail_to']   # JSON list (multiple)
     assert doc['first_attempt'].startswith('2026-12-14T11:30:00') and doc['last_attempt'] >= doc['first_attempt']
@@ -57,23 +58,42 @@ async def test_tenant_documents_are_saved_listed_and_related(authed, db, exo_con
     assert any('Recipient not found' in line['message'] for line in doc['lines'])
 
     listed = await (await authed.get('/api/emails?host__eq=tenant-a&order=timestamp')).get_json()
-    assert [e['id'] for e in listed['result']] == ['tenant-a:t-1'] and 'lines' not in listed['result'][0]
+    assert [e['id'] for e in listed['result']] == [doc_id] and 'lines' not in listed['result'][0]
     facets = await (await authed.get('/api/facets')).get_json()
     assert 'tenant-a' in facets['hosts'] and 'exchange-online' in facets['services']
 
-    related = await (await authed.get('/api/related/tenant-a:t-1')).get_json()
+    related = await (await authed.get(f'/api/related/{doc_id}')).get_json()
     assert [r['id'] for r in related['result']] == ['mx08:AB12']
     related = await (await authed.get('/api/related/mx08:AB12')).get_json()
-    assert [r['id'] for r in related['result']] == ['tenant-a:t-1']
+    assert [r['id'] for r in related['result']] == [doc_id]
 
     # a later run: bob is delivered now - the whole recipient list is replaced, carol's events stay
     graph.rows[0] = rec('t-1', 'bob@example.org', status='Delivered', toIP='192.0.2.20')
     (res,) = await exo.run_import(save_documents, now=NOW + timedelta(minutes=6), transport=graph, clock=lambda: 0.0)
     assert res.documents == 1
-    doc = await (await authed.get('/api/emails/tenant-a:t-1')).get_json()
+    doc = await (await authed.get(f'/api/emails/{doc_id}')).get_json()
     codes = {r['to']: r['status']['code'] for r in doc['recipients']}
     assert codes == {'bob@example.org': 'sent', 'carol@example.org': 'bounced'}
     assert any('Recipient not found' in line['message'] for line in doc['lines'])
+
+
+async def test_documents_of_2_7_0_are_purged(db, exo_config):
+    """The first run of 2.7.1 deletes the per-trace-id documents of the tenant and reads their time again."""
+    d, conn = db
+    old = dict(POSTFIX, id='tenant-a:t-1', host='tenant-a', queue_id='t-1', service='exchange-online',
+               timestamp=ts('2026-12-14T09:00:00Z'))
+    other = dict(POSTFIX, id='tenant-b:t-9', host='tenant-b', queue_id='t-9', service='exchange-online')
+    await d.table('sent_mail').insert([POSTFIX, old, other]).run(conn)
+    (exo_config / 'state.json').write_text(
+        '{"tenants": {"tenant-a": {"last_end": "2026-12-14T11:00:00Z", "traces": {}}}}')
+    graph = FakeGraph([rec('t-1', 'bob@example.org', at='2026-12-14T09:00:00Z')], page_size=50)
+    (res,) = await exo.run_import(save_documents, now=NOW, transport=graph, clock=lambda: 0.0,
+                                  purge=mlp_main.purge_exchange_online)
+    assert res.documents == 1
+    ids = set(await d.table('sent_mail').get_field('id').coerce_to('array').run(conn))
+    assert 'mx08:AB12' in ids and 'tenant-a:t-1' not in ids
+    assert {i for i in ids if i.startswith('tenant-')} == {
+        'tenant-b:t-9', 'tenant-a:' + exo.queue_id_of(exo.group_key(graph.rows[0]))}
 
 
 # --- main() ------------------------------------------------------------------------------------------------------------

@@ -183,6 +183,7 @@
     "deferred": "Odroczona",
     "bounced": "Odbita",
     "reject": "Odrzucona",
+    "quarantined": "Kwarantanna",
     "multiple": "Wielu odbiorców",
     "unknown": "Nieznany"
   },

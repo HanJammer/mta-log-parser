@@ -365,16 +365,37 @@ class TimestampParser:
         return None
 
 
+_nested_syslog = re.compile(
+    r'[A-Z][a-z]{2}\s{1,2}\d{1,2}\s\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?\s+[^\s\[]+\s+([\w./-]+)(?:\[([0-9]+)\])?:\s(.*)')
+"""A whole syslog line as the message of another one: a mail server in a container that logs to its stdout, forwarded
+by Docker's syslog driver - ``<time> <docker host> <container>[pid]: Nov  3 08:12:05 <hostname> postfix/smtpd[41]: ...``
+(1) inner program (2) inner pid (3) message"""
+
+
+_CONTAINER_ID = re.compile(r'-[0-9a-f]{12}$')
+
+
 def split_syslog(line: str, pos: int):
     """
     Split ``hostname program[pid]: message`` starting at ``pos`` (right after the timestamp).
+
+    A syslog line nested in the message (a mail server in a container, see :data:`_nested_syslog`) is unwrapped: the
+    host is the container's name (its log tag: the hostname inside a container is often a generic one such as
+    ``mailrelay`` shared by several containers), program, pid and message are the inner ones, the time stays the outer
+    one (it has a time zone and a year).
 
     :return: ``(host, program, pid, message)`` or ``None``
     """
     m = _syslog_header.match(line, pos)
     if m is None:
         return None
-    return m.groups()
+    host, program, pid, message = m.groups()
+    if message[:1].isupper():
+        n = _nested_syslog.match(message)
+        if n is not None:
+            # a log tag such as <name>-<container id> would make every recreated container a new server
+            return _CONTAINER_ID.sub('', program), n.group(1), n.group(2), n.group(3)
+    return host, program, pid, message
 
 
 def service_from_program(program: str) -> str:

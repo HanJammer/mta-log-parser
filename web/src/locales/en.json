@@ -177,6 +177,7 @@
     "deferred": "Deferred",
     "bounced": "Bounced",
     "reject": "Rejected",
+    "quarantined": "Quarantined",
     "multiple": "Multiple",
     "unknown": "Unknown"
   },

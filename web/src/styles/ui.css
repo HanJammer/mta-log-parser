@@ -337,6 +337,12 @@
   --st-bg: var(--st-reject-bg);
   --st-mark: var(--st-reject-mark);
 }
+.st-quarantined {
+  /* a kind of rejection (Exchange Online): its colours, its own glyph */
+  --st-fg: var(--st-reject);
+  --st-bg: var(--st-reject-bg);
+  --st-mark: var(--st-reject-mark);
+}
 .st-multiple {
   --st-fg: var(--st-multiple);
   --st-bg: var(--st-multiple-bg);

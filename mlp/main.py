@@ -49,7 +49,7 @@ log = logging.getLogger(__name__)
 
 # !!! change version upon update !!!
 global VERSION
-VERSION = "2.7.0"
+VERSION = "2.7.1"
 
 lockfile = settings.lock_file
 """Absolute path of the lock file that exists while the importer runs (read by the web UI)"""
@@ -665,7 +665,7 @@ def _domain(addr) -> str:
     return addr.split('@')[1]
 
 
-_KNOWN_STATUSES = ('sent', 'reject', 'deferred', 'bounced', 'multiple')
+_KNOWN_STATUSES = ('sent', 'reject', 'quarantined', 'deferred', 'bounced', 'multiple')
 
 
 def build_document(key: str, msg: PostfixMessage, multiple_recipients: dict, convert_time=False) -> Optional[dict]:
@@ -763,7 +763,7 @@ def is_hidden_recipient(addr: str) -> bool:
 
 
 # Worst first: the message status is the status of its worst recipient delivery.
-_RCPT_SEVERITY = {'bounced': 5, 'expired': 5, 'reject': 4, 'deferred': 3, 'sent': 1}
+_RCPT_SEVERITY = {'bounced': 5, 'expired': 5, 'reject': 4, 'quarantined': 4, 'deferred': 3, 'sent': 1}
 
 
 def _rcpt_rank(r: dict) -> int:
@@ -781,7 +781,7 @@ def _aggregate_recipients(m: dict, recipients: list):
     Derive message level ``status``, ``relay`` and ``mail_to`` from the per recipient deliveries.
 
     A message to several recipients (e.g. an always_bcc archive copy plus the real recipient) gets the status of its
-    worst delivery (bounced > reject > deferred > sent) instead of the legacy catch-all ``multiple`` (set
+    worst delivery (bounced > reject = quarantined > deferred > unknown > sent) instead of the legacy catch-all ``multiple`` (set
     ``LEGACY_MULTIPLE_STATUS=true`` to keep the old behaviour); ``multiple`` is then a separate boolean field.
     The message ``relay`` prefers a network relay over local/LMTP hand-offs.
     Recipients matching ``HIDDEN_RECIPIENTS`` are flagged ``hidden`` and left out, unless no other recipient is left.
@@ -802,6 +802,9 @@ def _aggregate_recipients(m: dict, recipients: list):
         code = 'bounced'
     if code in _KNOWN_STATUSES:
         m['status'] = dict(code=code, message=(worst.get('status') or {}).get('message') or '')
+    elif rank == 2:
+        # a recipient without a known status (e.g. Exchange Online "getting status"): the message is not done yet
+        m['status'] = dict(code='unknown', message=(worst.get('status') or {}).get('message') or '')
     # the delivery that represents the message: the worst one if something failed, else the last network delivery
     net = [r for r in recipients if _network_relay(r)]
     if rank > 1:
@@ -823,7 +826,7 @@ def _aggregate_recipients(m: dict, recipients: list):
     m['mail_to_alias'] = {x['mail_to']: x['mail_to_alias'] for x in listed if isinstance(x, dict)}
     m['multiple'] = len(addresses) > 1
     if m['multiple']:
-        if len(addresses) > 1 and m['status']['code'] != 'unknown':
+        if len(addresses) > 1:
             counts = defaultdict(int)
             for r in recipients:
                 counts[(r.get('status') or {}).get('code') or 'unknown'] += 1
@@ -965,6 +968,19 @@ def exchange_online_configured() -> bool:
         os.path.exists(settings.exchange_online_config)
 
 
+async def purge_exchange_online(host: str) -> Optional[datetime]:
+    """Delete the Exchange Online documents of one tenant (a change of their ids); the time of the oldest one."""
+    from mlp.exchange_online import SERVICE
+    r, conn, _ = await get_rethink()
+    sel = r.table('sent_mail').filter({'host': host, 'service': SERVICE})
+    oldest = await sel.min('timestamp').default(None).run(conn)
+    await sel.delete().run(conn)
+    t = (oldest or {}).get('timestamp') if isinstance(oldest, dict) else None
+    if isinstance(t, str):
+        t = datetime.fromisoformat(t.replace('Z', '+00:00'))
+    return t
+
+
 async def import_exchange_online():
     """The Exchange Online message trace (mlp.exchange_online); its errors never stop the mail log import."""
     if not settings.import_exchange_online:
@@ -973,7 +989,7 @@ async def import_exchange_online():
         return
     try:
         from mlp.exchange_online import run_import
-        await run_import(save_documents)
+        await run_import(save_documents, purge=purge_exchange_online)
     except Exception:
         log.exception('Exchange Online import failed')
 

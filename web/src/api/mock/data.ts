@@ -276,6 +276,14 @@ export function mockEmails(): Email[] {
       const tenant = i % 2 ? 'company-b' : 'company-a';
       const qid = `0f${(i * 7919).toString(16).padStart(6, '0')}-1c2d-4e5f-8a9b-${(i * 104729).toString(16).padStart(12, '0')}`;
       const delivered = e.status?.code === 'sent';
+      // some incoming copies: quarantined, or a status still being computed for one of several recipients
+      const kind = i % 11 === 3 ? 'quarantined' : i % 11 === 5 ? 'mixed' : delivered ? 'sent' : 'deferred';
+      const exo = (code: string) =>
+        code === 'quarantined' ? 'Quarantined' : code === 'sent' ? 'Delivered' : code === 'unknown' ? 'Getting status' : 'Pending';
+      const base = (e.recipients ?? []).map((r) => r.to);
+      const tos = kind === 'mixed' ? [...base, 'anna@example.org', 'piotr@example.org', 'maria@example.org'] : base;
+      const codeOf = (n: number) => (kind === 'mixed' ? (n === 2 ? 'unknown' : 'sent') : kind);
+      const overall = kind === 'mixed' ? 'unknown' : kind;
       list.push({
         ...e,
         id: `${tenant}:${qid}`,
@@ -287,9 +295,22 @@ export function mockEmails(): Email[] {
         relay: {},
         sasl_method: null,
         sasl_username: null,
-        status: { code: delivered ? 'sent' : 'deferred', message: `${delivered ? 'Delivered' : 'Pending'} (Exchange Online message trace)` },
-        recipients: (e.recipients ?? []).map((r) => ({ ...r, relay: {}, dsn: '', delay: null, delays: '', status: { code: delivered ? 'sent' : 'deferred', message: delivered ? 'Delivered' : 'Pending' } })),
-        lines: [{ timestamp: e.timestamp ?? '', queue_id: qid, message: `${delivered ? 'Delivered' : 'Pending'}: ${e.mail_from} -> ${e.recipients?.[0]?.to ?? ''}` }],
+        mail_to: tos.length > 1 ? JSON.stringify(tos) : tos[0] ?? '',
+        multiple: tos.length > 1,
+        status: {
+          code: overall,
+          message: `${tos.length > 1 ? `${tos.length} recipients: ${tos.length - (kind === 'mixed' ? 1 : 0)} ${kind === 'mixed' ? 'sent, 1 unknown' : overall}. ` : ''}${exo(overall)} (Exchange Online message trace)`,
+        },
+        recipients: tos.map((to, n) => ({
+          to,
+          relay: {},
+          dsn: '',
+          delay: null,
+          delays: '',
+          timestamp: e.timestamp ?? '',
+          status: { code: codeOf(n), message: `${exo(codeOf(n))} (Exchange Online message trace)` },
+        })),
+        lines: tos.map((to, n) => ({ timestamp: e.timestamp ?? '', queue_id: qid, message: `${exo(codeOf(n))}: ${e.mail_from} -> ${to}` })),
       } as Email);
     });
   list.sort((a, b) => (b.timestamp ?? '').localeCompare(a.timestamp ?? ''));

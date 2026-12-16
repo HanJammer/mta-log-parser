@@ -1,0 +1,8 @@
+2026-11-03T09:12:05.204417+01:00 dockerhost01 relay-a-postfix-1[2204]: Nov  3 08:12:05 mailrelay postfix/smtpd[41]: 3F2A1B7C9E0: client=unknown[192.0.2.61]
+2026-11-03T09:12:05.207129+01:00 dockerhost01 relay-a-postfix-1[2204]: Nov  3 08:12:05 mailrelay postfix/cleanup[44]: 3F2A1B7C9E0: message-id=<20261103081205.4711@app.example.com>
+2026-11-03T09:12:05.209876+01:00 dockerhost01 relay-a-postfix-1[2204]: Nov  3 08:12:05 mailrelay postfix/qmgr[39]: 3F2A1B7C9E0: from=<erp@example.com>, size=1210, nrcpt=1 (queue active)
+2026-11-03T09:12:05.512001+01:00 dockerhost01 relay-b-postfix-1[2310]: Nov  3 08:12:05 mailrelay postfix/smtpd[52]: 7A0B2C3D4E5: client=unknown[192.0.2.70]
+2026-11-03T09:12:06.931992+01:00 dockerhost01 relay-a-postfix-1[2204]: Nov  3 08:12:06 mailrelay postfix/smtp[45]: 3F2A1B7C9E0: to=<jan@example.org>, relay=m365-proxy[192.0.2.2]:587, delay=1.7, delays=0.01/0.02/1.2/0.47, dsn=2.0.0, status=sent (250 2.0.0 OK <20261103081205.4711@app.example.com> [Hostname=AB1CD01MB0001.example.outlook.com])
+2026-11-03T09:12:06.932285+01:00 dockerhost01 relay-a-postfix-1[2204]: Nov  3 08:12:06 mailrelay postfix/qmgr[39]: 3F2A1B7C9E0: removed
+2026-11-03T09:12:07.100000+01:00 dockerhost01 relay-b-postfix-1[2310]: Nov  3 08:12:07 mailrelay postfix/qmgr[50]: 7A0B2C3D4E5: from=<crm@example.net>, size=900, nrcpt=1 (queue active)
+2026-11-03T09:12:08.200000+01:00 dockerhost01 relay-b-postfix-1[2310]: Nov  3 08:12:08 mailrelay postfix/smtp[53]: 7A0B2C3D4E5: to=<ola@example.org>, relay=m365-proxy[192.0.2.3]:587, delay=1.1, delays=0.1/0/0.5/0.5, dsn=5.7.1, status=bounced (550 5.7.1 rejected)

@@ -12,6 +12,14 @@ Unreleased VER.
 - provide variables in .env for user defined parser regexps override
 - parse log file from the new lines since last parsing
 
+Ver. 2.7.1
+- ~~BUG: Exchange Online: a message to several recipients from outside the tenant was split into one entry per recipient (Exchange gives each its own trace id) - one entry per message now (same Message-ID and sender), with all its recipients also when their records come in different reads; the entries of 2.7.0 are replaced on the first run~~
+- ~~BUG: Exchange Online: Quarantined was shown as Rejected - new status `quarantined` (Quarantine; counted with rejected in the statistics)~~
+- ~~BUG: Exchange Online: every read went back to the oldest message still pending, so the whole day was read again and again - messages not final yet (pending, getting status, details missing) are read again in narrow windows every `EXCHANGE_ONLINE_REVISIT_MINUTES` (default 30, `EXCHANGE_ONLINE_MAX_REVISITS` per run) for two days~~
+- ~~NEW: Exchange Online: an occasional 401 (empty body) or 500/502/503/504 from Microsoft is tried once more (a new token after a 401)~~
+- ~~NEW: the recipient column shows the status of each recipient when they ended differently (e.g. one of 22 still unknown), the worst first; the status message of an unknown message counts its recipients too~~
+- ~~NEW: Postfix in a container logging through Docker's syslog driver (a syslog line inside a syslog line): the server is the container's log tag, the time the outer one~~
+
 Ver. 2.7.0
 - ~~NEW: Exchange Online tenants: the message trace of any number of Microsoft 365 tenants (Microsoft Graph), each shown under its own name as the server - sender, recipients with their status, subject, Message-ID, size, client IP, and for failed, quarantined or spam-filtered recipients Exchange's processing events with the reason; tenants in `exchange-online/tenants.toml`, sign-in with a client secret or a certificate (PEM or PFX) per tenant; read every `EXCHANGE_ONLINE_INTERVAL` minutes with an overlap, within Microsoft's request limits; errors of one tenant never stop the mail log import or other tenants~~
 - ~~NEW: `IMPORT_EXCHANGE_ONLINE=false` turns the Exchange Online import off at once (kill switch); `enabled = false` per tenant~~

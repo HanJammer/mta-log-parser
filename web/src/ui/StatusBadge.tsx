@@ -1,4 +1,4 @@
-import { Ban, CircleCheck, CircleHelp, Clock3, Split, Undo2, type LucideIcon } from 'lucide-react';
+import { Ban, CircleCheck, CircleHelp, Clock3, ShieldAlert, Split, Undo2, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cx } from './primitives';
 
@@ -8,6 +8,7 @@ export const STATUS_ICONS: Record<string, LucideIcon> = {
   deferred: Clock3,
   bounced: Undo2,
   reject: Ban,
+  quarantined: ShieldAlert,
   multiple: Split,
   unknown: CircleHelp,
 };

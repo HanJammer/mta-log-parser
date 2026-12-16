@@ -284,7 +284,7 @@ export async function handle(method: string, path: string, query: Query | undefi
       for (const e of filtered) {
         const h = hosts.get(e.host ?? '') ?? { count: 0, sent: 0, deferred: 0, bounced: 0, reject: 0 };
         h.count += 1;
-        const c = e.status?.code ?? '';
+        const c = e.status?.code === 'quarantined' ? 'reject' : e.status?.code ?? '';
         if ((MAIN as readonly string[]).includes(c)) h[c] += 1;
         hosts.set(e.host ?? '', h);
       }
@@ -297,7 +297,7 @@ export async function handle(method: string, path: string, query: Query | undefi
         const t = new Date(e.timestamp ?? 0).getTime();
         const k = Math.floor(t / bucketMs) * bucketMs;
         const v = buckets.get(k) ?? { sent: 0, deferred: 0, bounced: 0, reject: 0, other: 0 };
-        const c = e.status?.code ?? '';
+        const c = e.status?.code === 'quarantined' ? 'reject' : e.status?.code ?? '';
         if ((MAIN as readonly string[]).includes(c)) v[c] += 1;
         else v.other += 1;
         buckets.set(k, v);

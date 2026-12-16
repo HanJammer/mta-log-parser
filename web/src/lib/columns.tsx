@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
 import type { TFunction } from 'i18next';
 import { Lock, LockOpen } from 'lucide-react';
-import type { Email, Relay } from '../api/types';
-import { StatusBadge, statusKey } from '../ui/StatusBadge';
+import type { Email, Recipient, Relay } from '../api/types';
+import { StatusBadge, StatusIcon, statusKey } from '../ui/StatusBadge';
 import type { Op, TextField } from './filters';
 import {
   clientKey,
@@ -101,6 +101,29 @@ function Multi<T>({ ctx, items, render, title }: { ctx: CellCtx; items: T[]; ren
   );
 }
 
+/** Worst first, like the message status (bounced > reject = quarantined > deferred > unknown > sent). */
+const RCPT_RANK: Record<string, number> = { bounced: 5, reject: 4, quarantined: 4, deferred: 3, unknown: 2, sent: 1 };
+
+/**
+ * Recipients whose deliveries ended differently (one of 22 still unknown, one quarantined): each gets its status icon
+ * and the worst ones come first, so the cell shows which recipient makes the status of the message.
+ */
+function withStatuses(rs: Recipient[]): { list: Recipient[]; mixed: boolean } {
+  const codes = new Set(rs.map((r) => (r.status?.code ? statusKey(r.status.code) : '')));
+  if (rs.length < 2 || codes.has('') || codes.size < 2) return { list: rs, mixed: false };
+  const rank = (r: Recipient) => RCPT_RANK[statusKey(r.status?.code)] ?? 2;
+  return { list: [...rs].sort((a, b) => rank(b) - rank(a)), mixed: true };
+}
+
+function RcptStatus({ r, ctx }: { r: Recipient; ctx: CellCtx }) {
+  const k = statusKey(r.status?.code);
+  return (
+    <span className="rcpt-st" title={`${ctx.t(`status.${k}`)}${r.status?.message ? `\n${r.status.message}` : ''}`}>
+      <StatusIcon code={k} size={12} />
+    </span>
+  );
+}
+
 function RelayText({ r }: { r: Relay }) {
   const port = r.port !== undefined && r.port !== null && r.port !== '' ? `:${r.port}` : '';
   return (
@@ -165,10 +188,23 @@ export const COLUMNS: ColumnDef[] = [
     sort: 'mail_to',
     filter: 'mail_to',
     render: (e, c) => {
-      const rs = recipientsOf(e);
+      const { list: rs, mixed } = withStatuses(recipientsOf(e));
       if (!rs.length) return null;
       if (rs.length > 1) {
-        return <Multi ctx={c} items={rs} render={(r) => <V ctx={c} field="mail_to" value={r.to} />} title={rs.map((r) => r.to).join('\n')} />;
+        const title = mixed ? rs.map((r) => `${r.to} - ${c.t(`status.${statusKey(r.status?.code)}`)}`).join('\n') : rs.map((r) => r.to).join('\n');
+        return (
+          <Multi
+            ctx={c}
+            items={rs}
+            render={(r) => (
+              <>
+                {mixed && <RcptStatus r={r} ctx={c} />}
+                <V ctx={c} field="mail_to" value={r.to} />
+              </>
+            )}
+            title={title}
+          />
+        );
       }
       return (
         <span className="cell-split">

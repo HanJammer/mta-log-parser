@@ -15,6 +15,8 @@ from mlp.queries import FilterError, Filters, _arr, _hostip, _s, apply_filters, 
 
 TOP_N = 10
 STATUS_COLUMNS = ('sent', 'deferred', 'bounced', 'reject')
+COLUMN_OF = {'quarantined': 'reject'}
+"""Statuses counted in the column of another one (an Exchange Online quarantine is a kind of rejection)"""
 #: Query parameters consumed by the stats modes themselves (not filters).
 STATS_PARAMS = frozenset({
     'statuses', 'top_senders', 'top_recipients', 'top_relays', 'by_host', 'timeline', 'bucket', 'tz', 'limit',
@@ -136,6 +138,7 @@ async def by_host(table, conn, flt: Filters, indexes, args) -> list:
         host, code = x['group']
         h = hosts[host]
         h['count'] += x['reduction']
+        code = COLUMN_OF.get(code, code)
         if code in STATUS_COLUMNS:
             h[code] += x['reduction']
     out = [{'host': k, **v} for k, v in hosts.items()]
@@ -176,5 +179,6 @@ async def timeline(table, conn, flt: Filters, indexes, args) -> list:
         *parts, code = x['group']
         t = datetime(*parts, tzinfo=tzinfo) if bucket == 'hour' else datetime(*parts[:3], tzinfo=tzinfo)
         b = buckets[t]
+        code = COLUMN_OF.get(code, code)
         b[code if code in STATUS_COLUMNS else 'other'] += x['reduction']
     return [{'t': t.isoformat(), **v} for t, v in sorted(buckets.items())]

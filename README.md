@@ -191,6 +191,11 @@ Docker notes:
 - **One file per server**, e.g. collected into `/var/log/mail/<server>/mail.log`:
   `MAIL_LOG_PATH=/var/log/mail` and `MAIL_LOG_FILENAME=*/mail.log`.
 - **Logs without a syslog header** (e.g. exim `mainlog`): set `MAIL_HOST_NAME` to the server's name.
+- **Postfix in a container** logging to its stdout, forwarded by Docker's `syslog` log driver (2.7.1): the line
+  carries a second syslog header (`<time> <docker host> <tag>[pid]: Nov  3 08:12:05 <hostname> postfix/smtpd[41]: ...`).
+  MLP reads the inner one; the server is the container's log tag (without a trailing 12-digit container id, so a
+  recreated container stays the same server) - the hostname inside containers is often the same generic one - and the
+  time is the outer one (it has a time zone and a year).
 - **An archive copy on every message** (`always_bcc`, LMTP to an archive mailbox): list the address in
   `HIDDEN_RECIPIENTS`. The setting is applied when messages are imported, so messages already stored change only if
   their lines are imported again.
@@ -228,7 +233,8 @@ to the mail logs. The server column shows the tenant's name. Message content is 
 stored.
 
 What an entry shows: sender, recipients with their status (Delivered and Expanded -> sent, Failed -> bounced, Pending
--> deferred, Quarantined and FilteredAsSpam -> reject, others -> unknown, the Exchange status named in the message),
+-> deferred, Quarantined -> quarantined, FilteredAsSpam -> reject, others -> unknown, the Exchange status named in the
+message),
 subject, Message-ID, size, the sending IP (client) and the receiving IP of outgoing mail (relay), service
 `exchange-online`. The log lines show the trace records and, for failed, quarantined or spam-filtered recipients
 (`details` per tenant: `failed`, `all`, `none`), Exchange's processing events with the reason, which also becomes the
@@ -263,13 +269,17 @@ prints a few records of the last hour (with the reason and a hint if something i
   tenants file stays. Entries already imported stay too (housekeeping removes them with age).
 - The first read of a tenant goes back `EXCHANGE_ONLINE_INITIAL_DAYS` (default 1, at most 90 - the trace keeps 90
   days). Then each read starts `EXCHANGE_ONLINE_OVERLAP_MINUTES` (default 60) before the end of the previous one,
-  because records arrive late and statuses change; messages still pending are read again for up to two days.
-  Unchanged messages are not saved again.
+  because records arrive late and statuses change. Messages that are not final yet (Pending, GettingStatus, details
+  still to read) are read again in narrow windows around their time every `EXCHANGE_ONLINE_REVISIT_MINUTES` (default
+  30, at most `EXCHANGE_ONLINE_MAX_REVISITS` windows per run, default 20) for up to two days - not the whole day again.
+  Unchanged messages are not saved again. An occasional 401 or 500 from Microsoft is tried once more.
 - Microsoft allows 100 requests per 5 minutes per tenant: details are read for at most `EXCHANGE_ONLINE_MAX_DETAILS`
   recipients per tenant and run (the rest in the next runs), and a run stops after `EXCHANGE_ONLINE_RUN_SECONDS`
   (default 120) and continues later. Errors (sign-in, permission, throttling) are logged for that tenant only and never
   stop the mail log import or other tenants.
-- The trace has one record per recipient; records with the same trace id are one entry. The same mail sent through a
+- The trace has one record per recipient, and an incoming message has a trace id per recipient (or group of them):
+  records with the same Message-ID and sender are one entry (2.7.1; 2.7.0 made one entry per trace id - its entries
+  are replaced on the first run of 2.7.1). The same mail sent through a
   Postfix relay or email-oauth2-proxy and seen in a tenant is listed once per source: the message details show the
   others under **Related messages** (same Message-ID).
 - Only the global Microsoft 365 cloud (graph.microsoft.com).

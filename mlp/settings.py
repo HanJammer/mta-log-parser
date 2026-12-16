@@ -136,6 +136,11 @@ exchange_online_max_details = env_int('EXCHANGE_ONLINE_MAX_DETAILS', 20)
 """Detail requests (processing events of one recipient) per tenant and run"""
 exchange_online_run_seconds = env_int('EXCHANGE_ONLINE_RUN_SECONDS', 120)
 """Time limit of one run for all tenants; the rest is read in the next run"""
+exchange_online_revisit_minutes = env_int('EXCHANGE_ONLINE_REVISIT_MINUTES', 30)
+"""Messages that are not final yet (pending, getting status, details missing) and older than the regular read are read
+again at most this often, for two days"""
+exchange_online_max_revisits = env_int('EXCHANGE_ONLINE_MAX_REVISITS', 20)
+"""Narrow windows read again per tenant and run for such messages"""
 
 resolve_client_names = env_bool('RESOLVE_CLIENT_NAMES', False)
 """Look up PTR names of clients logged as ``unknown`` (in ``RESOLVE_NETWORKS``) when importing; see :mod:`mlp.rdns`"""

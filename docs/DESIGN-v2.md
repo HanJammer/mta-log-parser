@@ -35,7 +35,7 @@ Existing fields stay (old UI-independent consumers and stats code rely on them).
 | `mail_to_alias` | dict | legacy |
 | `recipients` | list | **new**. One entry per recipient, latest delivery attempt wins: `{to, orig_to, status: {code, message}, relay: {host, ip, port}, dsn, delay, delays, timestamp, hidden}`. `hidden: true` marks recipients matching `HIDDEN_RECIPIENTS` (addresses or shell patterns, e.g. an `always_bcc` archive copy): they are left out of `mail_to`, `multiple`, `status` and `relay` unless the message has no other recipient; a failed hidden delivery is appended to `status.message` as `[hidden recipient <addr>: <code>]`. |
 | `subject`, `size` (KiB), `message_id` | | `subject` from a `header_checks` WARN line, RFC 2047 decoded. Postfix logs a folded header's line break as `?` (`"\n "` → `? `, `"\n\t"` → `??`) and cuts the header after ~200 characters: the `?` right after an encoded word is dropped, a cut-off encoded word is decoded as far as it is complete and `…` is appended (2.3). |
-| `status` | `{code, message}` | code ∈ `sent, reject, deferred, bounced, multiple, unknown`. **Changed**: when `recipients` exist the code is the *worst* recipient delivery (bounced > reject > deferred > sent) and the message starts with `N recipients: …`; `multiple` only appears on legacy documents or with `LEGACY_MULTIPLE_STATUS=true`. |
+| `status` | `{code, message}` | code ∈ `sent, reject, quarantined, deferred, bounced, multiple, unknown` (`quarantined` since 2.7.1, Exchange Online only). **Changed**: when `recipients` exist the code is the *worst* recipient delivery (bounced > reject = quarantined > deferred > unknown > sent) and the message starts with `N recipients: …` (also for `unknown` since 2.7.1); `multiple` only appears on legacy documents or with `LEGACY_MULTIPLE_STATUS=true`. |
 | `multiple` | bool | **new**. More than one distinct recipient. |
 | `relay` | `{host, ip, port}` | relay of the representative delivery: the worst one if a delivery failed, else the last *network* delivery (LMTP/local hand-offs such as an archive copy are skipped when a network relay exists). For postfix also `relay=none` → `{host: "none"}`. |
 | `client` | `{host, ip, name}` | connecting client (`client=unknown[192.0.2.150]`). `host` stays as logged. `name` (2.4, `RESOLVE_CLIENT_NAMES=true`): PTR name looked up by the importer for a client logged as `unknown` whose address is in `RESOLVE_NETWORKS`; not forward-confirmed, shown marked as looked up; the `client` filter matches it. Cache table `dns_cache` `{id: ip, name, checked, answered}`: names kept `DNS_CACHE_HOURS`, failures an hour; per import at most `DNS_MAX_LOOKUPS` lookups within `DNS_LOOKUP_BUDGET` seconds (`DNS_TIMEOUT` each, resolver `DNS_SERVERS`). |
@@ -56,6 +56,10 @@ brackets, email-oauth2-proxy and Exchange Online with them), used by the related
   Each matching file is parsed; host comes from each line, so a central syslog with many servers works.
 - Lines of other programs that carry a postfix queue id and are useful (`opendkim`) are accepted for
   postfix; everything else keeps being skipped.
+- Nested syslog (2.7.1): a mail server in a container logging to stdout through Docker's `syslog` driver writes
+  `<time> <docker host> <tag>[pid]: Mon DD HH:MM:SS <hostname> <program>[pid]: <message>`. When the message of a line
+  is itself a BSD syslog line, host = the outer program (the container's log tag, a trailing `-<12 hex>` container id
+  stripped), program, pid and message = the inner ones, time = the outer one.
 - Fast timestamp path: RFC 3339 (`2026-10-26T06:28:47.155158+00:00`) and BSD syslog
   (`Oct 26 06:28:47`) are parsed with a regex/`fromisoformat`; `datefinder` is only the fallback.
 - Saving: batched `insert(..., conflict="update")` in chunks instead of get + update per message. Since 2.5.1 a
@@ -160,19 +164,30 @@ was retired in April 2026), stored as `sent_mail` documents next to the mail log
 - Reading: `GET /v1.0/admin/exchange/tracing/messageTraces?$filter=receivedDateTime ge <start> and receivedDateTime le
   <end>&$top=5000`, following `@odata.nextLink` as given; windows of at most 10 days, never older than 90 days. Each
   run (at most every `EXCHANGE_ONLINE_INTERVAL` minutes, default 5) reads from the end of the last window minus
-  `EXCHANGE_ONLINE_OVERLAP_MINUTES` (default 60, statuses change and records arrive late), or from the oldest message
-  still pending (at most 2 days back); the first run reads `EXCHANGE_ONLINE_INITIAL_DAYS` (default 1, max 90). A window
-  is saved only when read to its end; the position advances only after a clean save. Per run at most
-  `EXCHANGE_ONLINE_RUN_SECONDS` (default 120) for all tenants. Throttling (429), errors and a missing permission stop
-  that tenant for this run only and never the mail log import. State: `instance/exchange_online_state.json`
-  (positions, a hash per recent trace to skip unchanged ones, failure reasons; no tokens or secrets).
-- Documents: one per trace record `id` (records of several recipients with the same `id` are one document): `id`
-  `"<tenant name>:<trace id>"`, `host` = tenant name, `queue_id` = trace id, `service` `exchange-online`, `timestamp` =
-  earliest `receivedDateTime`, `mail_from` = `senderAddress`, `subject`, `message_id`, `size` (KiB), `client` = `{host:
-  "unknown", ip: fromIP}`, `recipients` (`relay.ip` = `toIP`), aggregated like Postfix (worst recipient, hidden
-  recipients, `IGNORE_DOMAINS`). Status: `delivered`, `expanded` -> `sent`; `failed` -> `bounced`; `pending` ->
-  `deferred`; `quarantined`, `filteredAsSpam` -> `reject`; `gettingStatus`, `recalled`, other -> `unknown`; the
-  message names the Exchange status. `lines`: one line per record, plus the events of
+  `EXCHANGE_ONLINE_OVERLAP_MINUTES` (default 60, statuses change and records arrive late); the first run reads
+  `EXCHANGE_ONLINE_INITIAL_DAYS` (default 1, max 90). Messages not final yet (`pending`, `gettingStatus`, a status MLP
+  does not know, details still missing) that the regular read has left behind are read again in narrow windows (1 min
+  before to 10 min after their time, merged) at most every `EXCHANGE_ONLINE_REVISIT_MINUTES` (default 30), at most
+  `EXCHANGE_ONLINE_MAX_REVISITS` (default 20) windows per run, for 2 days (2.7.1; 2.7.0 moved the start of every read
+  back to the oldest such message and so read the whole day again and again). A window is saved only when read to its
+  end; the position advances only after a clean save. Per run at most `EXCHANGE_ONLINE_RUN_SECONDS` (default 120) for
+  all tenants. Answers 401 (Microsoft sends an occasional one with an empty body; a new token is taken), 500, 502, 503
+  and 504 are tried once more after 2 s. Throttling (429), errors and a missing permission stop that tenant for this
+  run only and never the mail log import. State: `instance/exchange_online_state.json` (`version`, positions, per
+  message of the last 3 days its trace records (trace id, recipient, status, time, toIP), the events read and a hash
+  to skip unchanged ones; no tokens, secrets or subjects).
+- Documents (2.7.1): one per message and tenant - the trace records with the same Message-ID (compared like the
+  `message_key` index) and sender, whatever their trace `id` (Exchange gives the copies of an incoming message for
+  different recipients different ids, and one id may cover several recipients); records without a Message-ID are
+  grouped by trace `id`. Each document is built from all records known for the message, also when they come in
+  different runs. `id` `"<tenant name>:<queue id>"`, `queue_id` = the first 20 hex digits of the SHA-256 of the group
+  key (stable), `host` = tenant name, `service` `exchange-online`, `timestamp` = earliest `receivedDateTime`,
+  `mail_from` = `senderAddress`, `subject`, `message_id`, `size` (KiB), `client` = `{host: "unknown", ip: fromIP}`,
+  `recipients` (`relay.ip` = `toIP`, `trace_id`), aggregated like Postfix (worst recipient, hidden recipients,
+  `IGNORE_DOMAINS`). Status: `delivered`, `expanded` -> `sent`; `failed` -> `bounced`; `pending` -> `deferred`;
+  `quarantined` -> `quarantined` (2.7.1; `reject` before); `filteredAsSpam` -> `reject`; `gettingStatus`,
+  `recalled`, other -> `unknown`; the message names the Exchange status. The first run of 2.7.1 deletes the documents
+  of 2.7.0 (one per trace id) of each tenant and reads their time range again. `lines`: one line per record, plus the events of
   `getDetailsByRecipient(recipientAddress='...')` (`event (action): description`) for the recipients chosen by
   `details` (`failed`: failed, quarantined, filtered as spam), at most `EXCHANGE_ONLINE_MAX_DETAILS` (default 20)
   calls per tenant and run; the description of the last failing event becomes the recipient's status message (and
@@ -242,8 +257,8 @@ GET `/api/facets` — values for filter pickers: `{hosts: ["mx08", …], statuse
 - GET `/api/stats?top_senders=1&…filters` → `[{mail_from, count}]` (top 10)
 - GET `/api/stats?top_recipients=1&…filters` → `[{mail_to, count}]`
 - **new** GET `/api/stats?top_relays=1&…filters` → `[{relay, count}]`
-- **new** GET `/api/stats?by_host=1&…filters` → `[{host, count, sent, deferred, bounced, reject}]`
-- **new** GET `/api/stats?timeline=1&bucket=hour|day&…filters` → `[{t, sent, deferred, bounced, reject, other}]`
+- **new** GET `/api/stats?by_host=1&…filters` → `[{host, count, sent, deferred, bounced, reject}]` (`reject` counts `quarantined` too)
+- **new** GET `/api/stats?timeline=1&bucket=hour|day&…filters` → `[{t, sent, deferred, bounced, reject, other}]` (`reject` counts `quarantined` too)
 
 GET `/api/process_check` → `{processing: bool}` (unchanged, no login needed).
 

@@ -682,6 +682,10 @@ body.is-resizing {
   --st-bg: var(--st-reject-bg);
   --st-mark: var(--st-reject-mark);
 }
+.row-quarantined {
+  --st-bg: var(--st-reject-bg);
+  --st-mark: var(--st-reject-mark);
+}
 .row-multiple {
   --st-bg: var(--st-multiple-bg);
   --st-mark: var(--st-multiple-mark);
@@ -1733,5 +1737,13 @@ body.is-resizing {
 }
 .cell-split > .more {
   flex: none;
+}
+/* per-recipient status in the recipient cell, only when the recipients of a message ended differently */
+.rcpt-st {
+  display: inline-flex;
+  flex: none;
+  margin-right: 5px;
+  vertical-align: -2px;
+  cursor: help;
 }
 

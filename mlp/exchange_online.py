@@ -27,6 +27,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable, Dict, Iterable, List, NamedTuple, Optional, Tuple
 
 from mlp import settings
+from mlp.core import message_key
 from mlp.objects import PostfixLog, PostfixMessage
 
 log = logging.getLogger(__name__)
@@ -45,7 +46,13 @@ MAX_WINDOW = timedelta(days=10)
 RETENTION = timedelta(days=90)
 """How far back the API answers (a little less, so that a window never starts before it)"""
 PENDING_LOOKBACK = timedelta(days=2)
-"""Messages still pending are read again for at most this long"""
+"""Messages not final yet are read again for at most this long"""
+REVISIT_BEFORE = timedelta(minutes=1)
+REVISIT_AFTER = timedelta(minutes=10)
+"""A message not final yet is read again in a narrow window around its time (its other recipients may come later)"""
+RETRY_STATUSES = (401, 500, 502, 503, 504)
+"""Answers that are worth one more try (Microsoft gives an occasional 401 with an empty body and 500 "Query failed")"""
+RETRY_PAUSE = 2.0
 END_MARGIN = timedelta(minutes=2)
 """The end of a window must not be later than Microsoft's clock: stay a little behind ours"""
 PAGE_SIZE = 5000
@@ -64,7 +71,7 @@ STATUS_MAP = {
     'expanded': ('sent', 'Expanded (distribution group)'),
     'failed': ('bounced', 'Failed'),
     'pending': ('deferred', 'Pending'),
-    'quarantined': ('reject', 'Quarantined'),
+    'quarantined': ('quarantined', 'Quarantined'),
     'filteredasspam': ('reject', 'Filtered as spam'),
     'gettingstatus': ('unknown', 'Getting status'),
     'recalled': ('unknown', 'Recalled'),
@@ -286,10 +293,12 @@ class Credential:
 class GraphClient:
     """Token and message trace requests of one tenant."""
 
-    def __init__(self, tenant: Tenant, transport: Transport = http_request, clock: Callable[[], float] = time.time):
+    def __init__(self, tenant: Tenant, transport: Transport = http_request, clock: Callable[[], float] = time.time,
+                 sleep: Callable[[float], None] = time.sleep):
         self.tenant = tenant
         self.transport = transport
         self.clock = clock
+        self.sleep = sleep
         self.requests = 0
         self._token: Optional[str] = None
         self._token_until = 0.0
@@ -325,6 +334,15 @@ class GraphClient:
         resp = self.transport('GET', url, None, {'Authorization': f'Bearer {self.token()}',
                                                  'Accept': 'application/json'})
         self.requests += 1
+        if resp.status in RETRY_STATUSES:
+            # a passing error of the service: once more, with a new token after a 401
+            log.debug('Exchange Online "%s": HTTP %s, trying again', self.tenant.name, resp.status)
+            if resp.status == 401:
+                self._token = None
+            self.sleep(RETRY_PAUSE)
+            resp = self.transport('GET', url, None, {'Authorization': f'Bearer {self.token()}',
+                                                     'Accept': 'application/json'})
+            self.requests += 1
         if resp.status == 429:
             raise Throttled('too many requests (HTTP 429): Microsoft allows 100 per 5 minutes per tenant', 429)
         if resp.status != 200:
@@ -388,15 +406,9 @@ def map_status(status: str) -> Tuple[str, str]:
     return code, (text or f'Status {status}' if status else 'No status') + ' (Exchange Online message trace)'
 
 
-def wants_details(tenant: Tenant, rows: Iterable[dict]) -> List[str]:
-    """Recipients of a trace whose processing events are read (``details`` of the tenant)."""
-    statuses = DETAIL_STATUSES[tenant.details]
-    out = []
-    for r in rows:
-        to = str(r.get('recipientAddress') or '')
-        if to and to not in out and (statuses is None or _status(r) in statuses):
-            out.append(to)
-    return out
+def is_final(status: str) -> bool:
+    """A status that does not change any more (pending, getting status and statuses MLP does not know may)."""
+    return status.lower() in STATUS_MAP and status.lower() not in NOT_FINAL
 
 
 def failure_reason(events: List[dict]) -> str:
@@ -408,78 +420,115 @@ def failure_reason(events: List[dict]) -> str:
     return ''
 
 
-def build_message(tenant: Tenant, trace_id: str, rows: List[dict],
-                  events: Optional[Dict[str, List[dict]]] = None,
-                  reasons: Optional[Dict[str, str]] = None) -> Optional[PostfixMessage]:
-    """The message of one trace (its records, one per recipient), with the processing events read for it."""
-    times = [t for t in (_parse_time(r.get('receivedDateTime')) for r in rows) if t]
+def group_key(row: dict) -> str:
+    """The message a trace record belongs to: its Message-ID and sender (Exchange gives the copies of an incoming
+    message for different recipients different trace ids), else its trace id."""
+    mid = message_key(str(row.get('messageId') or ''))
+    if mid:
+        return f"m:{mid}|{str(row.get('senderAddress') or '').strip().lower()}"
+    return f"t:{str(row.get('id') or '').strip()}"
+
+
+def group_rows(rows: Iterable[dict]) -> Dict[str, List[dict]]:
+    """Trace records by message (:func:`group_key`); records without a trace id or a time are left out."""
+    out: Dict[str, List[dict]] = {}
+    for r in rows:
+        if str(r.get('id') or '').strip() and _parse_time(r.get('receivedDateTime')):
+            out.setdefault(group_key(r), []).append(r)
+    return out
+
+
+def queue_id_of(key: str) -> str:
+    """A stable queue id for a message (the same in every run, whichever of its trace ids is seen first)."""
+    return hashlib.sha256(key.encode('utf-8')).hexdigest()[:20].upper()
+
+
+def compact(row: dict) -> dict:
+    """What the state keeps of a record to rebuild a message whose records come in different runs."""
+    return {'id': str(row.get('id') or ''), 'to': str(row.get('recipientAddress') or ''),
+            'st': str(row.get('status') or ''), 'at': str(row.get('receivedDateTime') or ''),
+            'ip': str(row.get('toIP') or '')}
+
+
+def merge_records(known: List[dict], rows: List[dict]) -> List[dict]:
+    """The records of a message: the ones remembered, updated by the ones read now (one per trace id and recipient)."""
+    out = {(r['id'], r['to'].lower()): r for r in known}
+    for row in rows:
+        c = compact(row)
+        out[(c['id'], c['to'].lower())] = c
+    return sorted(out.values(), key=lambda r: (r['at'], r['to'].lower(), r['id']))
+
+
+def records_hash(records: List[dict], events: Dict[str, list]) -> str:
+    """Digest of what a document is made of."""
+    data = json.dumps([records, sorted(events)], sort_keys=True, default=str)
+    return hashlib.sha256(data.encode('utf-8')).hexdigest()[:16]
+
+
+def wants_details(tenant: Tenant, records: List[dict], events: Dict[str, list]) -> List[dict]:
+    """Records whose processing events are still to be read (``details`` of the tenant)."""
+    statuses = DETAIL_STATUSES[tenant.details]
+    return [r for r in records if r['to'] and r['id'] and f"{r['id']}|{r['to'].lower()}" not in events
+            and (statuses is None or r['st'].lower() in statuses)]
+
+
+def build_message(tenant: Tenant, key: str, head: dict, records: List[dict],
+                  events: Optional[Dict[str, List[dict]]] = None) -> Optional[PostfixMessage]:
+    """The message ``key``: its fields from ``head`` (a record of it read now), a recipient per record, the records
+    and the processing events read for it as log lines."""
+    times = [t for t in (_parse_time(r['at']) for r in records) if t]
     if not times:
         return None
     first = min(times)
-    msg = PostfixMessage(timestamp=first, queue_id=trace_id, host=tenant.name)
+    qid = queue_id_of(key)
+    msg = PostfixMessage(timestamp=first, queue_id=qid, host=tenant.name)
+    events = events or {}
+    size = head.get('size')
     lines = []
-    for r in rows:
-        t = _parse_time(r.get('receivedDateTime')) or first
-        lines.append((t, f"{r.get('status') or 'no status'}: {r.get('senderAddress') or '<>'} -> "
-                         f"{r.get('recipientAddress') or '?'} (from {r.get('fromIP') or '-'}, to {r.get('toIP') or '-'}, "
-                         f"{r.get('size') if r.get('size') is not None else '?'} bytes)"))
-    for to, evs in (events or {}).items():
+    for r in records:
+        t = _parse_time(r['at']) or first
+        lines.append((t, f"{r['st'] or 'no status'}: {head.get('senderAddress') or '<>'} -> {r['to'] or '?'} "
+                         f"(trace id {r['id']}, from {head.get('fromIP') or '-'}, to {r['ip'] or '-'}, "
+                         f"{size if size is not None else '?'} bytes)"))
+    for k, evs in events.items():
+        to = k.split('|', 1)[-1]
         for e in evs:
             t = _parse_time(e.get('dateTime')) or first
             action = f" ({e.get('action')})" if e.get('action') else ''
             lines.append((t, _clip(f"{to}: {e.get('event') or 'event'}{action}: {e.get('description') or ''}")))
     lines.sort(key=lambda x: x[0])
-    msg.lines = [PostfixLog(timestamp=t, queue_id=trace_id, message=m) for t, m in lines]
-    head = rows[0]
-    size = next((r.get('size') for r in rows if isinstance(r.get('size'), (int, float))), None)
+    msg.lines = [PostfixLog(timestamp=t, queue_id=qid, message=m) for t, m in lines]
     fields = dict(
         mail_from=str(head.get('senderAddress') or ''), subject=str(head.get('subject') or ''),
         message_id=str(head.get('messageId') or ''), service=SERVICE,
         client=dict(host='unknown', ip=str(head.get('fromIP') or '')),
     )
-    if size is not None:
+    if isinstance(size, (int, float)):
         fields['size'] = round(size / 1024, 2)
     msg.merge(fields)
-    for r in rows:
-        to = str(r.get('recipientAddress') or '')
-        if not to:
+    for r in records:
+        if not r['to']:
             continue
-        code, text = map_status(_status(r) or str(r.get('status') or ''))
-        reason = (reasons or {}).get(to, '')
+        code, text = map_status(r['st'])
+        reason = failure_reason(events.get(f"{r['id']}|{r['to'].lower()}") or [])
         if reason:
             text = f'{text}: {reason}'
         dsn = _DSN.search(reason) if reason else None
         msg.add_recipient(dict(
-            to=to, orig_to='', status=dict(code=code, message=text),
-            relay=dict(host='', ip=str(r.get('toIP') or ''), port=''), dsn=dsn.group(1) if dsn else '',
-            delay=None, delays='', timestamp=_parse_time(r.get('receivedDateTime')) or first,
+            to=r['to'], orig_to='', status=dict(code=code, message=text),
+            relay=dict(host='', ip=r['ip'], port=''), dsn=dsn.group(1) if dsn else '',
+            delay=None, delays='', timestamp=_parse_time(r['at']) or first, trace_id=r['id'],
         ))
     return msg
-
-
-def group_rows(rows: Iterable[dict]) -> Dict[str, List[dict]]:
-    """Trace records by their id (one id per message; the records are its recipients)."""
-    out: Dict[str, List[dict]] = {}
-    for r in rows:
-        tid = str(r.get('id') or '').strip()
-        if tid:
-            out.setdefault(tid, []).append(r)
-    return out
-
-
-HASHED_FIELDS = ('id', 'messageId', 'receivedDateTime', 'senderAddress', 'recipientAddress', 'subject', 'size',
-                 'fromIP', 'toIP', 'status')
-
-
-def rows_hash(rows: List[dict]) -> str:
-    """Digest of what a document is made of (other fields may change without the message changing)."""
-    data = sorted(json.dumps([r.get(k) for k in HASHED_FIELDS], default=str) for r in rows)
-    return hashlib.sha256('\n'.join(data).encode('utf-8')).hexdigest()[:16]
 
 
 # ----------------------------------------------------------------------------------------------------------------------
 # State and the import run
 # ----------------------------------------------------------------------------------------------------------------------
+
+STATE_VERSION = 2
+"""2 (2.7.1): one document per message instead of one per trace id"""
+
 
 def state_path() -> str:
     return settings.exchange_online_state or os.path.join(settings.instance_path, 'exchange_online_state.json')
@@ -505,26 +554,54 @@ def save_state(path: str, state: dict):
     os.replace(tmp, path)
 
 
-def windows(st: dict, now: datetime, overlap: timedelta, initial: timedelta) -> List[Tuple[datetime, datetime]]:
-    """The windows to read for a tenant with state ``st``: [start, end] pieces of at most 10 days."""
-    end = now - END_MARGIN
-    oldest = now - RETENTION + timedelta(hours=1)
-    last = _parse_time(st.get('last_end'))
-    if last is None:
-        start = end - initial
-    else:
-        start = min(last, end) - overlap
-        pending = [_parse_time(v.get('t')) for v in (st.get('traces') or {}).values() if v.get('p')]
-        pending = [t for t in pending if t and t >= end - PENDING_LOOKBACK]
-        if pending:
-            start = min(start, min(pending))
-    start = max(start, oldest)
+def _pieces(start: datetime, end: datetime) -> List[Tuple[datetime, datetime]]:
     out = []
     while start < end:
         piece = min(start + MAX_WINDOW, end)
         out.append((start, piece))
         start = piece
     return out
+
+
+def windows(st: dict, now: datetime, overlap: timedelta, initial: timedelta) -> List[Tuple[datetime, datetime]]:
+    """The windows of the regular read: from the end of the previous one minus ``overlap`` (or ``initial`` back, or
+    from ``resume_from``) to now, in pieces of at most 10 days."""
+    end = now - END_MARGIN
+    oldest = now - RETENTION + timedelta(hours=1)
+    last = _parse_time(st.get('last_end'))
+    if last is not None:
+        start = min(last, end) - overlap
+    else:
+        start = _parse_time(st.get('resume_from')) or end - initial
+    return _pieces(max(start, oldest), end)
+
+
+def revisit_windows(st: dict, now: datetime, regular_start: datetime, every: timedelta,
+                    limit: int) -> Tuple[List[Tuple[datetime, datetime]], List[str]]:
+    """Narrow windows around messages not final yet (pending, getting status, unknown status, details missing) that
+    the regular read no longer covers, each at most every ``every``, for two days at most; and their keys."""
+    due = []
+    for key, m in (st.get('msgs') or {}).items():
+        t = _parse_time(m.get('t'))
+        checked = _parse_time(m.get('r'))
+        if not m.get('p') or t is None or t >= regular_start or t < now - PENDING_LOOKBACK:
+            continue
+        if checked is not None and now - checked < every:
+            continue
+        due.append((t, key))
+    due.sort()
+    out: List[List[datetime]] = []
+    keys = []
+    for t, key in due:
+        start, end = t - REVISIT_BEFORE, min(t + REVISIT_AFTER, regular_start)
+        if out and start <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], end)
+        elif len(out) >= limit:
+            break
+        else:
+            out.append([start, end])
+        keys.append(key)
+    return [(a, b) for a, b in out], keys
 
 
 @dataclass
@@ -535,54 +612,51 @@ class TenantResult:
     unchanged: int = 0
     details: int = 0
     details_skipped: int = 0
+    revisited: int = 0
     error: str = ''
     done: bool = False
 
 
 def process_window(client: GraphClient, st: dict, rows: List[dict], budget: List[int],
                    result: TenantResult) -> Tuple[List[PostfixMessage], Dict[str, dict]]:
-    """Messages to save for the records of one window, and the trace entries to remember once they are saved."""
+    """Messages to save for the records of one window, and their state entries to remember once they are saved."""
     tenant = client.tenant
-    traces = st.get('traces') or {}
+    msgs = st.get('msgs') or {}
     messages, remember = [], {}
-    for tid, trows in group_rows(rows).items():
-        h = rows_hash(trows)
-        prev = traces.get(tid) or {}
-        wanted = wants_details(tenant, trows)[:max(1, settings.exchange_online_max_details)]
-        if prev.get('h') == h and (prev.get('d') or not wanted):
+    for key, grows in group_rows(rows).items():
+        prev = msgs.get(key) or {}
+        records = merge_records(prev.get('rows') or [], grows)
+        events = dict(prev.get('ev') or {})
+        wanted = wants_details(tenant, records, events)
+        h = records_hash(records, events)
+        if prev.get('h') == h and not wanted:
             result.unchanged += 1
             continue
-        events, reasons, detailed = {}, {}, False
-        if wanted and budget[0] < len(wanted):
-            # no detail requests left in this run: a message already saved stays as it is (its event lines would be
-            # replaced by none), a new one is saved without them; both are read again in a later run
-            result.details_skipped += 1
-            if prev:
-                remember[tid] = dict(prev, p=True)
-                continue
-        elif wanted:
-            for to in wanted:
-                budget[0] -= 1
-                result.details += 1
-                try:
-                    evs = client.details(tid, to)
-                except Throttled:
-                    raise
-                except GraphError as e:
-                    # one recipient the API cannot answer for must not hold the tenant up: saved without its events
-                    log.warning('Exchange Online "%s": no details for one recipient of %s: %s', tenant.name, tid, e)
-                    evs = []
-                events[to] = evs
-                reason = failure_reason(evs)
-                if reason:
-                    reasons[to] = reason
-            detailed = True
-        msg = build_message(tenant, tid, trows, events, reasons)
+        for r in wanted:
+            if budget[0] < 1:
+                break
+            budget[0] -= 1
+            result.details += 1
+            try:
+                evs = client.details(r['id'], r['to'])
+            except Throttled:
+                raise
+            except GraphError as e:
+                # one recipient the API cannot answer for must not hold the tenant up: kept without its events
+                log.warning('Exchange Online "%s": no details for a recipient of trace %s: %s', tenant.name, r['id'], e)
+                evs = []
+            events[f"{r['id']}|{r['to'].lower()}"] = [
+                {k: e.get(k) for k in ('dateTime', 'event', 'action', 'description')} for e in evs]
+        head = max(grows, key=lambda r: str(r.get('receivedDateTime') or ''))
+        msg = build_message(tenant, key, head, records, events)
         if msg is None:
             continue
         messages.append(msg)
-        remember[tid] = {'t': _iso(msg.timestamp), 'h': h, 'd': detailed,
-                         'p': any(_status(r) in NOT_FINAL for r in trows) or bool(wanted and not detailed)}
+        missing = wants_details(tenant, records, events)
+        if missing:
+            result.details_skipped += 1
+        remember[key] = {'t': _iso(msg.timestamp), 'h': records_hash(records, events), 'rows': records, 'ev': events,
+                         'p': bool(missing) or not all(is_final(r['st']) for r in records)}
     return messages, remember
 
 
@@ -595,37 +669,56 @@ def documents(messages: List[PostfixMessage]) -> List[dict]:
 
 def _prune(st: dict, now: datetime):
     limit = now - TRACE_KEEP
-    st['traces'] = {k: v for k, v in (st.get('traces') or {}).items()
-                    if (_parse_time(v.get('t')) or limit) > limit}
+    st['msgs'] = {k: v for k, v in (st.get('msgs') or {}).items() if (_parse_time(v.get('t')) or limit) > limit}
 
 
 async def import_tenant(tenant: Tenant, st: dict, save, now: datetime, deadline: float,
-                        transport: Transport = http_request, clock: Callable[[], float] = time.time) -> TenantResult:
+                        transport: Transport = http_request, clock: Callable[[], float] = time.time,
+                        sleep: Callable[[float], None] = time.sleep) -> TenantResult:
     """Read, convert and save the new trace records of one tenant; ``st`` (its state) is updated after each save."""
     import asyncio
     result = TenantResult(tenant.name)
-    client = GraphClient(tenant, transport, clock)
+    client = GraphClient(tenant, transport, clock, sleep)
     budget = [max(0, settings.exchange_online_max_details)]
     overlap = timedelta(minutes=max(0, settings.exchange_online_overlap_minutes))
     initial = timedelta(days=min(90, max(0.01, settings.exchange_online_initial_days)))
-    try:
-        for start, end in windows(st, now, overlap, initial):
-            if clock() > deadline:
-                log.info('Exchange Online "%s": time is up for this run, continuing from %s next time',
-                         tenant.name, _iso(start))
-                return result
-            rows = await asyncio.to_thread(client.traces, start, end)
-            result.records += len(rows)
-            messages, remember = await asyncio.to_thread(process_window, client, st, rows, budget, result)
-            docs = documents(messages)
-            if docs:
-                totals = await save(docs)
-                if totals.get('errors'):
-                    result.error = f'{totals["errors"]} document(s) could not be saved'
-                    return result
-            result.documents += len(docs)
-            st.setdefault('traces', {}).update(remember)
+    every = timedelta(minutes=max(1, settings.exchange_online_revisit_minutes))
+
+    async def read(start, end, regular: bool) -> bool:
+        if clock() > deadline:
+            log.info('Exchange Online "%s": time is up for this run, continuing from %s next time',
+                     tenant.name, _iso(start))
+            return False
+        rows = await asyncio.to_thread(client.traces, start, end)
+        result.records += len(rows)
+        messages, remember = await asyncio.to_thread(process_window, client, st, rows, budget, result)
+        docs = documents(messages)
+        if docs:
+            totals = await save(docs)
+            if totals.get('errors'):
+                result.error = f'{totals["errors"]} document(s) could not be saved'
+                return False
+        result.documents += len(docs)
+        st.setdefault('msgs', {}).update(remember)
+        if regular:
             st['last_end'] = _iso(end)
+            st.pop('resume_from', None)
+        return True
+
+    try:
+        regular = windows(st, now, overlap, initial)
+        for start, end in regular:
+            if not await read(start, end, True):
+                return result
+        if regular:
+            spans, keys = revisit_windows(st, now, regular[0][0], every, max(0, settings.exchange_online_max_revisits))
+            for start, end in spans:
+                if not await read(start, end, False):
+                    return result
+            for key in keys:
+                if key in st.get('msgs', {}):
+                    st['msgs'][key]['r'] = _iso(now)
+            result.revisited = len(keys)
         result.done = True
     except Throttled as e:
         result.error = str(e)
@@ -675,9 +768,30 @@ def enabled_tenants() -> List[Tenant]:
     return [t for t in load_tenants(path) if t.enabled]
 
 
+async def migrate(state: dict, tenants: List[Tenant], purge, now: datetime):
+    """State of 2.7.0 (one document per trace id): its documents are removed and the time they cover is read again,
+    so that every message is one document. ``purge(host)`` deletes the Exchange Online documents of a tenant and
+    returns the time of the oldest one (or None)."""
+    if state.get('version') == STATE_VERSION:
+        return
+    for t in tenants:
+        st = state['tenants'].get(t.name)
+        if not st or not st.get('last_end'):
+            continue
+        oldest = await purge(t.name) if purge else None
+        start = min(oldest, _parse_time(st['last_end'])) if oldest else _parse_time(st['last_end']) - \
+            timedelta(days=min(90, max(0.01, settings.exchange_online_initial_days)))
+        log.info('Exchange Online "%s": one entry per message now - the entries of 2.7.0 are replaced, reading '
+                 'again from %s', t.name, _iso(start))
+        state['tenants'][t.name] = {'resume_from': _iso(start)}
+    state['version'] = STATE_VERSION
+
+
 async def run_import(save, now: Optional[datetime] = None, transport: Transport = http_request,
-                     clock: Callable[[], float] = time.time) -> List[TenantResult]:
-    """One import run for all tenants (called by the mail log import; does nothing before its interval is up)."""
+                     clock: Callable[[], float] = time.time, purge=None,
+                     sleep: Callable[[float], None] = time.sleep) -> List[TenantResult]:
+    """One import run for all tenants (called by the mail log import; does nothing before its interval is up).
+    ``purge``: see :func:`migrate`."""
     if not settings.import_exchange_online:
         log.info('Exchange Online: off (IMPORT_EXCHANGE_ONLINE=false)')
         return []
@@ -696,6 +810,7 @@ async def run_import(save, now: Optional[datetime] = None, transport: Transport 
     if last_run is not None and timedelta(0) <= now - last_run < interval - timedelta(seconds=30):
         return []
     state['last_run'] = _iso(now)
+    await migrate(state, tenants, purge, now)
     deadline = clock() + max(10, settings.exchange_online_run_seconds)
     results = []
     names = {t.name for t in tenants}
@@ -704,12 +819,13 @@ async def run_import(save, now: Optional[datetime] = None, transport: Transport 
         if clock() > deadline:
             log.info('Exchange Online "%s": skipped, the time for this run is up', tenant.name)
             continue
-        res = await import_tenant(tenant, st, save, now, deadline, transport, clock)
+        res = await import_tenant(tenant, st, save, now, deadline, transport, clock, sleep)
         results.append(res)
         if res.error:
             log.error('Exchange Online "%s": %s', tenant.name, res.error)
-        log.info('Exchange Online "%s": %d record(s), %d document(s) saved, %d unchanged, %d detail request(s)%s',
-                 tenant.name, res.records, res.documents, res.unchanged, res.details,
+        log.info('Exchange Online "%s": %d record(s), %d document(s) saved, %d unchanged, %d detail request(s), '
+                 '%d message(s) not final read again%s',
+                 tenant.name, res.records, res.documents, res.unchanged, res.details, res.revisited,
                  f', {res.details_skipped} message(s) without details (limit EXCHANGE_ONLINE_MAX_DETAILS)'
                  if res.details_skipped else '')
         try:
@@ -759,7 +875,9 @@ def check(name: Optional[str] = None, out=print, transport: Transport = http_req
             out('sign-in: OK')
             now = datetime.now(timezone.utc)
             rows = client.traces(now - timedelta(hours=1) - END_MARGIN, now - END_MARGIN)
-            out(f'message trace, last hour: {len(rows)} record(s), {len(group_rows(rows))} trace id(s)')
+            ids = {str(r.get('id') or '') for r in rows}
+            out(f'message trace, last hour: {len(rows)} record(s), {len(ids)} trace id(s), '
+                f'{len(group_rows(rows))} message(s)')
             for r in rows[:5]:
                 out('  ' + json.dumps({k: r.get(k) for k in ('id', 'receivedDateTime', 'status', 'senderAddress',
                                                              'recipientAddress', 'messageId', 'size', 'fromIP',

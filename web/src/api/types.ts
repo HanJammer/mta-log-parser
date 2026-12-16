@@ -1,7 +1,7 @@
 /** Types of the JSON API — see docs/DESIGN-v2.md, "HTTP API (JSON)". */
 
-export type StatusCode = 'sent' | 'reject' | 'deferred' | 'bounced' | 'multiple' | 'unknown';
-export const STATUS_CODES: readonly StatusCode[] = ['sent', 'deferred', 'bounced', 'reject', 'multiple', 'unknown'];
+export type StatusCode = 'sent' | 'reject' | 'quarantined' | 'deferred' | 'bounced' | 'multiple' | 'unknown';
+export const STATUS_CODES: readonly StatusCode[] = ['sent', 'deferred', 'bounced', 'reject', 'quarantined', 'multiple', 'unknown'];
 
 export interface Status {
   code: StatusCode | string;

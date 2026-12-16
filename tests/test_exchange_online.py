@@ -189,33 +189,63 @@ def test_details_url_quotes_the_recipient():
     assert url.endswith("/messageTraces/t-1/getDetailsByRecipient(recipientAddress='o%27%27neil%2Bx@example.org')")
 
 
-def test_windows_first_run_overlap_pending_and_ten_day_pieces():
+def test_windows_first_run_overlap_and_ten_day_pieces():
     overlap, initial = timedelta(minutes=60), timedelta(days=1)
     end = NOW - exo.END_MARGIN
     assert exo.windows({}, NOW, overlap, initial) == [(end - initial, end)]
     last = NOW - timedelta(minutes=10)
     assert exo.windows({'last_end': exo._iso(last)}, NOW, overlap, initial) == [(last - overlap, end)]
-    pending = NOW - timedelta(hours=20)
-    st = {'last_end': exo._iso(last), 'traces': {'x': {'t': exo._iso(pending), 'p': True},
-                                                   'old': {'t': exo._iso(NOW - timedelta(days=5)), 'p': True}}}
-    assert exo.windows(st, NOW, overlap, initial)[0][0] == pending
+    # messages not final no longer pin the start of the regular read (2.7.0 read the whole day again and again)
+    st = {'last_end': exo._iso(last), 'msgs': {'x': {'t': exo._iso(NOW - timedelta(hours=20)), 'p': True}}}
+    assert exo.windows(st, NOW, overlap, initial) == [(last - overlap, end)]
+    resume = NOW - timedelta(days=3)
+    assert exo.windows({'resume_from': exo._iso(resume)}, NOW, overlap, initial)[0][0] == resume
     pieces = exo.windows({}, NOW, overlap, timedelta(days=95))
     assert len(pieces) == 9 and all(b - a <= exo.MAX_WINDOW for a, b in pieces)
     assert pieces[0][0] > NOW - exo.RETENTION and pieces[-1][1] == end
 
 
+def test_revisit_windows_are_narrow_merged_spaced_and_capped():
+    start = NOW - timedelta(hours=1)
+    t1, t2, t3 = NOW - timedelta(hours=5), NOW - timedelta(hours=5) + timedelta(minutes=3), NOW - timedelta(hours=9)
+    st = {'msgs': {
+        'a': {'t': exo._iso(t1), 'p': True}, 'b': {'t': exo._iso(t2), 'p': True}, 'c': {'t': exo._iso(t3), 'p': True},
+        'final': {'t': exo._iso(t1), 'p': False},
+        'recent': {'t': exo._iso(NOW - timedelta(minutes=30)), 'p': True},        # still in the regular read
+        'old': {'t': exo._iso(NOW - timedelta(days=3)), 'p': True},               # given up
+        'checked': {'t': exo._iso(t3), 'p': True, 'r': exo._iso(NOW - timedelta(minutes=10))},
+    }}
+    spans, keys = exo.revisit_windows(st, NOW, start, timedelta(minutes=30), 10)
+    assert spans == [(t3 - exo.REVISIT_BEFORE, t3 + exo.REVISIT_AFTER), (t1 - exo.REVISIT_BEFORE, t2 + exo.REVISIT_AFTER)]
+    assert keys == ['c', 'a', 'b']
+    spans, keys = exo.revisit_windows(st, NOW, start, timedelta(minutes=30), 1)
+    assert len(spans) == 1 and keys == ['c']
+
+
 # --- documents ---------------------------------------------------------------------------------------------------------
+
+def build(rows, events=None):
+    """Documents of trace records the way process_window builds them (one per message)."""
+    out = []
+    for key, grows in exo.group_rows(rows).items():
+        records = exo.merge_records([], grows)
+        out.append(exo.build_message(tenant(), key, grows[-1], records, events or {}))
+    return exo.documents([m for m in out if m])
+
+
+def doc_id(row):
+    return 'tenant-a:' + exo.queue_id_of(exo.group_key(row))
+
 
 def test_build_message_maps_records_to_a_document():
     rows = [rec('t-1', 'bob@example.org', toIP='192.0.2.20'),
             rec('t-1', 'carol@example.org', status='Failed', at='2026-12-14T11:30:05Z')]
-    events = {'carol@example.org': [
+    events = {'t-1|carol@example.org': [
         {'dateTime': '2026-12-14T11:30:01Z', 'event': 'Receive', 'action': '', 'description': 'Message received by: X'},
         {'dateTime': '2026-12-14T11:30:04Z', 'event': 'Fail', 'action': 'Drop',
          'description': 'Reason: [{LED=550 5.1.10 RESOLVER.ADR.RecipientNotFound; Recipient not found}]'}]}
-    reasons = {'carol@example.org': exo.failure_reason(events['carol@example.org'])}
-    (doc,) = exo.documents([exo.build_message(tenant(), 't-1', rows, events, reasons)])
-    assert doc['id'] == 'tenant-a:t-1' and doc['host'] == 'tenant-a' and doc['queue_id'] == 't-1'
+    (doc,) = build(rows, events)
+    assert doc['id'] == doc_id(rows[0]) and doc['host'] == 'tenant-a' and len(doc['queue_id']) == 20
     assert doc['service'] == 'exchange-online'
     assert (doc['mail_from'], doc['subject'], doc['message_id']) == ('alice@example.com', 'Quarterly report',
                                                                      '<t-1@example.com>')
@@ -223,39 +253,65 @@ def test_build_message_maps_records_to_a_document():
     assert doc['timestamp'] == datetime(2026, 12, 14, 11, 30, tzinfo=UTC)
     assert doc['multiple'] is True and doc['status']['code'] == 'bounced'
     by_to = {r['to']: r for r in doc['recipients']}
-    assert by_to['bob@example.org']['status']['code'] == 'sent'
+    assert by_to['bob@example.org']['status']['code'] == 'sent' and by_to['bob@example.org']['trace_id'] == 't-1'
     assert by_to['bob@example.org']['relay']['ip'] == '192.0.2.20'
     carol = by_to['carol@example.org']
     assert carol['status']['code'] == 'bounced' and 'RecipientNotFound' in carol['status']['message']
     assert carol['dsn'] == '5.1.10'
     msgs = [line['message'] for line in doc['lines']]
-    assert msgs[0].startswith('Delivered: alice@example.com -> bob@example.org (from 192.0.2.10, to 192.0.2.20, 20480')
+    assert msgs[0].startswith('Delivered: alice@example.com -> bob@example.org (trace id t-1, from 192.0.2.10, '
+                              'to 192.0.2.20, 20480')
     assert 'carol@example.org: Fail (Drop): Reason: [{LED=550 5.1.10' in msgs[-2]
     assert [line['timestamp'] for line in doc['lines']] == sorted(line['timestamp'] for line in doc['lines'])
 
 
+def test_copies_of_one_message_with_different_trace_ids_are_one_document():
+    """An incoming message gets a trace id per recipient (or per group of them): still one message."""
+    rows = [rec('t-1', 'bob@example.org', messageId='<m1@example.net>', at='2026-12-14T11:30:00Z'),
+            rec('t-2', 'carol@example.org', messageId='<M1@example.net>', at='2026-12-14T11:30:04Z',
+                status='GettingStatus'),
+            rec('t-2', 'dave@example.org', messageId='<m1@example.net>', at='2026-12-14T11:30:04Z'),
+            # the same Message-ID from another sender (a redirect, a resend) stays apart
+            rec('t-3', 'erin@example.org', messageId='<m1@example.net>', senderAddress='mallory@example.net')]
+    docs = build(rows)
+    assert len(docs) == 2
+    (doc,) = [d for d in docs if d['mail_from'] == 'alice@example.com']
+    assert sorted(r['to'] for r in doc['recipients']) == ['bob@example.org', 'carol@example.org', 'dave@example.org']
+    assert {r['trace_id'] for r in doc['recipients']} == {'t-1', 't-2'}
+    assert doc['status']['code'] == 'unknown' and '3 recipients' in doc['status']['message']
+    assert doc_id(rows[0]) == doc_id(rows[1]) != doc_id(rows[3])
+    # no Message-ID: the trace id is the message
+    assert exo.group_key({'id': 'T-9', 'messageId': ''}) == 't:T-9'
+
+
 @pytest.mark.parametrize('status, code', [
     ('Delivered', 'sent'), ('Expanded', 'sent'), ('Failed', 'bounced'), ('Pending', 'deferred'),
-    ('Quarantined', 'reject'), ('FilteredAsSpam', 'reject'), ('GettingStatus', 'unknown'), ('Recalled', 'unknown'),
-    ('unknownFutureValue', 'unknown'), ('', 'unknown'),
+    ('Quarantined', 'quarantined'), ('FilteredAsSpam', 'reject'), ('GettingStatus', 'unknown'),
+    ('Recalled', 'unknown'), ('unknownFutureValue', 'unknown'), ('', 'unknown'),
 ])
 def test_status_mapping(status, code):
-    (doc,) = exo.documents([exo.build_message(tenant(), 't', [rec('t', 'bob@example.org', status=status)])])
+    (doc,) = build([rec('t', 'bob@example.org', status=status)])
     assert doc['status']['code'] == code
     assert 'Exchange Online' in doc['recipients'][0]['status']['message']
 
 
+def test_quarantine_outranks_delivery_but_not_a_failure():
+    (doc,) = build([rec('t', 'bob@example.org'), rec('t', 'carol@example.org', status='Quarantined')])
+    assert doc['status']['code'] == 'quarantined'
+    (doc,) = build([rec('t', 'bob@example.org', status='Failed'), rec('t', 'carol@example.org', status='Quarantined')])
+    assert doc['status']['code'] == 'bounced'
+
+
 def test_missing_fields_are_tolerated():
     row = {'id': 't', 'receivedDateTime': '2026-12-14T11:00:00Z', 'recipientAddress': 'bob@example.org'}
-    (doc,) = exo.documents([exo.build_message(tenant(), 't', [row])])
+    (doc,) = build([row])
     assert doc['mail_from'] == '' and doc['client']['ip'] == '' and doc['status']['code'] == 'unknown'
-    assert exo.build_message(tenant(), 't', [{'id': 't'}]) is None
+    assert build([{'id': 't'}]) == [] and build([{'receivedDateTime': '2026-12-14T11:00:00Z'}]) == []
 
 
 def test_hidden_recipients_and_ignored_domains_apply(monkeypatch):
     monkeypatch.setattr(settings, 'hidden_recipients', ['archive@example.org'])
-    rows = [rec('t', 'bob@example.org'), rec('t', 'archive@example.org', status='Failed')]
-    (doc,) = exo.documents([exo.build_message(tenant(), 't', rows)])
+    (doc,) = build([rec('t', 'bob@example.org'), rec('t', 'archive@example.org', status='Failed')])
     assert doc['status']['code'] == 'sent' and doc['multiple'] is False
     hidden = {r['to']: r.get('hidden') for r in doc['recipients']}
     assert hidden['archive@example.org'] is True and not hidden['bob@example.org']
@@ -263,8 +319,12 @@ def test_hidden_recipients_and_ignored_domains_apply(monkeypatch):
 
 # --- import run --------------------------------------------------------------------------------------------------------
 
-async def run(graph, saver, now=NOW, clock=lambda: 0.0):
-    return await exo.run_import(saver, now=now, transport=graph, clock=clock)
+async def run(graph, saver, now=NOW, clock=lambda: 0.0, purge=None):
+    return await exo.run_import(saver, now=now, transport=graph, clock=clock, purge=purge, sleep=lambda s: None)
+
+
+def tenant_state(path):
+    return json.loads((path / 'state.json').read_text())['tenants']['tenant-a']
 
 
 @pytest.mark.asyncio
@@ -277,17 +337,34 @@ async def test_run_import_saves_documents_and_state(exo_settings):
     (res,) = await run(graph, saver)
     assert (res.records, res.documents, res.details, res.error) == (3, 2, 1, '')
     docs = saver.by_id()
-    assert set(docs) == {'tenant-a:t-1', 'tenant-a:t-2'} and docs['tenant-a:t-2']['status']['code'] == 'deferred'
+    assert set(docs) == {doc_id(rows[0]), doc_id(rows[2])} and docs[doc_id(rows[2])]['status']['code'] == 'deferred'
     state = json.loads((exo_settings / 'state.json').read_text())
+    assert state['version'] == exo.STATE_VERSION
     st = state['tenants']['tenant-a']
     assert st['last_end'] == exo._iso(NOW - exo.END_MARGIN)
-    assert st['traces']['t-1']['d'] is True and st['traces']['t-1']['p'] is False and st['traces']['t-2']['p'] is True
+    m1, m2 = st['msgs'][exo.group_key(rows[0])], st['msgs'][exo.group_key(rows[2])]
+    assert m1['p'] is False and list(m1['ev']) == ['t-1|carol@example.org'] and m2['p'] is True
     text = (exo_settings / 'state.json').read_text()
-    assert 's3cr3t' not in text and 'token-123' not in text and 'Quarterly' not in text and 'bob@' not in text
+    assert 's3cr3t' not in text and 'token-123' not in text and 'Quarterly' not in text
 
 
 @pytest.mark.asyncio
-async def test_unchanged_traces_are_not_saved_again_and_changes_are(exo_settings):
+async def test_recipients_read_in_different_runs_stay_in_one_document(exo_settings):
+    """The records of a message can straddle two windows: the document always has all its recipients."""
+    write_config(exo_settings, SECRET_TENANT)
+    first = rec('t-1', 'bob@example.org', messageId='<m1@example.net>', at='2026-12-14T11:57:30Z')
+    graph = FakeGraph([first])
+    await run(graph, Saver())
+    graph.rows.append(rec('t-2', 'carol@example.org', messageId='<m1@example.net>', at='2026-12-14T11:58:30Z'))
+    saver = Saver()
+    await run(graph, saver, now=NOW + timedelta(minutes=6))
+    (doc,) = saver.docs
+    assert doc['id'] == doc_id(first) and sorted(r['to'] for r in doc['recipients']) == ['bob@example.org',
+                                                                                         'carol@example.org']
+
+
+@pytest.mark.asyncio
+async def test_unchanged_messages_are_not_saved_again_and_changes_are(exo_settings):
     write_config(exo_settings, SECRET_TENANT)
     rows = [rec('t-1', 'bob@example.org', status='Pending')]
     graph = FakeGraph(rows)
@@ -300,6 +377,78 @@ async def test_unchanged_traces_are_not_saved_again_and_changes_are(exo_settings
     saver = Saver()
     (res,) = await run(graph, saver, now=later + timedelta(minutes=6))
     assert [d['status']['code'] for d in saver.docs] == ['sent']
+
+
+@pytest.mark.asyncio
+async def test_late_statuses_are_read_again_in_narrow_windows(exo_settings):
+    """A message still "getting status" after the regular read moved on is read again, not the whole day."""
+    write_config(exo_settings, SECRET_TENANT)
+    early = rec('t-1', 'bob@example.org', status='GettingStatus', at='2026-12-14T08:00:00Z')
+    other = rec('t-2', 'carol@example.org', at='2026-12-14T09:00:00Z')
+    graph = FakeGraph([early, other], page_size=50)
+    await run(graph, Saver())
+    graph.rows[0] = dict(early, status='Delivered')
+    later = NOW + timedelta(hours=3)
+    graph.requests.clear()
+    saver = Saver()
+    (res,) = await run(graph, saver, now=later)
+    assert res.revisited == 1 and [d['status']['code'] for d in saver.docs] == ['sent']
+    starts = sorted(u.split('ge%20')[1].split('%20')[0] for u in graph.trace_calls())
+    # the regular read (from the last end minus the overlap) and one narrow window around 08:00
+    assert starts == ['2026-12-14T07%3A59%3A00Z', '2026-12-14T10%3A58%3A00Z']
+    st = tenant_state(exo_settings)
+    assert st['msgs'][exo.group_key(early)]['p'] is False
+    # a final message is never read again; one not final is, at most every EXCHANGE_ONLINE_REVISIT_MINUTES
+    graph.requests.clear()
+    await run(graph, Saver(), now=later + timedelta(minutes=6))
+    assert len(graph.trace_calls()) == 1
+
+
+@pytest.mark.asyncio
+async def test_one_passing_error_is_tried_again(exo_settings):
+    write_config(exo_settings, SECRET_TENANT)
+    graph = FakeGraph([rec('t-1', 'bob@example.org')])
+    answers = iter([exo.Response(401, {}, b''), exo.Response(500, {}, b'{"error":{"code":"InternalServerError",'
+                                                                       b'"message":"|System.Exception|Query failed"}}')])
+    first = {'n': 0}
+
+    def flaky(method, url, data, headers):
+        if exo.TRACES_PATH in url and first['n'] < 1:
+            first['n'] += 1
+            graph.requests.append((method, url, data, headers))
+            return next(answers)
+        return graph(method, url, data, headers)
+
+    saver = Saver()
+    (res,) = await run(flaky, saver)
+    assert res.error == '' and len(saver.docs) == 1 and graph.tokens == 2      # a new token after the 401
+    # twice in a row: an error of this run, the position is kept
+    write_config(exo_settings, SECRET_TENANT.replace('tenant-a', 'tenant-b'))
+    graph.trace_status = 500
+    (res,) = await run(graph, Saver(), now=NOW + timedelta(minutes=6))
+    assert 'HTTP 500' in res.error
+
+
+@pytest.mark.asyncio
+async def test_documents_of_2_7_0_are_replaced(exo_settings):
+    write_config(exo_settings, SECRET_TENANT)
+    old_end = NOW - timedelta(hours=1)
+    (exo_settings / 'state.json').write_text(json.dumps({'tenants': {'tenant-a': {
+        'last_end': exo._iso(old_end), 'traces': {'t-1': {'t': '2026-12-14T09:00:00Z', 'h': 'x', 'd': True}}}}}))
+    purged = []
+
+    async def purge(host):
+        purged.append(host)
+        return NOW - timedelta(hours=6)
+
+    graph = FakeGraph([rec('t-1', 'bob@example.org', at='2026-12-14T07:00:00Z')], page_size=50)
+    saver = Saver()
+    await run(graph, saver, purge=purge)
+    assert purged == ['tenant-a'] and len(saver.docs) == 1
+    state = json.loads((exo_settings / 'state.json').read_text())
+    assert state['version'] == exo.STATE_VERSION and 'traces' not in state['tenants']['tenant-a']
+    await run(graph, Saver(), now=NOW + timedelta(minutes=6), purge=purge)
+    assert purged == ['tenant-a']
 
 
 @pytest.mark.asyncio
@@ -339,8 +488,7 @@ async def test_errors_keep_the_position_and_other_tenants_run(exo_settings):
     results = await run(graph, saver)
     assert [r.name for r in results] == ['tenant-a', 'tenant-b']
     assert all('ExchangeMessageTrace.Read.All' in r.error for r in results)
-    st = json.loads((exo_settings / 'state.json').read_text())['tenants']
-    assert 'last_end' not in st['tenant-a'] and saver.docs == []
+    assert 'last_end' not in tenant_state(exo_settings) and saver.docs == []
 
 
 @pytest.mark.asyncio
@@ -352,8 +500,8 @@ async def test_throttling_and_failed_save_do_not_advance(exo_settings):
     graph.trace_status = 200
     (res,) = await run(graph, Saver(errors=1), now=NOW + timedelta(minutes=6))
     assert 'could not be saved' in res.error
-    st = json.loads((exo_settings / 'state.json').read_text())['tenants']['tenant-a']
-    assert 'last_end' not in st and not st.get('traces')
+    st = tenant_state(exo_settings)
+    assert 'last_end' not in st and not st.get('msgs')
 
 
 @pytest.mark.asyncio
@@ -368,12 +516,12 @@ async def test_detail_budget_postpones_and_reads_later(exo_settings, monkeypatch
     (res,) = await run(graph, saver)
     assert (res.details, res.details_skipped, res.documents) == (1, 1, 2)
     first = saver.by_id()
-    assert 'no mailbox b' in first['tenant-a:t-1']['recipients'][0]['status']['message']
-    assert 'no mailbox' not in first['tenant-a:t-2']['recipients'][0]['status']['message']
+    assert 'no mailbox b' in first[doc_id(rows[0])]['recipients'][0]['status']['message']
+    assert 'no mailbox' not in first[doc_id(rows[1])]['recipients'][0]['status']['message']
     # far past the overlap: t-2 is read again for its details only because it still needs them
     saver = Saver()
     (res,) = await run(graph, saver, now=NOW + timedelta(hours=5))
-    assert res.details == 1 and list(saver.by_id()) == ['tenant-a:t-2']
+    assert res.details == 1 and list(saver.by_id()) == [doc_id(rows[1])]
     assert 'no mailbox c' in saver.docs[0]['recipients'][0]['status']['message']
 
 
@@ -387,9 +535,9 @@ async def test_a_recipient_without_details_does_not_hold_the_tenant_up(exo_setti
     saver = Saver()
     (res,) = await run(graph, saver)
     assert res.error == '' and res.documents == 2 and res.done is True
-    assert saver.by_id()['tenant-a:t-1']['status']['code'] == 'bounced'
-    st = json.loads((exo_settings / 'state.json').read_text())['tenants']['tenant-a']
-    assert st['last_end'] == exo._iso(NOW - exo.END_MARGIN) and st['traces']['t-1']['p'] is False
+    assert saver.by_id()[doc_id(rows[0])]['status']['code'] == 'bounced'
+    st = tenant_state(exo_settings)
+    assert st['last_end'] == exo._iso(NOW - exo.END_MARGIN) and st['msgs'][exo.group_key(rows[0])]['p'] is False
     saver = Saver()
     (res,) = await run(graph, saver, now=NOW + timedelta(hours=5))
     assert saver.docs == [] and res.details == 0
@@ -400,18 +548,23 @@ async def test_more_failed_recipients_than_the_detail_limit(exo_settings, monkey
     write_config(exo_settings, SECRET_TENANT)
     monkeypatch.setattr(settings, 'exchange_online_max_details', 2)
     rows = [rec('t-1', f'u{i}@example.org', status='Failed') for i in range(3)]
+    graph = FakeGraph(rows)
     saver = Saver()
-    (res,) = await run(FakeGraph(rows), saver)
-    assert (res.details, res.details_skipped, res.documents) == (2, 0, 1)
-    st = json.loads((exo_settings / 'state.json').read_text())['tenants']['tenant-a']
-    assert st['traces']['t-1']['d'] is True and st['traces']['t-1']['p'] is False
+    (res,) = await run(graph, saver)
+    assert (res.details, res.details_skipped, res.documents) == (2, 1, 1)
+    assert tenant_state(exo_settings)['msgs'][exo.group_key(rows[0])]['p'] is True
+    # the next run reads the rest and keeps what it read before
+    saver = Saver()
+    (res,) = await run(graph, saver, now=NOW + timedelta(minutes=6))
+    assert res.details == 1 and len(saver.docs) == 1
+    assert tenant_state(exo_settings)['msgs'][exo.group_key(rows[0])]['p'] is False
 
 
 def test_hash_ignores_fields_that_are_not_used():
-    a = [rec('t', 'bob@example.org')]
-    b = [rec('t', 'bob@example.org', somethingNew='x')]
-    c = [rec('t', 'bob@example.org', status='Failed')]
-    assert exo.rows_hash(a) == exo.rows_hash(b) != exo.rows_hash(c)
+    a = exo.merge_records([], [rec('t', 'bob@example.org')])
+    b = exo.merge_records([], [rec('t', 'bob@example.org', somethingNew='x')])
+    c = exo.merge_records([], [rec('t', 'bob@example.org', status='Failed')])
+    assert exo.records_hash(a, {}) == exo.records_hash(b, {}) != exo.records_hash(c, {})
 
 
 @pytest.mark.asyncio
