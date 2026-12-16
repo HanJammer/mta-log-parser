@@ -968,13 +968,16 @@ def exchange_online_configured() -> bool:
         os.path.exists(settings.exchange_online_config)
 
 
-async def purge_exchange_online(host: str) -> Optional[datetime]:
-    """Delete the Exchange Online documents of one tenant (a change of their ids); the time of the oldest one."""
+async def purge_exchange_online(host: str, delete: bool) -> Optional[datetime]:
+    """The time of the oldest Exchange Online document of one tenant, or (``delete``) delete them all (a change of
+    their ids, see mlp.exchange_online.migrate)."""
     from mlp.exchange_online import SERVICE
     r, conn, _ = await get_rethink()
     sel = r.table('sent_mail').filter({'host': host, 'service': SERVICE})
+    if delete:
+        await sel.delete().run(conn)
+        return None
     oldest = await sel.min('timestamp').default(None).run(conn)
-    await sel.delete().run(conn)
     t = (oldest or {}).get('timestamp') if isinstance(oldest, dict) else None
     if isinstance(t, str):
         t = datetime.fromisoformat(t.replace('Z', '+00:00'))

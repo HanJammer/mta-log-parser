@@ -431,24 +431,55 @@ async def test_one_passing_error_is_tried_again(exo_settings):
 
 @pytest.mark.asyncio
 async def test_documents_of_2_7_0_are_replaced(exo_settings):
-    write_config(exo_settings, SECRET_TENANT)
+    # tenant-a was read by 2.7.0, tenant-b is disabled (2.7.0 forgot its state, its documents are still there)
+    write_config(exo_settings, SECRET_TENANT + SECRET_TENANT.replace('tenant-a', 'tenant-b') + 'enabled = false\n')
     old_end = NOW - timedelta(hours=1)
     (exo_settings / 'state.json').write_text(json.dumps({'tenants': {'tenant-a': {
         'last_end': exo._iso(old_end), 'traces': {'t-1': {'t': '2026-12-14T09:00:00Z', 'h': 'x', 'd': True}}}}}))
-    purged = []
+    calls = []
 
-    async def purge(host):
-        purged.append(host)
-        return NOW - timedelta(hours=6)
+    async def purge(host, delete):
+        calls.append((host, delete))
+        return None if delete else NOW - timedelta(hours=6)
 
     graph = FakeGraph([rec('t-1', 'bob@example.org', at='2026-12-14T07:00:00Z')], page_size=50)
     saver = Saver()
     await run(graph, saver, purge=purge)
-    assert purged == ['tenant-a'] and len(saver.docs) == 1
+    assert calls == [('tenant-a', False), ('tenant-a', True), ('tenant-b', True)] and len(saver.docs) == 1
     state = json.loads((exo_settings / 'state.json').read_text())
     assert state['version'] == exo.STATE_VERSION and 'traces' not in state['tenants']['tenant-a']
+    assert 'purged' not in state
     await run(graph, Saver(), now=NOW + timedelta(minutes=6), purge=purge)
-    assert purged == ['tenant-a']
+    assert len(calls) == 3
+
+
+@pytest.mark.asyncio
+async def test_an_interrupted_purge_goes_on_without_losing_the_start(exo_settings):
+    write_config(exo_settings, SECRET_TENANT + SECRET_TENANT.replace('tenant-a', 'tenant-b'))
+    last = exo._iso(NOW - timedelta(hours=1))
+    (exo_settings / 'state.json').write_text(json.dumps({'tenants': {
+        'tenant-a': {'last_end': last}, 'tenant-b': {'last_end': last}}}))
+    oldest = NOW - timedelta(hours=30)
+    deleted = []
+
+    async def crashing(host, delete):
+        if delete and host == 'tenant-a' and not deleted:
+            deleted.append(host)          # the documents are gone, then the run dies
+            raise RuntimeError('connection lost')
+        if delete:
+            deleted.append(host)
+            return None
+        return None if host in deleted else oldest
+
+    with pytest.raises(RuntimeError):
+        await run(FakeGraph(), Saver(), purge=crashing)
+    graph = FakeGraph([rec('t-1', 'bob@example.org', at='2026-12-13T07:00:00Z')], page_size=50)
+    saver = Saver()
+    await run(graph, saver, now=NOW + timedelta(minutes=6), purge=crashing)
+    starts = sorted(u.split('ge%20')[1].split('%20')[0] for u in graph.trace_calls())
+    # both tenants read again from the oldest 2.7.0 entry, although tenant-a's documents were already deleted
+    assert starts == ['2026-12-13T06%3A00%3A00Z', '2026-12-13T06%3A00%3A00Z'] and len(saver.docs) == 2
+    assert deleted == ['tenant-a', 'tenant-a', 'tenant-b']
 
 
 @pytest.mark.asyncio

@@ -187,7 +187,10 @@ was retired in April 2026), stored as `sent_mail` documents next to the mail log
   `IGNORE_DOMAINS`). Status: `delivered`, `expanded` -> `sent`; `failed` -> `bounced`; `pending` -> `deferred`;
   `quarantined` -> `quarantined` (2.7.1; `reject` before); `filteredAsSpam` -> `reject`; `gettingStatus`,
   `recalled`, other -> `unknown`; the message names the Exchange status. The first run of 2.7.1 deletes the documents
-  of 2.7.0 (one per trace id) of each tenant and reads their time range again. `lines`: one line per record, plus the events of
+  of 2.7.0 (one per trace id) of every tenant of the config (disabled ones too) and reads the time range of the enabled
+  ones again, from their oldest document; the state is saved before and after each delete, so an interrupted run goes
+  on where it stopped. Details (failure reasons) of messages older than 2 days are only read within the per-run
+  budget of that read, never later. `lines`: one line per record, plus the events of
   `getDetailsByRecipient(recipientAddress='...')` (`event (action): description`) for the recipients chosen by
   `details` (`failed`: failed, quarantined, filtered as spam), at most `EXCHANGE_ONLINE_MAX_DETAILS` (default 20)
   calls per tenant and run; the description of the last failing event becomes the recipient's status message (and

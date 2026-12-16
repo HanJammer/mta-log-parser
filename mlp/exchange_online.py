@@ -768,23 +768,37 @@ def enabled_tenants() -> List[Tenant]:
     return [t for t in load_tenants(path) if t.enabled]
 
 
-async def migrate(state: dict, tenants: List[Tenant], purge, now: datetime):
-    """State of 2.7.0 (one document per trace id): its documents are removed and the time they cover is read again,
-    so that every message is one document. ``purge(host)`` deletes the Exchange Online documents of a tenant and
-    returns the time of the oldest one (or None)."""
+async def migrate(state: dict, names: Iterable[str], purge, persist: Callable[[dict], None]):
+    """State of 2.7.0 (one document per trace id): the documents of every tenant (``names``: all of the config,
+    disabled ones too, and all of the state) are removed and the time they cover is read again, so that every message
+    is one document. ``purge(host, delete)`` returns the time of the oldest Exchange Online document of a tenant
+    (``delete=False``) or deletes them all (``delete=True``). The state is saved (``persist``) before and after each
+    delete, so a run that stops half way goes on where it stopped and never loses the start of the history."""
     if state.get('version') == STATE_VERSION:
         return
-    for t in tenants:
-        st = state['tenants'].get(t.name)
-        if not st or not st.get('last_end'):
+    if purge is None:
+        state['version'] = STATE_VERSION
+        return
+    done = state.setdefault('purged', [])
+    initial = timedelta(days=min(90, max(0.01, settings.exchange_online_initial_days)))
+    for name in sorted(set(names) | set(state['tenants'])):
+        if name in done:
             continue
-        oldest = await purge(t.name) if purge else None
-        start = min(oldest, _parse_time(st['last_end'])) if oldest else _parse_time(st['last_end']) - \
-            timedelta(days=min(90, max(0.01, settings.exchange_online_initial_days)))
-        log.info('Exchange Online "%s": one entry per message now - the entries of 2.7.0 are replaced, reading '
-                 'again from %s', t.name, _iso(start))
-        state['tenants'][t.name] = {'resume_from': _iso(start)}
+        st = state['tenants'].get(name) or {}
+        last = _parse_time(st.get('last_end'))
+        if last is not None:
+            oldest = await purge(name, False)
+            start = min(oldest, last) if oldest else last - initial
+            log.info('Exchange Online "%s": one entry per message now - the entries of 2.7.0 are replaced, reading '
+                     'again from %s', name, _iso(start))
+            state['tenants'][name] = {'resume_from': _iso(start)}
+            persist(state)
+        await purge(name, True)
+        done.append(name)
+        persist(state)
+    state.pop('purged', None)
     state['version'] = STATE_VERSION
+    persist(state)
 
 
 async def run_import(save, now: Optional[datetime] = None, transport: Transport = http_request,
@@ -810,7 +824,14 @@ async def run_import(save, now: Optional[datetime] = None, transport: Transport 
     if last_run is not None and timedelta(0) <= now - last_run < interval - timedelta(seconds=30):
         return []
     state['last_run'] = _iso(now)
-    await migrate(state, tenants, purge, now)
+
+    def persist(data):
+        try:
+            save_state(path, data)
+        except OSError as e:
+            log.error('Exchange Online: cannot write the state file %s: %s', path, e)
+
+    await migrate(state, {t.name for t in load_tenants(settings.exchange_online_config)}, purge, persist)
     deadline = clock() + max(10, settings.exchange_online_run_seconds)
     results = []
     names = {t.name for t in tenants}

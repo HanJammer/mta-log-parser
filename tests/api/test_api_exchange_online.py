@@ -77,6 +77,20 @@ async def test_tenant_documents_are_saved_listed_and_related(authed, db, exo_con
     assert any('Recipient not found' in line['message'] for line in doc['lines'])
 
 
+async def test_quarantined_is_a_status_of_its_own(authed, db, exo_config):
+    graph = FakeGraph([rec('t-q', 'bob@example.org', status='Quarantined', at='2026-12-14T11:31:00Z')])
+    (res,) = await exo.run_import(save_documents, now=NOW, transport=graph, clock=lambda: 0.0)
+    assert res.documents == 1
+    listed = await (await authed.get('/api/emails?status.code__eq=quarantined')).get_json()
+    assert [(e['host'], e['status']['code']) for e in listed['result']] == [('tenant-a', 'quarantined')]
+    facets = await (await authed.get('/api/facets')).get_json()
+    assert 'quarantined' in facets['statuses']
+    by_host = await (await authed.get('/api/stats?by_host=1&host__eq=tenant-a')).get_json()
+    assert [(h['host'], h['count'], h['reject']) for h in by_host] == [('tenant-a', 1, 1)]
+    count = await (await authed.get('/api/stats?statuses=quarantined')).get_json()
+    assert count == {'quarantined': 1}
+
+
 async def test_documents_of_2_7_0_are_purged(db, exo_config):
     """The first run of 2.7.1 deletes the per-trace-id documents of the tenant and reads their time again."""
     d, conn = db
