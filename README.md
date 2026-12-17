@@ -509,6 +509,10 @@ value comes from: *default*, *from .env* or *set here*. Search by name or by a w
 - **Audit:** every change is logged with the administrator's login and the setting (values of secrets never).
 - **Locked out?** `docker exec -it mta-log-parser /app/run.sh settings list` shows the panel values and
   `run.sh settings reset LDAP_CONNECT` (or `settings reset --all`) drops them, back to `.env` / defaults.
+  `run.sh settings set LDAP_DEFAULT_ROLE=operator LDAP_OPERATOR_GROUP=mlp_operators` changes them from the shell,
+  checked like in the panel (lists comma-separated, `KEY=` empties a value); a secret named without a value
+  (`settings set LDAP_BIND_DN_PWD`) is asked for without echo. The running application applies the change within
+  a few seconds.
 
 ### Roles
 

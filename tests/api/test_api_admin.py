@@ -6,6 +6,7 @@ import pytest
 import pytest_asyncio
 
 from api.api_helpers import login, post
+from mlp import settings_registry as reg
 from mlp import access, auth, config_store, core, settings, threads
 
 pytestmark = pytest.mark.asyncio
@@ -170,6 +171,43 @@ async def test_cli_reset(authed, capsys):
     assert await config_store.cli_reset(['MAIL_DOMAIN'])
     assert 'Reset: MAIL_DOMAIN' in capsys.readouterr().out
     assert not await config_store.cli_reset(['RETHINK_HOST'])
+
+
+async def test_cli_set(authed, capsys):
+    assert await config_store.cli_set(['mail_domain=x.example.com', 'HIDDEN_RECIPIENTS=a@example.com, b@example.com',
+                                       'LDAP_DEFAULT_ROLE=operator'])
+    out = capsys.readouterr().out
+    assert 'MAIL_DOMAIN = x.example.com' in out and 'Changed:' in out
+    assert settings.mail_domain == 'x.example.com'
+    assert settings.hidden_recipients == ['a@example.com', 'b@example.com']
+    desc = {d['key']: d for d in (await config_store.describe())['settings']}
+    assert desc['MAIL_DOMAIN']['source'] == 'panel' and desc['LDAP_DEFAULT_ROLE']['value'] == 'operator'
+    # all or nothing: one bad value and nothing is stored
+    assert not await config_store.cli_set(['MAIL_DOMAIN=y.example.com', 'LDAP_DEFAULT_ROLE=boss'])
+    out = capsys.readouterr().out
+    assert 'LDAP_DEFAULT_ROLE' in out and 'Nothing was changed' in out
+    assert settings.mail_domain == 'x.example.com'
+    for bad in (['RETHINK_HOST=db'], ['NO_SUCH_SETTING=1'], ['MAIL_DOMAIN'], []):
+        assert not await config_store.cli_set(bad)
+    # KEY= empties a list
+    assert await config_store.cli_set(['HIDDEN_RECIPIENTS='])
+    assert settings.hidden_recipients == []
+
+
+async def test_cli_set_secret_is_asked_and_never_printed(authed, capsys):
+    secret = 'LDAP_BIND_DN_PWD'
+    assert reg.BY_KEY[secret].secret
+    asked = []
+    assert await config_store.cli_set([secret], ask_secret=lambda prompt: asked.append(prompt) or 's3cret-value')
+    out = capsys.readouterr().out
+    assert asked and 's3cret-value' not in out and f'{secret} = (set)' in out
+    desc = {d['key']: d for d in (await config_store.describe())['settings']}
+    assert desc[secret]['is_set']
+    # a new LDAP server with the stored password: the password must be given again in the same command
+    assert not await config_store.cli_set(['LDAP_CONNECT=ldaps://dc9.example.com:636'])
+    assert 'LDAP_BIND_DN_PWD' in capsys.readouterr().out
+    assert await config_store.cli_set(['LDAP_CONNECT=ldaps://dc9.example.com:636', secret],
+                                      ask_secret=lambda prompt: 's3cret-value')
 
 
 # --- roles --------------------------------------------------------------------------------------

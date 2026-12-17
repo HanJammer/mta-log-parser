@@ -449,7 +449,7 @@ JSON arrays in the panel).
   same save (else `400 INVALID_SETTINGS`): a stolen admin session cannot redirect the stored password to another host.
 - Audit: every change logs `Setting KEY changed by <login> (panel)` / `reset by <login>` - never a value of a secret
   (non-secret values are logged).
-- Rescue: `manage.py settings list` / `manage.py settings reset KEY…|--all` (`run.sh settings …`) for a lock-out (bad
+- Rescue: `manage.py settings list` / `settings set KEY=value…` / `manage.py settings reset KEY…|--all` (`run.sh settings …`) for a lock-out (bad
   `LDAP_CONNECT`, wrong admin group).
 - Structured sections have their own table and endpoints and share the encryption and the audit log: the Exchange
   Online tenants (below).

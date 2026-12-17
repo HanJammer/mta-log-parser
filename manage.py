@@ -31,6 +31,9 @@ help_text = textwrap.dedent('''\
         ldaptest <login>  - Check the LDAP configuration step by step for one login (asks for the password)
         exotest [tenant]  - Check the Exchange Online tenants: configuration, sign-in, the last hour of message trace
         settings list     - Show the settings stored in the administration panel (and where each value comes from)
+        settings set KEY=value [KEY=value ...]
+                          - Set panel values from the shell, checked like in the panel (alias: change);
+                            a secret given as a bare KEY is asked for without echo
         settings reset KEY [KEY ...] | --all
                           - Remove panel values (env / default applies again), e.g. after a lock-out
 
@@ -108,6 +111,8 @@ def runsettings(opt):
             if opt.action == 'list':
                 await config_store.cli_list()
                 return True
+            if opt.action in ('set', 'change'):
+                return await config_store.cli_set(opt.keys)
             if not opt.keys and not opt.all:
                 print('Name the settings to reset, or --all')
                 return False
@@ -122,9 +127,9 @@ def runparse(opt):
     asyncio.run(main())
 
 
-p_settings = subparser.add_parser('settings', description='List or reset the values set in the administration panel')
-p_settings.add_argument('action', choices=('list', 'reset'))
-p_settings.add_argument('keys', nargs='*', help='settings to reset (e.g. LDAP_CONNECT)')
+p_settings = subparser.add_parser('settings', description='List, set or reset the values of the administration panel')
+p_settings.add_argument('action', choices=('list', 'set', 'change', 'reset'))
+p_settings.add_argument('keys', nargs='*', help='set: KEY=value pairs (a bare secret KEY is asked for); reset: KEY names')
 p_settings.add_argument('--all', action='store_true', help='reset every panel value')
 p_settings.set_defaults(func=runsettings)
 

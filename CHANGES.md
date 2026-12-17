@@ -8,6 +8,9 @@ the version numbers are not comparable.
 
 ## 2.10.1 – 2026-12-17
 
+### New
+- `run.sh settings set KEY=value [KEY=value ...]` (alias `change`) sets panel values from the shell, checked like in the panel and stored all or nothing; a secret named without a value is asked for without echo. Until now the command line could only list and reset them.
+
 ### Fixed
 - LDAP roles through a Global Catalog (port 3268 / 3269): it has no members of global or domain local groups of other domains, so the users of such a role group got no role. `ldaptest` (and the LDAP check in the panel) now shows the type of each group and warns about this; the application log warns once per group. Fix it in the directory: make the group universal, or use a domain controller of its domain.
 

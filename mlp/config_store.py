@@ -342,6 +342,62 @@ async def cli_list(out=print) -> None:
         out(f"{d['key']:34} {d['source']:8} {shown}{flag}")
 
 
+def _cli_typed(s: reg.Setting, text: str):
+    """A command-line value as the panel would send it (``KEY=`` = empty text / empty list / unset secret)."""
+    if text.strip() == '':
+        return [] if s.kind == 'list' else '' if s.kind == 'str' else None
+    return s.from_text(text)
+
+
+async def cli_set(items: List[str], out=print, ask_secret=None) -> bool:
+    """
+    ``KEY=value`` pairs stored as panel values, validated like the panel (all or nothing). A secret given as a bare
+    ``KEY`` is asked for without echo, so it does not end up in the shell history.
+    """
+    if not items:
+        out('Give KEY=value pairs, e.g. settings set LDAP_DEFAULT_ROLE=operator')
+        return False
+    values: Dict[str, Any] = {}
+    errors: Dict[str, str] = {}
+    for item in items:
+        key, sep, text = item.partition('=')
+        key = key.strip().upper()
+        s = reg.BY_KEY.get(key)
+        if s is None or s.bootstrap:
+            errors[key] = 'unknown setting' if s is None else 'can only be set in the environment (.env)'
+            continue
+        if not sep:
+            if not s.secret:
+                errors[key] = f'give a value: {key}=...'
+                continue
+            if ask_secret is None:
+                import getpass
+                ask_secret = getpass.getpass
+            text = ask_secret(f'{key} (not shown, Enter = unset): ')
+        try:
+            values[key] = _cli_typed(s, text)
+        except ValueError as e:
+            errors[key] = str(e) or 'not a valid value'
+    if not errors:
+        try:
+            changed = await save(values, [], 'cli')
+        except SettingsError as e:
+            errors = e.errors
+    if errors:
+        for k, v in errors.items():
+            out(f'  {k}: {v}')
+        out('Nothing was changed.')
+        return False
+    for key in changed:
+        s = reg.BY_KEY[key]
+        shown = '(set)' if s.secret and key in values and values[key] not in (None, '') else \
+            '(unset)' if s.secret else s.to_text(values[key])
+        out(f'  {key} = {shown}')
+    out(f'Changed: {", ".join(changed) or "nothing (the same values are already set)"}. The running application '
+        f'applies them within a few seconds.')
+    return True
+
+
 async def cli_reset(keys: List[str], everything: bool = False, out=print) -> bool:
     rows = await _rows()
     if everything:
