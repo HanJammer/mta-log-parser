@@ -2,7 +2,7 @@
 import pytest
 from werkzeug.datastructures import MultiDict
 
-from mlp import core, flows
+from mlp import core, flows, settings
 from api.api_helpers import ts
 
 pytestmark = pytest.mark.asyncio
@@ -103,7 +103,7 @@ async def test_flows_filters_select_documents(authed, db):
 async def test_flows_caps(authed, db, monkeypatch):
     d, conn = db
     await d.table('sent_mail').insert(DOCS).run(conn)
-    monkeypatch.setattr(flows, 'MAX_DOCS', 3)
+    monkeypatch.setattr(settings, 'flows_max_docs', 3)
     body = await _get(authed, WINDOW)
     # the newest documents are kept: the local delivery (14:00) and the reject (13:00); the two of 12:00 would be too many
     assert body['capped'] is True and body['docs'] == 2
@@ -112,7 +112,7 @@ async def test_flows_caps(authed, db, monkeypatch):
     assert edges[('server:mx08', 'out:local')] == (1, {'sent': 1})
     assert edges[('in:other', 'server:mx08')][1]['reject'] == 1
     flows.clear_cache()
-    monkeypatch.setattr(flows, 'MAX_DOCS', 1000)
+    monkeypatch.setattr(settings, 'flows_max_docs', 1000)
     body = await _get(authed, 'timestamp__gt=2026-01-01T00:00:00Z&timestamp__lt=2026-12-15T00:00:00Z')
     assert body['capped'] is True and body['docs'] == len(DOCS)       # the fixture documents are older
     assert body['range'] == {'from': '2026-11-14T00:00:00+00:00', 'to': '2026-12-15T00:00:00+00:00'}

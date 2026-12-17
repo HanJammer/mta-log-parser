@@ -395,6 +395,10 @@ REGISTRY: List[Setting] = [
       min=0, max=3600),
     S('RETHINK_ARR_LIMIT', 'general', 'int', 100000, 'Largest array RethinkDB builds for one query (statistics, '
       'export).', min=1000, max=100000000),
+    S('FLOWS_MAX_DAYS', 'general', 'int', 31, 'Flows view: the longest time window read, counted back from its end '
+      '(days).', min=1, max=366),
+    S('FLOWS_MAX_DOCS', 'general', 'int', 50000, 'Flows view: entries read at most (the newest are kept; about 2.5 s '
+      'per 50 000).', min=100, max=1000000),
 
     # --- access ---
     S('ADMIN_ONLY_SERVERS', 'access', 'list', [], 'Servers (host names) only admins see. Managed in "Users & '
@@ -486,8 +490,8 @@ REGISTRY: List[Setting] = [
       'pattern on the syslog program name), first match wins.', convert=proxy_names, panel_check=_check_proxy_names, **_I),
 
     # --- Exchange Online ---
-    S('IMPORT_EXCHANGE_ONLINE', 'exchange_online', 'bool', True, 'Read the message trace of the tenants in '
-      'EXCHANGE_ONLINE_CONFIG (off = kill switch).', **_I),
+    S('IMPORT_EXCHANGE_ONLINE', 'exchange_online', 'bool', True, 'Read the message trace of the tenants (managed in '
+      'the "Exchange Online" tab, or the legacy EXCHANGE_ONLINE_CONFIG file); off = kill switch.', **_I),
     S('EXCHANGE_ONLINE_INTERVAL', 'exchange_online', 'int', 5, 'Minutes between two reads of the message trace.',
       min=1, max=1440, **_I),
     S('EXCHANGE_ONLINE_OVERLAP_MINUTES', 'exchange_online', 'int', 60, 'Each read goes back this far before the end '
@@ -532,8 +536,9 @@ REGISTRY: List[Setting] = [
       **_B),
     S('LOCK_FILE', 'bootstrap', 'str', '', 'Lock file that exists while an import runs.', **_B),
     S('PARSE_STATE_FILE', 'bootstrap', 'str', '', 'State file of the incremental import.', **_B),
-    S('EXCHANGE_ONLINE_CONFIG', 'bootstrap', 'str', '/app/exchange-online/tenants.toml', 'Exchange Online tenants '
-      'file.', **_B),
+    S('EXCHANGE_ONLINE_CONFIG', 'bootstrap', 'str', '/app/exchange-online/tenants.toml', 'Legacy Exchange Online '
+      'tenants file (optional; tenants are managed in the panel, a name in both places is taken from the panel).',
+      **_B),
     S('EXCHANGE_ONLINE_STATE', 'bootstrap', 'str', '', 'State file of the Exchange Online import.', **_B),
     S('DEBUG', 'bootstrap', 'bool', False, 'Debug mode of the web framework.', attr='DEBUG', **_B),
     S('HOST', 'bootstrap', 'str', '127.0.0.1', 'Address the web server listens on (run.sh).', **_SH),
