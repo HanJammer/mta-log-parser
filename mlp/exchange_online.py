@@ -2,7 +2,8 @@
 Exchange Online message trace of Microsoft 365 tenants, read from the Microsoft Graph API and stored as ``sent_mail``
 documents next to the mail logs (``docs/DESIGN-v2.md``, *Exchange Online message trace*).
 
-Each tenant is configured in a TOML file (``EXCHANGE_ONLINE_CONFIG``) with its name (shown as the server), the app
+Each tenant is configured in the administration panel (:mod:`mlp.exo_tenants`, 2.9) or, the legacy way, in a TOML
+file (``EXCHANGE_ONLINE_CONFIG``; a name in both: the panel wins) with its name (shown as the server), the app
 registration and either a client secret or a certificate. Every run of the import (at most every
 ``EXCHANGE_ONLINE_INTERVAL`` minutes) reads the trace records received since the end of the previous window, minus an
 overlap (statuses change, records arrive late), turns them into documents and saves them. Errors of one tenant are
@@ -149,10 +150,52 @@ class Tenant:
     enabled: bool = True
     details: str = 'failed'
     headers: bool = False
+    certificate_data: bytes = field(default=b'', repr=False)
+    """Panel tenants: the uploaded certificate (PEM or PKCS#12), kept in memory only"""
+    private_key_data: bytes = field(default=b'', repr=False)
+    """Panel tenants: a separate PEM private key (optional)"""
+    source: str = 'file'
+    """``file`` (TOML) or ``panel`` (:mod:`mlp.exo_tenants`)"""
 
     @property
     def auth(self) -> str:
-        return 'certificate' if self.certificate_file else 'secret'
+        return 'certificate' if self.certificate_file or self.certificate_data else 'secret'
+
+
+@dataclass
+class Sources:
+    """The tenants to use: the panel's, then the file's whose name is not in the panel."""
+    tenants: List[Tenant]
+    errors: List[str] = field(default_factory=list)
+    """Problems that hide tenants (a broken file, panel entries that cannot be used): no state is dropped then"""
+    overridden: List[Tenant] = field(default_factory=list)
+    """File tenants whose name is also in the panel (the panel wins)"""
+    names: List[str] = field(default_factory=list)
+    """Every configured name, also of tenants that cannot be used"""
+
+
+def combine(panel: Optional[List[Tenant]] = None, broken: Optional[Dict[str, str]] = None,
+            path: Optional[str] = None) -> Sources:
+    """The panel tenants (``panel``; ``broken``: names of panel entries that cannot be used, with the reason) and the
+    tenants of the TOML file at ``path`` (default ``EXCHANGE_ONLINE_CONFIG``; optional) whose name is not in the panel,
+    ignoring case. ``panel=None``: the file only."""
+    panel = list(panel or [])
+    broken = dict(broken or {})
+    out = Sources(tenants=list(panel), names=[t.name for t in panel] + list(broken))
+    out.errors.extend(f'tenant "{n}": {e}' for n, e in broken.items())
+    taken = {n.lower() for n in out.names}
+    path = settings.exchange_online_config if path is None else path
+    if path and os.path.exists(path):
+        try:
+            for t in load_tenants(path):
+                if t.name.lower() in taken:
+                    out.overridden.append(t)
+                else:
+                    out.tenants.append(t)
+                    out.names.append(t.name)
+        except ConfigError as e:
+            out.errors.append(str(e))
+    return out
 
 
 def _read_text(path: str) -> str:
@@ -270,42 +313,79 @@ def _error_text(resp: Response) -> Tuple[str, str]:
     return str(data.get('error') or ''), text
 
 
+def is_pem(data: bytes) -> bool:
+    return b'-----BEGIN' in data
+
+
+class CertInfo(NamedTuple):
+    format: str
+    subject: str
+    not_after: datetime
+    x5t_s256: str
+    key: object
+
+
+def parse_certificate(data: bytes, key_data: bytes = b'', password: str = '', pfx: Optional[bool] = None) -> CertInfo:
+    """Load a certificate and its RSA private key in memory: PEM (the key in the same data unless ``key_data`` is
+    given) or PKCS#12 (``pfx``; default: anything that is not PEM). ``ConfigError`` with the reason when they do not
+    load or do not belong together."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.hazmat.primitives.serialization import pkcs12
+
+    pfx = not is_pem(data) if pfx is None else pfx
+    pw = password.encode('utf-8') if password else None
+    try:
+        if pfx:
+            key, cert, _extra = pkcs12.load_key_and_certificates(data, pw)
+        else:
+            cert = x509.load_pem_x509_certificate(data)
+            key = serialization.load_pem_private_key(key_data or data, pw)
+    except (ValueError, TypeError, OSError) as e:
+        raise ConfigError(f'cannot load the certificate or its private key ({_short(e)})')
+    if cert is None or key is None:
+        raise ConfigError('the certificate file has no certificate or no private key')
+    if not isinstance(key, rsa.RSAPrivateKey):
+        raise ConfigError('the private key must be an RSA key')
+    spki = (serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    if cert.public_key().public_bytes(*spki) != key.public_key().public_bytes(*spki):
+        raise ConfigError('the private key does not belong to the certificate')
+    der = cert.public_bytes(serialization.Encoding.DER)
+    return CertInfo('pfx' if pfx else 'pem', cert.subject.rfc4514_string()[:500], cert.not_valid_after_utc,
+                    _b64url(hashlib.sha256(der).digest()), key)
+
+
+def _short(e: Exception) -> str:
+    return ' '.join(str(e).split())[:200] or type(e).__name__
+
 class Credential:
-    """The certificate and private key of a tenant, read once."""
+    """The certificate and private key of a tenant, read once (from its files, or from the panel's uploaded data)."""
 
     def __init__(self, tenant: Tenant):
-        from cryptography import x509
-        from cryptography.hazmat.primitives import hashes, serialization
-        from cryptography.hazmat.primitives.serialization import pkcs12
-
-        password = tenant.certificate_password.encode('utf-8') if tenant.certificate_password else None
-        try:
-            with open(tenant.certificate_file, 'rb') as f:
-                data = f.read()
-        except OSError as e:
-            raise ConfigError(f'tenant "{tenant.name}": cannot read certificate_file: {e.strerror}')
-        try:
-            if tenant.certificate_file.lower().endswith(('.pfx', '.p12')):
-                key, cert, _extra = pkcs12.load_key_and_certificates(data, password)
-            else:
-                cert = x509.load_pem_x509_certificate(data)
-                key_data = data
+        if tenant.certificate_data:
+            data, key_data = tenant.certificate_data, tenant.private_key_data or b''
+            pfx = not is_pem(data)
+        else:
+            try:
+                with open(tenant.certificate_file, 'rb') as f:
+                    data = f.read()
+                key_data = b''
                 if tenant.private_key_file:
                     with open(tenant.private_key_file, 'rb') as f:
                         key_data = f.read()
-                key = serialization.load_pem_private_key(key_data, password)
-        except (ValueError, TypeError, OSError) as e:
-            raise ConfigError(f'tenant "{tenant.name}": cannot load the certificate or its private key ({e})')
-        if cert is None or key is None:
-            raise ConfigError(f'tenant "{tenant.name}": the certificate file has no certificate or no private key')
-        from cryptography.hazmat.primitives.asymmetric import rsa
-        if not isinstance(key, rsa.RSAPrivateKey):
-            raise ConfigError(f'tenant "{tenant.name}": the private key must be an RSA key')
-        der = cert.public_bytes(serialization.Encoding.DER)
-        self.key = key
-        self.not_after = cert.not_valid_after_utc
-        self.x5t_s256 = _b64url(hashlib.sha256(der).digest())
-        self._hashes = hashes
+            except OSError as e:
+                raise ConfigError(f'tenant "{tenant.name}": cannot read certificate_file: {e.strerror}')
+            pfx = tenant.certificate_file.lower().endswith(('.pfx', '.p12'))
+        try:
+            info = parse_certificate(data, key_data, tenant.certificate_password, pfx)
+        except ConfigError as e:
+            raise ConfigError(f'tenant "{tenant.name}": {e}')
+        self.key = info.key
+        self.not_after = info.not_after
+        self.subject = info.subject
+        self.x5t_s256 = info.x5t_s256
+        self.format = info.format
 
     def assertion(self, tenant: Tenant, now: float) -> str:
         """The signed JWT that proves the app's identity (PS256)."""
@@ -317,7 +397,7 @@ class Credential:
         }
         signing_input = (_b64url(json.dumps(header, separators=(',', ':')).encode()) + '.' +
                          _b64url(json.dumps(claims, separators=(',', ':')).encode()))
-        hashes = self._hashes
+        from cryptography.hazmat.primitives import hashes
         signature = self.key.sign(
             signing_input.encode('ascii'),
             padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=padding.PSS.DIGEST_LENGTH),
@@ -973,14 +1053,14 @@ def _hint(e: GraphError) -> str:
     return ''
 
 
-def enabled_tenants() -> List[Tenant]:
-    """The tenants to import (none when the import is off or not configured)."""
+def enabled_tenants(panel: Optional[List[Tenant]] = None) -> List[Tenant]:
+    """The tenants to import (none when the import is off or not configured); a broken file raises ``ConfigError``."""
     if not settings.import_exchange_online:
         return []
-    path = settings.exchange_online_config
-    if not path or not os.path.exists(path):
-        return []
-    return [t for t in load_tenants(path) if t.enabled]
+    src = combine(panel)
+    if src.errors and panel is None:
+        raise ConfigError(src.errors[0])
+    return [t for t in src.tenants if t.enabled]
 
 
 async def migrate(state: dict, names: Iterable[str], purge, persist: Callable[[dict], None]):
@@ -1018,17 +1098,21 @@ async def migrate(state: dict, names: Iterable[str], purge, persist: Callable[[d
 
 async def run_import(save, now: Optional[datetime] = None, transport: Transport = http_request,
                      clock: Callable[[], float] = time.time, purge=None,
-                     sleep: Callable[[float], None] = time.sleep) -> List[TenantResult]:
+                     sleep: Callable[[float], None] = time.sleep, panel: Optional[List[Tenant]] = None,
+                     broken: Optional[Dict[str, str]] = None, report=None) -> List[TenantResult]:
     """One import run for all tenants (called by the mail log import; does nothing before its interval is up).
-    ``purge``: see :func:`migrate`."""
+    ``purge``: see :func:`migrate`. ``panel`` / ``broken``: the tenants of the administration panel and the names of
+    its entries that cannot be used (``None``: the file only). ``report(result)`` (async) gets the result of every
+    tenant that ran."""
     if not settings.import_exchange_online:
         log.info('Exchange Online: off (IMPORT_EXCHANGE_ONLINE=false)')
         return []
-    try:
-        tenants = enabled_tenants()
-    except ConfigError as e:
-        log.error('Exchange Online: %s - nothing imported', e)
+    src = combine(panel, broken)
+    for e in src.errors:
+        log.error('Exchange Online: %s - %s', e, 'nothing imported' if panel is None else 'tenant(s) skipped')
+    if src.errors and panel is None:
         return []
+    tenants = [t for t in src.tenants if t.enabled]
     if not tenants:
         return []
     now = now or datetime.now(timezone.utc)
@@ -1046,7 +1130,7 @@ async def run_import(save, now: Optional[datetime] = None, transport: Transport 
         except OSError as e:
             log.error('Exchange Online: cannot write the state file %s: %s', path, e)
 
-    await migrate(state, {t.name for t in load_tenants(settings.exchange_online_config)}, purge, persist)
+    await migrate(state, set(src.names), purge, persist)
     deadline = clock() + max(10, settings.exchange_online_run_seconds)
     results = []
     names = {t.name for t in tenants}
@@ -1057,6 +1141,11 @@ async def run_import(save, now: Optional[datetime] = None, transport: Transport 
             continue
         res = await import_tenant(tenant, st, save, now, deadline, transport, clock, sleep)
         results.append(res)
+        if report is not None:
+            try:
+                await report(res)
+            except Exception as e:      # the result is only informative: never stop the import for it
+                log.warning('Exchange Online "%s": cannot store the result of this run: %s', tenant.name, e)
         if res.error:
             log.error('Exchange Online "%s": %s', tenant.name, res.error)
         log.info('Exchange Online "%s": %d record(s), %d document(s) saved, %d unchanged, %d detail request(s), '
@@ -1073,8 +1162,9 @@ async def run_import(save, now: Optional[datetime] = None, transport: Transport 
             save_state(path, state)
         except OSError as e:
             log.error('Exchange Online: cannot write the state file %s: %s', path, e)
-    # tenants removed from the config are forgotten
-    state['tenants'] = {k: v for k, v in state['tenants'].items() if k in names}
+    # tenants removed from the config (or disabled) are forgotten - not while a source could not be read completely
+    if not src.errors:
+        state['tenants'] = {k: v for k, v in state['tenants'].items() if k in names}
     try:
         save_state(path, state)
     except OSError as e:
@@ -1086,53 +1176,67 @@ async def run_import(save, now: Optional[datetime] = None, transport: Transport 
 # exotest
 # ----------------------------------------------------------------------------------------------------------------------
 
-def check(name: Optional[str] = None, out=print, transport: Transport = http_request) -> bool:
+def check(name: Optional[str] = None, out=print, transport: Optional[Transport] = None,
+          panel: Optional[List[Tenant]] = None, broken: Optional[Dict[str, str]] = None) -> bool:
     """``manage.py exotest``: the configuration, a token and the last hour of each tenant (or of ``name``); for tenants
-    with ``headers = true`` also one header request."""
+    with ``headers = true`` also one header request. ``panel`` / ``broken``: see :func:`run_import`."""
     path = settings.exchange_online_config
     if not settings.import_exchange_online:
         out('IMPORT_EXCHANGE_ONLINE=false: the import is off (checking the configuration anyway)')
-    if not path or not os.path.exists(path):
-        out(f'No tenants file at {path} (EXCHANGE_ONLINE_CONFIG)')
-        return False
-    try:
-        tenants = load_tenants(path)
-    except ConfigError as e:
+    src = combine(panel, broken)
+    for e in src.errors:
         out(f'Configuration error: {e}')
+    if src.errors and panel is None:
         return False
+    tenants = src.tenants
+    if not tenants and not src.errors:
+        out(f'No tenants in the administration panel and no tenants file at {path} (EXCHANGE_ONLINE_CONFIG)')
+        return False
+    for t in src.overridden:
+        out(f'{t.name}: the entry of {path} is not used (the panel has a tenant of this name)')
     if name:
         tenants = [t for t in tenants if t.name.lower() == name.lower()]
         if not tenants:
-            out(f'No tenant named "{name}" in {path}')
+            out(f'No tenant named "{name}"')
             return False
-    ok = True
+    ok = not src.errors
     for t in tenants:
-        out(f'--- {t.name} (tenant {t.tenant_id}, app {t.client_id}, {t.auth}{"" if t.enabled else ", disabled"})')
-        client = GraphClient(t, transport)
-        try:
-            if t.auth == 'certificate':
-                cred = Credential(t)
-                out(f'certificate: valid until {cred.not_after:%Y-%m-%d}, x5t#S256 {cred.x5t_s256}')
-            client.token()
-            out('sign-in: OK')
-            now = datetime.now(timezone.utc)
-            rows = client.traces(now - timedelta(hours=1) - END_MARGIN, now - END_MARGIN)
-            ids = {str(r.get('id') or '') for r in rows}
-            out(f'message trace, last hour: {len(rows)} record(s), {len(ids)} trace id(s), '
-                f'{len(group_rows(rows))} message(s)')
+        ok = check_tenant(t, out, transport) and ok
+    return ok
+
+
+def check_tenant(t: Tenant, out=print, transport: Optional[Transport] = None, records: bool = True) -> bool:
+    """``exotest`` of one tenant: certificate, sign-in, the last hour (``records``: a few records printed raw) and the
+    header request of tenants with headers. Never prints a token or a secret."""
+    where = 'panel' if t.source == 'panel' else 'file'
+    out(f'--- {t.name} (tenant {t.tenant_id}, app {t.client_id}, {t.auth}, {where}'
+        f'{"" if t.enabled else ", disabled"})')
+    client = GraphClient(t, transport or http_request)
+    try:
+        if t.auth == 'certificate':
+            cred = Credential(t)
+            out(f'certificate: valid until {cred.not_after:%Y-%m-%d}, x5t#S256 {cred.x5t_s256}')
+            client._credential = cred
+        client.token()
+        out('sign-in: OK')
+        now = datetime.now(timezone.utc)
+        rows = client.traces(now - timedelta(hours=1) - END_MARGIN, now - END_MARGIN)
+        ids = {str(r.get('id') or '') for r in rows}
+        out(f'message trace, last hour: {len(rows)} record(s), {len(ids)} trace id(s), '
+            f'{len(group_rows(rows))} message(s)')
+        if records:
             for r in rows[:5]:
                 out('  ' + json.dumps({k: r.get(k) for k in ('id', 'receivedDateTime', 'status', 'senderAddress',
                                                              'recipientAddress', 'messageId', 'size', 'fromIP',
                                                              'toIP')}, ensure_ascii=False))
-            if t.headers:
-                ok = check_headers(client, rows, out) and ok
-        except (GraphError, ConfigError) as e:
-            out(f'ERROR: {e}{_hint(e) if isinstance(e, GraphError) else ""}')
-            ok = False
-        except OSError as e:
-            out(f'ERROR: connection failed: {e}')
-            ok = False
-    return ok
+        if t.headers:
+            return check_headers(client, rows, out)
+        return True
+    except (GraphError, ConfigError) as e:
+        out(f'ERROR: {e}{_hint(e) if isinstance(e, GraphError) else ""}')
+    except OSError as e:
+        out(f'ERROR: connection failed: {e}')
+    return False
 
 
 def check_headers(client: GraphClient, rows: List[dict], out=print) -> bool:

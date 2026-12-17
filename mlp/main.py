@@ -994,9 +994,9 @@ async def import_mail_logs(files: List[str]):
             incremental.commit()
 
 
-def exchange_online_configured() -> bool:
-    return settings.import_exchange_online and bool(settings.exchange_online_config) and \
-        os.path.exists(settings.exchange_online_config)
+async def exchange_online_configured() -> bool:
+    """The Exchange Online import is on and has tenants (in the panel or in the legacy tenants file)."""
+    return settings.import_exchange_online and await exchange_online_has_tenants()
 
 
 async def purge_exchange_online(host: str, delete: bool) -> Optional[datetime]:
@@ -1018,16 +1018,35 @@ async def purge_exchange_online(host: str, delete: bool) -> Optional[datetime]:
 
 
 async def import_exchange_online():
-    """The Exchange Online message trace (mlp.exchange_online); its errors never stop the mail log import."""
+    """The Exchange Online message trace (mlp.exchange_online) of the tenants of the panel and of the tenants file; its
+    errors never stop the mail log import."""
     if not settings.import_exchange_online:
-        if settings.exchange_online_config and os.path.exists(settings.exchange_online_config):
+        if await exchange_online_has_tenants():
             log.info('Exchange Online: off (IMPORT_EXCHANGE_ONLINE=false)')
+        return
+    from mlp import exo_tenants
+    try:
+        panel, broken = await exo_tenants.load_panel()
+    except Exception as e:
+        # without the panel's list the run could drop the state of its tenants: skip Exchange Online this time
+        log.error('Exchange Online: cannot read the tenants of the panel (%s) - skipped in this run', e)
         return
     try:
         from mlp.exchange_online import run_import
-        await run_import(save_documents, purge=purge_exchange_online)
+        await run_import(save_documents, purge=purge_exchange_online, panel=panel, broken=broken,
+                         report=exo_tenants.save_status)
     except Exception:
         log.exception('Exchange Online import failed')
+
+
+async def exchange_online_has_tenants() -> bool:
+    if settings.exchange_online_config and os.path.exists(settings.exchange_online_config):
+        return True
+    try:
+        from mlp import exo_tenants
+        return await exo_tenants.configured()
+    except Exception:
+        return False
 
 
 async def apply_panel_settings():
@@ -1086,7 +1105,7 @@ async def main():
         try:
             if files:
                 await import_mail_logs(files)
-            elif exchange_online_configured():
+            elif await exchange_online_configured():
                 log.info('No mail log files found (MAIL_LOG_PATH=%s, MAIL_LOG_FILENAME=%s) - importing Exchange Online '
                          'only', settings.mail_log_path, settings.mail_log_filename)
             else:

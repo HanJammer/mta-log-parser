@@ -182,7 +182,10 @@ the related messages API and the threads; `thread_timestamp` (2.8, sparse): `tim
 Messages of Microsoft 365 tenants, read from the Microsoft Graph message trace API (the Reporting Web Service it replaced
 was retired in April 2026), stored as `sent_mail` documents next to the mail logs.
 
-- Configuration: tenants in a TOML file (`EXCHANGE_ONLINE_CONFIG`, default `/app/exchange-online/tenants.toml`, a
+- Configuration (2.9): tenants are managed in the administration panel (*Exchange Online tenants* below: stored in
+  RethinkDB, secrets encrypted). The TOML file is the legacy / optional way and still works; a tenant defined in both
+  places is taken from the panel.
+- Legacy configuration: tenants in a TOML file (`EXCHANGE_ONLINE_CONFIG`, default `/app/exchange-online/tenants.toml`, a
   directory mounted read-only by docker compose), one `[[tenant]]` table each: `name` (shown as the server, `host`;
   letters, digits, `.`, `_`, `-`), `tenant_id` (GUID or domain), `client_id` (app registration), and either
   `client_secret` / `client_secret_file`, or `certificate_file` (PEM with the certificate, and the private key unless
@@ -257,7 +260,8 @@ was retired in April 2026), stored as `sent_mail` documents next to the mail log
   message includes `ok` once its headers are read (tenants without headers keep the digests of 2.7.1); a message whose
   records did not change is saved again only when its headers were read now (a try without them changes the state
   only).
-- `manage.py exotest [name]` (`run.sh exotest`): checks the config, gets a token and reads the last hour of each tenant
+- `manage.py exotest [name]` (`run.sh exotest`): checks the tenants of the panel and of the file (the panel wins for a
+  name in both), gets a token and reads the last hour of each tenant
   (a few records printed raw); for tenants with headers also one header request for a delivered message of that hour
   (a summary: number of headers and hops, SPF/DKIM/DMARC/compauth/SCL/BCL; no header values) or the error with a
   hint.
@@ -367,10 +371,12 @@ selection. Answer:
   `last -> out:*` (not when the last hop refused the message: `reject`/`quarantined`). Edge `count` = threads;
   edge `statuses` = one status per thread: a refusal (`reject`, `quarantined`) of the hop the edge leads to, else
   the delivery status of the hop it leaves (`sent` for edges out of `in:*`).
-- Cap: the time window is that of the filters (`timestamp__gt`/`__lt`) but at most `MAX_DAYS` (31) before its end
-  (default: now), read through `apply_filters` on the `timestamp` index. When more than `MAX_DOCS` (50 000, about
-  2.5 s to read) documents match, the start is moved forward (bisection with counts) so that the newest are kept.
-  `capped: true` when documents the filters let through were left out (older than the 31 days, or past the limit);
+- Cap: the time window is that of the filters (`timestamp__gt`/`__lt`) but at most `FLOWS_MAX_DAYS` (setting, default
+  31) before its end (default: now), read through `apply_filters` on the `timestamp` index. When more than
+  `FLOWS_MAX_DOCS` (setting, default 50 000, about 2.5 s to read) documents match, the start is moved forward
+  (bisection with counts) so that the newest are kept. Both are panel settings (group `general`, apply at once; the
+  cache key includes them). `capped: true` when documents the filters let through were left out (older than the
+  window, or past the limit);
   `range` is the window actually read (ISO 8601 UTC).
 - Answers are cached for 15 s per login and query (time bounds rounded to 15 s; at most 32 entries).
 - `threads` = threads with more than one source; `docs` = documents read.
@@ -397,9 +403,9 @@ GET `/api/process_check` → `{processing: bool}` (unchanged, no login needed).
   top-level.
 - Error codes: `UNAUTHORIZED` 401, `INVALID_CREDENTIALS` 401, `TOO_MANY_ATTEMPTS` 429 (+`Retry-After`),
   `CSRF_FAILED` 403, `INVALID_FILTER`/`INVALID_DATE`/`INVALID_ORDER`/`INVALID_PARAMETER`/`INVALID_BODY`/
-  `INVALID_ACCOUNT`/`LOCAL_AUTH_ONLY`/`INVALID_STATS_MODE`/`RESULT_TOO_LARGE`/`INVALID_SETTINGS` 400,
+  `INVALID_ACCOUNT`/`LOCAL_AUTH_ONLY`/`INVALID_STATS_MODE`/`RESULT_TOO_LARGE`/`INVALID_SETTINGS`/`INVALID_TENANT` 400,
   `FORBIDDEN`/`NO_ROLE` 403, `NOT_FOUND` 404,
-  `USER_EXISTS`/`ALREADY_SET_UP`/`LAST_ACCOUNT`/`LAST_ADMIN` 409, `QUERY_TIMEOUT` 504, `DB_UNAVAILABLE` 503,
+  `USER_EXISTS`/`ALREADY_SET_UP`/`LAST_ACCOUNT`/`LAST_ADMIN`/`TENANT_EXISTS`/`TENANT_HAS_DOCUMENTS` 409, `QUERY_TIMEOUT` 504, `DB_UNAVAILABLE` 503,
   `LDAP_BIND_ERROR`/`LDAP_CONFIG_ERROR`/`LDAP_UNAVAILABLE` 500, `LDAP_ERROR` 502, `LDAP_UNREACHABLE` 503.
 - Every response has `Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self'
   'unsafe-inline'; script-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; …` — the SPA
@@ -421,7 +427,8 @@ JSON arrays in the panel).
 - **Bootstrap-only** (env only, shown read-only in the panel; the app needs them before it can read the database, or
   they are deployment layout that a panel value would not change): `RETHINK_HOST`, `RETHINK_PORT`, `RETHINK_DB`,
   `RETHINK_USER`, `RETHINK_PASSWORD`, `SECRET_KEY`, `INSTANCE_PATH`, `PATH_PREFIX`, `DEBUG`, every file system path
-  (`MAIL_LOG_PATH`, `LOCK_FILE`, `PARSE_STATE_FILE`, `EXCHANGE_ONLINE_CONFIG`, `EXCHANGE_ONLINE_STATE`; an editable path
+  (`MAIL_LOG_PATH`, `LOCK_FILE`, `PARSE_STATE_FILE`, `EXCHANGE_ONLINE_CONFIG` - the legacy tenants file,
+  `EXCHANGE_ONLINE_STATE`; an editable path
   together with the editable parser patterns would let an admin import `.env` and read secrets), and the variables
   only `run.sh` / docker compose read (`HOST`, `PORT`, `GU_WORKERS`, `PARSE_INTERVAL`, `COMMAND`, `MAIL_LOG_GID`,
   `RETHINK_EXP_GUI_PORT`; shown as "shell" values, never used by Python).
@@ -444,8 +451,52 @@ JSON arrays in the panel).
   (non-secret values are logged).
 - Rescue: `manage.py settings list` / `manage.py settings reset KEY…|--all` (`run.sh settings …`) for a lock-out (bad
   `LDAP_CONNECT`, wrong admin group).
-- Structured sections (later: the Exchange Online tenants with their secrets) become another registry group with a
-  `kind: "table"` entry and their own endpoint; the store, encryption and audit are shared.
+- Structured sections have their own table and endpoints and share the encryption and the audit log: the Exchange
+  Online tenants (below).
+
+### Exchange Online tenants (2.9, `mlp/exo_tenants.py`)
+
+Tenants are managed in the panel (tab *Exchange Online*); `.env` keeps only what the container needs to start.
+
+- Table `exo_tenants`, one row per tenant: `{id: <name lower case>, name, tenant_id, client_id, auth: "secret" |
+  "certificate", enabled, details: "failed" | "all" | "none", headers, enc: <Fernet token>, certificate: {format:
+  "pem" | "pfx", subject, not_after, x5t_s256} | null, created_at, updated_at, updated_by}`. `enc` holds the secrets
+  as one encrypted JSON object (the key of the settings store, HKDF info `mlp-settings-v1`): `client_secret`, or
+  `certificate` (the uploaded PEM or PFX file, base64), `private_key` (an optional separate PEM key, base64) and
+  `certificate_password`. The certificate is parsed in memory (`cryptography`) and never written to disk. The
+  `certificate` metadata (subject, expiry, x5t#S256 thumbprint - the value Entra shows for an uploaded certificate)
+  is stored in plain text, so the list never parses a certificate again.
+- Validation (the same rules as the TOML file): `name` 1-63 letters, digits, `.`, `_`, `-`, starting with a letter or
+  digit, unique ignoring case; `tenant_id` (a GUID or a domain, at most 255 characters, no spaces or `/`),
+  `client_id` (GUID); either a client secret (at most 1024 characters) or a certificate. A certificate upload is at
+  most 32 KiB and a separate key 8 KiB (base64 in JSON, both stay under the request limit of 64 KiB; a larger request
+  is refused with `413 TOO_LARGE`), PEM (`-----BEGIN`) or PKCS#12 (anything else), and must load with the
+  given password into an X.509 certificate and an RSA private key that belong together; anything else is refused
+  with `400 INVALID_TENANT` and `errors: {field: message}`.
+- Secrets are write-only: the API answers with `secret_set` and the certificate metadata only. On a change an omitted
+  secret keeps the stored one; switching the kind (`auth`) needs the new secret or certificate and drops the old
+  one; a new password alone is checked against the stored certificate. Secrets are only ever sent to
+  `login.microsoftonline.com` (the tenant id is a path segment), so a changed tenant or client id does not need the
+  secret again.
+- Precedence: panel tenants, then the tenants of the TOML file (`EXCHANGE_ONLINE_CONFIG`, optional) whose name is not
+  in the panel (ignoring case): **a tenant defined in both places is taken from the panel** (the file entry is shown
+  as overridden). A broken TOML file does not stop the panel tenants (its error is logged and shown in the panel).
+  "Import into the panel" copies file tenants with their secrets, read from the files they name, into the table
+  (the file stays; its entries are then overridden).
+- Rename: the name is the `host` of the tenant's documents and part of their ids, and access lists refer to it.
+  **A tenant that has documents cannot be renamed** (`409 TENANT_HAS_DOCUMENTS`; add a new tenant instead, the old
+  documents stay under the old name). Without documents the name may change; the import state of the old name is
+  dropped by the next run and the new name starts with the first read (`EXCHANGE_ONLINE_INITIAL_DAYS`).
+- Import: every run reads the table (and the file) at its start. A disabled or deleted tenant is not read any more;
+  its documents stay. When the table cannot be read (database error) or a tenant cannot be used (a secret that
+  cannot be decrypted after a change of the secret key, an unreadable file) the run goes on with the others and
+  keeps the import state of every tenant (positions are only dropped for tenants no longer configured when all
+  sources were read cleanly). `IMPORT_EXCHANGE_ONLINE` stays the kill switch.
+- Last result: table `exo_tenant_status`, `{id: <name lower case>, name, at, done, records, documents, unchanged,
+  details, headers, headers_found, header_errors, error}` written after each tenant's run (not when its interval or
+  the run's time limit skipped it).
+- Audit: `Exchange Online tenant <name> added / changed (<fields>) / renamed to <name> / deleted / imported from the
+  file by <login>`; changed secrets are named (`client_secret`, `certificate`), never their values.
 
 ### Roles
 
@@ -493,6 +544,12 @@ JSON arrays in the panel).
 | DELETE `/api/admin/access/<login>` | — | `204`; back to `DEFAULT_SERVER_ACCESS` |
 | PUT `/api/admin/servers` | `{admin_only: [...], default_access?}` | stores `ADMIN_ONLY_SERVERS` / `DEFAULT_SERVER_ACCESS` (settings store, audited); `200` = GET access |
 | POST `/api/admin/ldap-test` | `{login}` | `{ok, lines: [...]}` - the steps of `manage.py ldaptest` without the user bind, plus groups and the resulting role |
+| GET `/api/admin/exchange-online` | — | `{import_enabled, config_file, file_error, tenants: [{name, source: "panel"\|"file", overridden, tenant_id, client_id, auth, enabled, details, headers, secret_set, certificate: {format, subject, not_after, x5t_s256}\|null, error, status: {at, done, records, documents, unchanged, details, headers, headers_found, header_errors, error}\|null, updated_at, updated_by}]}`; panel tenants first, then file tenants (`overridden: true` = a panel tenant of the same name wins); `config_file` = the path when the file exists; `error` = the tenant cannot be used (e.g. a secret that cannot be decrypted, a certificate file that does not load). |
+| POST `/api/admin/exchange-online/tenants` | `{name, tenant_id, client_id, auth, enabled?, details?, headers?, client_secret?, certificate?: {data: <base64>, filename?}, private_key?: {data: <base64>}, certificate_password?}` | `201` the tenant entry; `400 INVALID_TENANT` with `errors: {field: message}`; `409 TENANT_EXISTS` |
+| PUT `/api/admin/exchange-online/tenants/<name>` | the fields to change (secrets: omitted = kept) | `200` the tenant entry; `404`; `400 INVALID_TENANT`; `409 TENANT_EXISTS` / `TENANT_HAS_DOCUMENTS` (rename) |
+| DELETE `/api/admin/exchange-online/tenants/<name>` | — | `204` (documents stay); a file tenant cannot be deleted here (`404`) |
+| POST `/api/admin/exchange-online/tenants/<name>/test` | — | `{ok, lines: [...]}` - `exotest` of the effective tenant of that name: certificate, sign-in, the last hour's counts (no records), the header request when `headers` is on, the error with a hint; never a token or a secret; at most 90 s |
+| POST `/api/admin/exchange-online/import` | `{names: [...]}` | copies file tenants (secrets read from their files) into the panel; `200` = the GET answer; `400 INVALID_TENANT` with `errors: {name: message}` (nothing stored) |
 
 ## Web UI
 
@@ -503,7 +560,9 @@ output is committed so a plain Python install works without Node). Quart serves 
 Screens: login / first-account setup; emails table; message detail (drawer); stats; accounts (local
 auth, admins only; operators change their own password from the user menu); settings (language, page size, theme
 light/dark/auto, density, auto-refresh, timezone display); help/tips; Administration (2.8, admins only,
-lazy-loaded route `/admin`): tab "Settings" (groups, search, value source default / `.env` / panel, reset,
+lazy-loaded route `/admin`): tab "Exchange Online" (2.9, `/admin/exchange-online`: tenants with auth kind,
+certificate expiry - a warning when it is less than 30 days away -, the last import result, add / edit dialog with a
+certificate upload, delete with confirmation, test, import of file tenants), tab "Settings" (groups, search, value source default / `.env` / panel, reset,
 write-only secrets, validation errors per field, apply-when notes, unsaved-changes bar, LDAP check of a
 login under the LDAP groups) and tab "Users & access" (role per local account, server list per user incl.
 LDAP logins before their first login, admin-only servers, default access).

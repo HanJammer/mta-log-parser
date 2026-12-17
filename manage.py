@@ -82,9 +82,20 @@ def runldaptest(opt):
 
 def runexotest(opt):
     import sys
-    from mlp import exchange_online
+    from mlp import exchange_online, exo_tenants
+    from mlp.core import close_rethink
     _panel_settings()
-    sys.exit(0 if exchange_online.check(opt.tenant) else 1)
+
+    async def panel():
+        try:
+            return await exo_tenants.load_panel()
+        except Exception as e:
+            print(f'Cannot read the tenants of the administration panel ({e}) - checking the tenants file only')
+            return None, None
+        finally:
+            await close_rethink()
+    tenants, broken = asyncio.run(panel())
+    sys.exit(0 if exchange_online.check(opt.tenant, panel=tenants, broken=broken) else 1)
 
 
 def runsettings(opt):
@@ -127,7 +138,7 @@ p_ldap.add_argument('login', help='Login as the user would type it')
 p_ldap.add_argument('--no-password', action='store_true', help='Only bind the service account and search')
 p_ldap.set_defaults(func=runldaptest)
 
-p_exo = subparser.add_parser('exotest', description='Check the Exchange Online tenants (EXCHANGE_ONLINE_CONFIG)')
+p_exo = subparser.add_parser('exotest', description='Check the Exchange Online tenants (administration panel and EXCHANGE_ONLINE_CONFIG)')
 p_exo.add_argument('tenant', nargs='?', help='Name of one tenant (default: all)')
 p_exo.set_defaults(func=runexotest)
 

@@ -1,5 +1,6 @@
 """
-Administration endpoints (2.8, admins only): settings panel, users and server access, LDAP check.
+Administration endpoints (2.8, admins only): settings panel, users and server access, LDAP check, Exchange Online
+tenants (2.9).
 Registered on the blueprint of :mod:`mlp.views` (same CSRF guard, request scope and error handling).
 See docs/DESIGN-v2.md, "Administration".
 """
@@ -8,7 +9,7 @@ import logging
 
 from quart import Response, g, jsonify
 
-from mlp import access, api, auth, config_store, settings
+from mlp import access, api, auth, config_store, exchange_online, exo_tenants, settings
 from mlp.core import get_rethink, run
 from mlp.views import EMAILS_TABLE, _json_body, admin_required, bp
 
@@ -168,3 +169,101 @@ async def admin_ldap_test():
         lines.append(f'Stopped waiting after {limit:g} s: the LDAP servers do not answer in time.')
     log.info('LDAP check of %r run by %r: %s', login, g.mlp_login, 'ok' if ok else 'failed')
     return jsonify({'ok': bool(ok), 'lines': [ln for part in lines for ln in str(part).split('\n')]})
+
+
+# --- Exchange Online tenants (2.9) ----------------------------------------------------------------
+
+TENANT_TEST_LIMIT = 90
+"""Seconds to wait for the check of a tenant (sign-in, an hour of message trace, one header request)"""
+
+
+def _tenant_error(e: Exception):
+    if isinstance(e, exo_tenants.TenantError):
+        return api.error('INVALID_TENANT', 'Some values are not valid.', 400, extra={'errors': e.errors})
+    if isinstance(e, exo_tenants.Conflict):
+        return api.error(e.code, str(e), 409)
+    return api.error('NOT_FOUND', 'No such tenant in the panel.', 404)
+
+
+_TENANT_ERRORS = (exo_tenants.TenantError, exo_tenants.Conflict, exo_tenants.NotFound)
+
+
+def _valid_tenant_name(name: str) -> bool:
+    return isinstance(name, str) and bool(exchange_online.NAME_RE.match(name))
+
+
+@bp.route('/api/admin/exchange-online', methods=['GET'])
+@admin_required
+async def admin_exo():
+    return jsonify(await exo_tenants.describe())
+
+
+@bp.route('/api/admin/exchange-online/tenants', methods=['POST'])
+@admin_required
+async def admin_exo_create():
+    body = await _json_body()
+    try:
+        return jsonify(await exo_tenants.create(body, g.mlp_login)), 201
+    except _TENANT_ERRORS as e:
+        return _tenant_error(e)
+
+
+@bp.route('/api/admin/exchange-online/tenants/<name>', methods=['PUT'])
+@admin_required
+async def admin_exo_update(name):
+    if not _valid_tenant_name(name):
+        return api.error('NOT_FOUND', 'No such tenant in the panel.', 404)
+    body = await _json_body()
+    try:
+        return jsonify(await exo_tenants.update(name, body, g.mlp_login))
+    except _TENANT_ERRORS as e:
+        return _tenant_error(e)
+
+
+@bp.route('/api/admin/exchange-online/tenants/<name>', methods=['DELETE'])
+@admin_required
+async def admin_exo_delete(name):
+    if not _valid_tenant_name(name):
+        return api.error('NOT_FOUND', 'No such tenant in the panel.', 404)
+    try:
+        await exo_tenants.delete(name, g.mlp_login)
+    except exo_tenants.NotFound as e:
+        return _tenant_error(e)
+    return Response('', status=204)
+
+
+@bp.route('/api/admin/exchange-online/tenants/<name>/test', methods=['POST'])
+@admin_required
+async def admin_exo_test(name):
+    if not _valid_tenant_name(name):
+        return api.error('NOT_FOUND', 'No such tenant.', 404)
+    try:
+        tenant = await exo_tenants.effective(name)
+    except exo_tenants.NotFound:
+        return api.error('NOT_FOUND', 'No such tenant.', 404)
+    except (ValueError, exchange_online.ConfigError) as e:
+        return jsonify({'ok': False, 'lines': [f'ERROR: {e}']})
+    lines = []
+    if not settings.import_exchange_online:
+        lines.append('IMPORT_EXCHANGE_ONLINE is off: the import does not run (checking the tenant anyway)')
+    try:
+        # the transport is looked up now (tests replace it)
+        ok = await asyncio.wait_for(asyncio.to_thread(exchange_online.check_tenant, tenant, lines.append,
+                                                      exchange_online.http_request, False),
+                                    timeout=TENANT_TEST_LIMIT)
+    except asyncio.TimeoutError:
+        ok = False
+        lines.append(f'Stopped waiting after {TENANT_TEST_LIMIT} s: Microsoft does not answer in time.')
+    log.info('Exchange Online check of tenant %s run by %r: %s', tenant.name, g.mlp_login, 'ok' if ok else 'failed')
+    return jsonify({'ok': bool(ok), 'lines': [ln for part in lines for ln in str(part).split('\n')]})
+
+
+@bp.route('/api/admin/exchange-online/import', methods=['POST'])
+@admin_required
+async def admin_exo_import():
+    body = await _json_body()
+    try:
+        await exo_tenants.import_from_file(body.get('names'), g.mlp_login)
+    except exo_tenants.TenantError as e:
+        return _tenant_error(e)
+    return jsonify(await exo_tenants.describe())
