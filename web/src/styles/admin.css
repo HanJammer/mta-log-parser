@@ -1,0 +1,467 @@
+/*
+ * Administration area (2.8, loaded with its route). Same tokens as the rest of the app; the one
+ * accent is the air-mail stripe on the bar that holds unsaved changes.
+ */
+.page-admin {
+  width: min(1180px, 100%);
+  margin: 0 auto;
+  padding: 24px var(--gutter) 32px;
+}
+
+/* ---------- tabs ---------- */
+.admin-tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid var(--line);
+}
+.admin-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px 10px;
+  color: var(--ink-2);
+  font-weight: 600;
+  text-decoration: none;
+}
+.admin-tab:hover {
+  color: var(--ink);
+}
+.admin-tab.active {
+  color: var(--ink);
+}
+.admin-tab.active::after {
+  content: '';
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--accent);
+}
+
+/* ---------- settings: group rail + list ---------- */
+.admin-settings {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+.admin-rail {
+  position: sticky;
+  top: calc(var(--topbar-h) + 16px);
+}
+.admin-rail ul {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rail-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px 6px 10px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.rail-item:hover {
+  background: var(--surface-3);
+  color: var(--ink);
+}
+.rail-item.is-dirty > span:first-child::after {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: 2px;
+}
+.admin-search {
+  margin-bottom: 8px;
+}
+.admin-search .input-wrap {
+  width: min(420px, 100%);
+}
+.setting-group {
+  margin-top: 20px;
+}
+.setting-group h2 {
+  margin-bottom: 4px;
+  font-size: var(--fs-lg);
+  scroll-margin-top: calc(var(--topbar-h) + 16px);
+}
+.setting-group h2:focus {
+  outline: none;
+}
+.group-intro {
+  max-width: 75ch;
+  margin: 0 0 10px;
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+}
+.setting-list {
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+}
+.setting {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 380px);
+  gap: 8px 24px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line-2);
+}
+.setting:last-child {
+  border-bottom: 0;
+}
+.setting.is-dirty {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.setting.is-invalid {
+  box-shadow: inset 3px 0 0 var(--danger);
+}
+.setting-key {
+  display: block;
+  font-size: var(--fs-md);
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.setting-desc {
+  max-width: 70ch;
+  margin: 3px 0 0;
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+}
+.setting-control {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.setting-control .input,
+.setting-control .select,
+.setting-control .input-wrap {
+  width: 100%;
+}
+.setting-control .setting-number {
+  max-width: 160px;
+}
+.admin-textarea {
+  height: auto;
+  padding: 6px 9px;
+  line-height: 1.45;
+  resize: vertical;
+}
+.setting-switch {
+  min-height: 32px;
+}
+.setting-readonly {
+  display: block;
+  padding: 6px 9px;
+  border: 1px dashed var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.setting-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  font-size: var(--fs-xs);
+}
+/* where the value comes from: default, .env, the panel, or .env only (bootstrap) */
+.source {
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  color: var(--ink-3);
+  font-weight: 650;
+  line-height: 18px;
+}
+.source-env {
+  border-color: transparent;
+  background: var(--surface-3);
+  color: var(--ink-2);
+}
+.source-panel {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.source-bootstrap,
+.source-shell {
+  border-style: dashed;
+}
+.applies {
+  color: var(--ink-3);
+}
+.applies.is-warn {
+  color: var(--st-deferred);
+  font-weight: 650;
+}
+.unsaved {
+  color: var(--accent-text);
+  font-weight: 650;
+}
+.setting-reset {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
+
+/* ---------- unsaved changes ---------- */
+.savebar {
+  position: sticky;
+  bottom: 12px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+  padding: 10px 12px 10px 22px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+}
+.savebar::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 8px;
+  background: var(--stripe);
+}
+.savebar-text {
+  flex: 1;
+  margin: 0;
+  font-weight: 600;
+}
+.savebar-errors {
+  margin-left: 10px;
+  color: var(--danger);
+}
+
+/* ---------- LDAP check ---------- */
+.ldap-check {
+  margin-top: 12px;
+  padding: 12px 16px 14px;
+  border: 1px dashed var(--line);
+  border-radius: var(--r-lg);
+}
+.ldap-check h3 {
+  margin-bottom: 2px;
+  font-size: var(--fs-md);
+}
+.ldap-check-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ldap-check-form .input {
+  width: min(280px, 100%);
+}
+.ldap-result {
+  margin-top: 10px;
+}
+.ldap-result-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px;
+  font-weight: 650;
+}
+.ldap-result.is-ok .ldap-result-head {
+  color: var(--st-sent);
+}
+.ldap-result.is-fail .ldap-result-head {
+  color: var(--danger);
+}
+.ldap-result pre {
+  max-height: 320px;
+  margin: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  font-size: var(--fs-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- users & access ---------- */
+.admin-access {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.admin-panel h2 {
+  margin-bottom: 4px;
+  font-size: var(--fs-lg);
+}
+.admin-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.access-default {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 4px 0 12px;
+}
+.server-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--line-2);
+}
+.server-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  border-bottom: 1px solid var(--line-2);
+}
+.server-host {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tag-quiet {
+  background: var(--surface-3);
+  color: var(--ink-2);
+}
+.admin-table-wrap {
+  overflow-x: auto;
+}
+.admin-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.admin-table th,
+.admin-table td {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--line-2);
+  text-align: left;
+  vertical-align: middle;
+}
+.admin-table thead th {
+  color: var(--ink-3);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+.admin-table tbody th {
+  font-weight: 600;
+}
+.admin-table tbody th .tag {
+  margin-left: 8px;
+  font-family: var(--font-ui);
+}
+.admin-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+.admin-table-actions {
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* ---------- access dialog ---------- */
+.choice-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.choice-group legend {
+  margin-bottom: 6px;
+  font-weight: 650;
+}
+.choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 5px 0;
+  cursor: pointer;
+}
+.choice input {
+  margin-top: 3px;
+}
+.choice-label {
+  display: block;
+}
+.choice-hint {
+  display: block;
+  color: var(--ink-3);
+  font-size: var(--fs-sm);
+}
+.server-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 2px 0 0 24px;
+}
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+}
+.server-extra {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+.server-extra .input {
+  flex: 1;
+}
+.note {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  color: var(--ink-2);
+}
+
+@media (max-width: 860px) {
+  .admin-settings {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .admin-rail {
+    position: static;
+    overflow-x: auto;
+  }
+  .admin-rail ul {
+    flex-direction: row;
+  }
+  .rail-item {
+    white-space: nowrap;
+  }
+  .setting {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

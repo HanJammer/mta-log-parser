@@ -8,15 +8,17 @@ import html
 import logging
 import os
 import time
+from datetime import timedelta
 from functools import wraps
 from typing import Optional
 
 from quart import Blueprint, Response, current_app, g, jsonify, request, session
 from rethinkdb import r
 
-from mlp import api, auth, settings, stats
+from mlp import access, api, auth, config_store, settings, stats, threads
 from mlp.core import get_rethink, message_key, run
-from mlp.queries import THREAD_INDEX, FilterError, Filters, apply_filters, parse_filters, parse_order
+from mlp.queries import (NO_SERVERS, THREAD_INDEX, FilterError, Filters, apply_filters, host_scope, host_scope_predicate,
+                         parse_filters, parse_order, set_host_scope)
 from mlp.security import csrf_ok
 from mlp import flows
 
@@ -70,31 +72,72 @@ def _session_lifetime() -> int:
     return max(settings.session_lifetime_hours, 1) * 3600
 
 
+async def _ldap_session_role(login: str) -> Optional[str]:
+    """
+    Role of an LDAP session: re-checked with the service account every ``ROLE_RECHECK_MINUTES`` and at once when the
+    group settings changed. LDAP unreachable: the known role stays, the next check a minute later.
+    """
+    role = session.get('role')
+    fp = auth.ldap_group_fingerprint()
+    if not auth.ldap_groups_configured():
+        if role != 'admin' or session.get('rfp') != fp:
+            session.update(role='admin', rfp=fp)
+        return 'admin'
+    now = time.time()
+    period = max(settings.role_recheck_minutes, 1) * 60
+    if role in access.ROLES and session.get('rfp') == fp and now - session.get('rchk', 0) < period:
+        return role
+    try:
+        found, new = await auth.ldap_lookup_role(login)
+    except auth.AuthError as e:
+        if role in access.ROLES and session.get('rfp') == fp:
+            session['rchk'] = int(now - period + 60)
+            log.warning('LDAP role check of %r failed (%s) - keeping the role %s for now', login, e.error_code, role)
+            return role
+        log.warning('LDAP role check of %r failed (%s) after a settings change - ending the session', login, e.error_code)
+        return None
+    if not found or new is None:
+        log.info('LDAP role check: %r has no access any more - session ended', login)
+        return None
+    if new != role:
+        log.info('LDAP role check: role of %r is now %s', login, new)
+    session.update(role=new, rchk=int(now), rfp=fp)
+    return new
+
+
 async def current_login() -> Optional[str]:
     """
     Login of the authenticated user, or None. The session is dropped when it expired, the auth
-    mode changed, or (local accounts) the account was deleted or its password changed.
+    mode changed, (local accounts) the account was deleted or its password changed, or (LDAP) the
+    periodic group check found no role any more. Also sets the user's role (``g.mlp_role``) and the
+    servers the request may read (:func:`mlp.queries.set_host_scope`).
     """
     if 'mlp_login' in g:
         return g.mlp_login
     login = session.get('login')
     mode = session.get('auth')
     iat = session.get('iat')
-    result = None
+    result, role, servers = None, None, access.DEFAULT
     if login and mode == auth.auth_mode() and isinstance(iat, (int, float)) and 0 <= time.time() - iat <= _session_lifetime():
         if mode == 'local':
             row = await auth.get_user(login)
             if row is not None and auth.password_version(row) == session.get('pwv'):
-                result = login
+                arow = await access.get_row('local', login)
+                result, role, servers = login, access.local_role(arow), access.row_servers(arow)
         else:
-            result = login          # LDAP is only asked at login; afterwards the session expiry applies
+            role = await _ldap_session_role(login)
+            if role is not None:
+                result = login
+                servers = access.row_servers(await access.get_row('ldap', login))
     if result is None and session:
         session.clear()
     g.mlp_login = result
+    g.mlp_role = role if result is not None else None
+    set_host_scope(access.scope_for(g.mlp_role, servers) if result is not None else NO_SERVERS)
     return result
 
 
-def _start_session(login: str, row: dict = None):
+def _start_session(login: str, row: dict = None, role: str = None):
     session.clear()
     session.permanent = True
     session['login'] = login
@@ -102,7 +145,9 @@ def _start_session(login: str, row: dict = None):
     session['iat'] = int(time.time())
     if row is not None:
         session['pwv'] = auth.password_version(row)
-    g.mlp_login = login
+    if session['auth'] == 'ldap':
+        session.update(role=role, rchk=int(time.time()), rfp=auth.ldap_group_fingerprint())
+    g.pop('mlp_login', None)
 
 
 def login_required(f):
@@ -110,6 +155,18 @@ def login_required(f):
     async def wrapper(*args, **kwargs):
         if await current_login() is None:
             return api.error('UNAUTHORIZED', 'Authentication required.', 401)
+        return await f(*args, **kwargs)
+    return wrapper
+
+
+def admin_required(f):
+    """Login and the role ``admin`` (checked on the server for every call)."""
+    @wraps(f)
+    async def wrapper(*args, **kwargs):
+        if await current_login() is None:
+            return api.error('UNAUTHORIZED', 'Authentication required.', 401)
+        if g.mlp_role != 'admin':
+            return api.error('FORBIDDEN', 'Administrators only.', 403)
         return await f(*args, **kwargs)
     return wrapper
 
@@ -130,6 +187,17 @@ async def _csrf_guard():
                                         '"X-Requested-With: mlp".', 403)
 
 
+@bp.before_request
+async def _request_context():
+    # every request starts without access to any server; current_login() sets the user's servers (fail closed)
+    set_host_scope(NO_SERVERS)
+    # values changed in the administration panel (by another worker or the CLI) apply within seconds
+    await config_store.refresh_quietly()
+    cfg = current_app.config
+    cfg['SESSION_COOKIE_SECURE'] = settings.session_cookie_secure
+    cfg['PERMANENT_SESSION_LIFETIME'] = timedelta(hours=max(settings.session_lifetime_hours, 1))
+
+
 # --- session & accounts ------------------------------------------------------------------------
 
 @bp.route('/api/session', methods=['GET'])
@@ -143,6 +211,9 @@ async def api_session():
         'auth_mode': mode,
         'needs_setup': needs_setup,
         'version': _version(),
+        'role': g.mlp_role if login is not None else None,
+        # servers the user may see (null = all of them); never the admin-only list itself
+        'servers': host_scope().hosts() if login is not None else None,
         'config': {'mail_domain': settings.mail_domain},
     }
     if login is not None:
@@ -174,14 +245,20 @@ async def api_login():
                          headers={'Retry-After': str(wait)})
     row = None
     ldap_name = None
+    role = None
+    mode = auth.auth_mode()
     try:
-        if auth.auth_mode() == 'local':
+        if mode == 'local':
             row = await auth.authenticate_local(login, password)
             ok = row is not None
+            if ok:
+                role = access.local_role(await access.get_row('local', row['id']))
         else:
             # the account name from the directory: the same person may type sAMAccountName or userPrincipalName
-            ldap_name = await auth.authenticate_ldap(login, password)
-            ok = ldap_name is not None
+            res = await auth.authenticate_ldap_user(login, password)
+            ok = res is not None
+            if ok:
+                ldap_name, role = res
     except auth.AuthError as e:
         return api.error(e.error_code, e.message, e.status)
 
@@ -192,9 +269,13 @@ async def api_login():
 
     _throttle().success(ip, login)
     login = row['id'] if row is not None else (ldap_name or login)
-    _start_session(login, row)
-    log.info('Login of %r from %s', login, ip)
-    return jsonify({'login': login})
+    if role is None:
+        log.warning('Login of %r from %s refused: in none of the LDAP groups of MLP', login, ip)
+        return api.error('NO_ROLE', 'Your account has no access to this application.', 403)
+    _start_session(login, row, role)
+    await access.record_login(mode, login, role)
+    log.info('Login of %r (%s) from %s', login, role, ip)
+    return jsonify({'login': login, 'role': role})
 
 
 @bp.route('/api/logout', methods=['POST'])
@@ -214,30 +295,50 @@ async def api_setup():
         return api.error('INVALID_ACCOUNT', err, 400)
     if not await auth.create_user(body['login'], body['password']):
         return api.error('ALREADY_SET_UP', 'An account already exists.', 409)
+    await access.set_local_role(body['login'], 'admin', None)
     _start_session(body['login'], await auth.get_user(body['login']))
     log.info('First account %r created from %s', body['login'], request.remote_addr)
     return jsonify({'login': body['login']}), 201
 
 
+async def _users_with_roles() -> list:
+    users = await auth.list_users()
+    roles = await access.local_roles([u['login'] for u in users])
+    return [{'login': u['login'], 'role': roles[u['login']]} for u in users]
+
+
+async def _admin_count() -> int:
+    return sum(1 for u in await _users_with_roles() if u['role'] == 'admin')
+
+
+def _role_field(body: dict, default=None) -> Optional[str]:
+    role = body.get('role', default)
+    if role is not None and role not in access.ROLES:
+        raise FilterError(f'role must be one of {", ".join(access.ROLES)}.', 'INVALID_ACCOUNT')
+    return role
+
+
 @bp.route('/api/users', methods=['GET'])
-@login_required
+@admin_required
 @local_auth_only
 async def api_users():
-    return jsonify(await auth.list_users())
+    return jsonify(await _users_with_roles())
 
 
 @bp.route('/api/users', methods=['POST'])
-@login_required
+@admin_required
 @local_auth_only
 async def api_users_create():
     body = await _json_body()
     err = auth.validate_login(body.get('login')) or auth.validate_password(body.get('password'))
     if err:
         return api.error('INVALID_ACCOUNT', err, 400)
+    role = _role_field(body, 'operator')
     if not await auth.create_user(body['login'], body['password']):
         return api.error('USER_EXISTS', 'An account with this login already exists.', 409)
-    log.info('Account %r created by %r', body['login'], g.mlp_login)
-    return jsonify({'login': body['login']}), 201
+    await access.set_local_role(body['login'], role, g.mlp_login)
+    log.info('Account %r (%s) created by %r', body['login'], role, g.mlp_login)
+    return jsonify({'login': body['login'], 'role': role}), 201
 
 
 @bp.route('/api/users/<login>', methods=['PUT'])
@@ -245,27 +346,43 @@ async def api_users_create():
 @local_auth_only
 async def api_users_update(login):
     body = await _json_body()
-    err = auth.validate_password(body.get('password'))
+    role = _role_field(body)
+    password = body.get('password')
+    if g.mlp_role != 'admin' and (login != g.mlp_login or role is not None):
+        return api.error('FORBIDDEN', 'Operators may only change their own password.', 403)
+    if password is None and role is None:
+        return api.error('INVALID_ACCOUNT', 'Give a new password and/or a role.', 400)
+    err = auth.validate_password(password) if password is not None else None
     if err:
         return api.error('INVALID_ACCOUNT', err, 400)
-    row = await auth.set_password(login, body['password'])
-    if row is None:
+    if await auth.get_user(login) is None:
         return api.error('NOT_FOUND', 'No such account.', 404)
-    if login == g.mlp_login:
-        session['pwv'] = auth.password_version(row)     # keep the own session, drop the others
-    log.info('Password of account %r changed by %r', login, g.mlp_login)
-    return jsonify({'login': login})
+    if role is not None:
+        current = access.local_role(await access.get_row('local', login))
+        if current == 'admin' and role != 'admin' and await _admin_count() <= 1:
+            return api.error('LAST_ADMIN', 'The last administrator cannot lose the role.', 409)
+        if current != role:
+            await access.set_local_role(login, role, g.mlp_login)
+    if password is not None:
+        row = await auth.set_password(login, password)
+        if login == g.mlp_login:
+            session['pwv'] = auth.password_version(row)     # keep the own session, drop the others
+        log.info('Password of account %r changed by %r', login, g.mlp_login)
+    return jsonify({'login': login, 'role': access.local_role(await access.get_row('local', login))})
 
 
 @bp.route('/api/users/<login>', methods=['DELETE'])
-@login_required
+@admin_required
 @local_auth_only
 async def api_users_delete(login):
     if await auth.get_user(login) is None:
         return api.error('NOT_FOUND', 'No such account.', 404)
     if await auth.count_users() <= 1:
         return api.error('LAST_ACCOUNT', 'The last account cannot be deleted.', 409)
+    if access.local_role(await access.get_row('local', login)) == 'admin' and await _admin_count() <= 1:
+        return api.error('LAST_ADMIN', 'The last administrator cannot be deleted.', 409)
     await auth.delete_user(login)
+    await access.delete_local(login)
     log.info('Account %r deleted by %r', login, g.mlp_login)
     if login == g.mlp_login:
         session.clear()
@@ -291,9 +408,40 @@ def _int_arg(name: str, default: int) -> int:
         raise FilterError(f'{name} must be an integer.', 'INVALID_PARAMETER')
 
 
+async def visible_threads(table, conn, docs: list):
+    """
+    Users limited to some servers (2.8): ``thread_size`` / ``thread_first`` of the documents count only the entries
+    they may see, so neither the "+N" of a thread nor its first entry tells anything about hidden servers.
+    Unrestricted users keep the stored values.
+    """
+    scope = host_scope_predicate()
+    if scope is None:
+        return
+    keys = {}
+    for d in docs:
+        k = message_key(d.get('message_id')) if (d.get('thread_size') or 1) > 1 else ''
+        if k:
+            keys.setdefault(k, []).append(d)
+        elif 'thread_size' in d:
+            d['thread_size'], d['thread_first'] = 1, True
+    if not keys:
+        return
+    rows = await run(table.get_all(*keys, index='message_key').filter(scope).pluck('id', 'timestamp', 'message_id'),
+                     conn)
+    members = {}
+    for row in rows:
+        members.setdefault(message_key(row.get('message_id')), []).append(row)
+    for k, ds in keys.items():
+        visible = sorted(members.get(k, []), key=lambda row: threads._order({'t': row.get('timestamp'), 'id': row['id']}))
+        first = visible[0]['id'] if visible else None
+        for d in ds:
+            d['thread_size'] = max(len(visible), 1)
+            d['thread_first'] = first is None or d['id'] == first
+
+
 def _ordered_page_query(table, flt, indexes, order: str, order_dir: str):
     """Filtered query in the requested order; ordering goes through the field's index."""
-    if order == 'timestamp' and flt.unique and THREAD_INDEX in indexes:
+    if order == 'timestamp' and flt.unique and THREAD_INDEX in indexes and host_scope_predicate() is None:
         # one entry per mail in time order: the sparse index holds exactly those entries
         lo, hi = flt.ranges.get('timestamp', (None, None))
         idx = r.desc(THREAD_INDEX) if order_dir == 'desc' else THREAD_INDEX
@@ -346,6 +494,7 @@ async def api_emails():
 
     q = _ordered_page_query(table, flt, indexes, order, order_dir)
     docs = await run(q.skip(offset).limit(limit).without('lines', 'hops'), conn)
+    await visible_threads(table, conn, docs)
     return jsonify({
         'error': False, 'result': docs, 'count': count, 'remaining': max(count - offset, 0),
         'page': offset // limit + 1, 'total_pages': total_pages,
@@ -359,11 +508,13 @@ async def api_email(email_id):
     if len(email_id) > 512:
         return api.error('NOT_FOUND', 'No message with this id.', 404)
     doc = await run(db.table(EMAILS_TABLE).get(email_id), conn)
-    if doc is None:
+    if doc is None or not access.host_visible(doc.get('host')):     # a hidden server's message does not exist
         return api.error('NOT_FOUND', 'No message with this id.', 404)
+    await visible_threads(db.table(EMAILS_TABLE), conn, [doc])
     return jsonify(doc)
 
 
+STATUS_CODES = ('bounced', 'deferred', 'multiple', 'quarantined', 'reject', 'sent', 'unknown')
 RELATED_LIMIT = 50
 
 
@@ -377,8 +528,8 @@ async def api_related(email_id):
     table, conn, indexes = await _emails_table()
     if len(email_id) > 512:
         return api.error('NOT_FOUND', 'No message with this id.', 404)
-    doc = await run(table.get(email_id).pluck('id', 'message_id').default(None), conn)
-    if doc is None:
+    doc = await run(table.get(email_id).pluck('id', 'message_id', 'host').default(None), conn)
+    if doc is None or not access.host_visible(doc.get('host')):     # a hidden server's message does not exist
         return api.error('NOT_FOUND', 'No message with this id.', 404)
     key = message_key(doc.get('message_id'))
     if not key:
@@ -389,6 +540,7 @@ async def api_related(email_id):
     total = await run(q.count(), conn)
     rows = await run(q.without('lines').order_by(lambda d: d['timestamp'].default(None), 'id')
                      .limit(RELATED_LIMIT), conn)
+    await visible_threads(table, conn, rows)
     return jsonify({'error': False, 'result': rows, 'total': total})
 
 
@@ -404,6 +556,16 @@ async def api_facets():
             vals = await run(table.map(getter).distinct(), conn)
         return sorted(v for v in vals if isinstance(v, str) and v != '')
 
+    scope = host_scope()
+    if not scope.unrestricted:
+        # only the allowed servers' hosts and services; the status codes are a fixed vocabulary
+        pairs = await run(table.distinct(index='host_service'), conn) if 'host_service' in indexes else []
+        pairs = [p for p in pairs if isinstance(p, list) and len(p) == 2 and scope.allows(p[0])]
+        return jsonify({
+            'hosts': sorted({h for h, _ in pairs if isinstance(h, str) and h}),
+            'statuses': list(STATUS_CODES),
+            'services': sorted({s for _, s in pairs if isinstance(s, str) and s}),
+        })
     return jsonify({
         'hosts': await distinct('host', lambda row: row['host'].default('')),
         'statuses': await distinct('status_code', lambda row: row['status']['code'].default('')),
@@ -482,3 +644,7 @@ async def spa(client_route: str = ''):
     resp = Response(page, mimetype='text/html')
     resp.headers['Cache-Control'] = 'no-cache'
     return resp
+
+
+# administration endpoints (2.8) live in their own module and register on this blueprint
+from mlp import admin_views  # noqa: E402,F401

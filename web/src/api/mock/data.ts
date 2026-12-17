@@ -387,6 +387,14 @@ export function mockEmails(): Email[] {
       } as Email);
     });
   // threads (computed by the importer on the server): entries with the same Message-ID, the earliest first
+  assignThreads(list);
+  list.sort((a, b) => (b.timestamp ?? '').localeCompare(a.timestamp ?? ''));
+  cache = list;
+  return list;
+}
+
+/** Sets thread_size / thread_first of the entries from the entries in `list` (mutates them). */
+export function assignThreads(list: Email[]): void {
   const key = (m?: string | null) => (m ?? '').replace(/^<|>$/g, '').toLowerCase();
   const groups = new Map<string, Email[]>();
   for (const e of list) {
@@ -407,9 +415,6 @@ export function mockEmails(): Email[] {
       e.thread_first = n === 0;
     });
   }
-  list.sort((a, b) => (b.timestamp ?? '').localeCompare(a.timestamp ?? ''));
-  cache = list;
-  return list;
 }
 
 /** Oldest first, ties by id (the order of a thread). */

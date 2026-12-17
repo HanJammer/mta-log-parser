@@ -2276,3 +2276,25 @@ body.is-resizing {
     justify-content: flex-start;
   }
 }
+
+/* ---------- roles (2.8): shown in the user menu and the account list ---------- */
+.menu-role {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+}
+.role-tag {
+  padding: 1px 7px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+  font-weight: 650;
+  white-space: nowrap;
+}
+.role-tag.role-admin {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}

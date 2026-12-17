@@ -22,13 +22,16 @@ export class ApiError extends Error {
   readonly code: string;
   /** seconds, from the `Retry-After` header (429) */
   readonly retryAfter?: number;
+  /** the whole error body (e.g. `errors: {KEY: message}` of INVALID_SETTINGS) */
+  readonly details?: Record<string, unknown>;
 
-  constructor(status: number, code: string, message: string, retryAfter?: number) {
+  constructor(status: number, code: string, message: string, retryAfter?: number, details?: Record<string, unknown>) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
     this.retryAfter = retryAfter;
+    this.details = details;
   }
 }
 
@@ -105,6 +108,7 @@ export async function request<T>(method: string, path: string, options: RequestO
         (response.status === 401 ? 'UNAUTHORIZED' : response.status === 503 ? 'DB_UNAVAILABLE' : response.status === 504 ? 'QUERY_TIMEOUT' : `HTTP_${response.status}`),
       p.message ?? response.statusText,
       Number.isFinite(retry) ? retry : undefined,
+      payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : undefined,
     );
     if (response.status === 401 && !AUTH_PATHS.includes(path)) unauthorizedListener?.();
     throw err;

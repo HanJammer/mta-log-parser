@@ -16,6 +16,7 @@ Legacy ``equal=false`` turns every plain ``<field>=<text>`` filter into ``__not`
 """
 import json
 import re
+from contextvars import ContextVar
 from dataclasses import dataclass, field as dc_field
 from datetime import datetime, timezone
 from functools import reduce
@@ -199,6 +200,91 @@ def text_predicate(fname: str, op: str, value: str) -> Optional[Callable]:
     return lambda row: candidates(fname, row).contains(lambda s: s.match(pattern))
 
 
+# --- servers the current user may see (2.8) ------------------------------------------------------------
+
+@dataclass(frozen=True)
+class HostScope:
+    """
+    Servers (``host`` values) the current request may read. ``allowed`` None = every server, else exactly these;
+    ``denied`` is taken away from either (admin-only servers for an operator). Documents without a host have the host
+    ``''``: visible with "every server" only (unless ``''`` is listed explicitly).
+    """
+    allowed: Optional[frozenset] = None
+    denied: frozenset = frozenset()
+
+    @property
+    def unrestricted(self) -> bool:
+        return self.allowed is None and not self.denied
+
+    def hosts(self) -> Optional[List[str]]:
+        """The allowed hosts as a sorted list, or None when not limited to a list."""
+        return None if self.allowed is None else sorted(self.allowed - self.denied)
+
+    def allows(self, host) -> bool:
+        host = host if isinstance(host, str) else ''
+        if host in self.denied:
+            return False
+        return self.allowed is None or host in self.allowed
+
+    def predicate(self) -> Optional[Callable]:
+        """``lambda row: <bool ReQL>``, or None when nothing is restricted."""
+        hosts = self.hosts()
+        if hosts is not None:
+            if not hosts:
+                return lambda row: r.expr(False)
+            return lambda row: r.expr(hosts).contains(_s(row['host']))
+        if self.denied:
+            denied = sorted(self.denied)
+            return lambda row: r.expr(denied).contains(_s(row['host'])).not_()
+        return None
+
+
+UNRESTRICTED = HostScope()
+NO_SERVERS = HostScope(allowed=frozenset())
+
+#: Scope of the current web request. The web app sets :data:`NO_SERVERS` at the start of every request and the
+#: user's scope once the session is resolved (mlp.views); the importer and the CLI never set it (unrestricted).
+_HOST_SCOPE: ContextVar[Optional[HostScope]] = ContextVar('mlp_host_scope', default=None)
+
+
+def set_host_scope(scope: Optional[HostScope]):
+    return _HOST_SCOPE.set(scope)
+
+
+def host_scope() -> HostScope:
+    return _HOST_SCOPE.get() or UNRESTRICTED
+
+
+def host_scope_predicate() -> Optional[Callable]:
+    """Row predicate of the current request's server restriction (None = unrestricted). Use it in every query of
+    ``sent_mail`` that is not built with :class:`Filters` / :func:`apply_filters`."""
+    return host_scope().predicate()
+
+
+def first_visible_predicate(scope: Callable) -> Callable:
+    """
+    ``unique=1`` for a user limited to some servers: the entry opens its thread, or no entry of the thread that the
+    user may see comes before it (thread order of :mod:`mlp.threads`: time, entries without a time last, then id).
+    Costs one ``message_key`` lookup per entry that does not open its thread; unrestricted users use the index.
+    """
+    from mlp.threads import key_expr
+    table = r.db(settings.rethink_db).table('sent_mail')
+
+    def pred(row):
+        t = row['timestamp'].default(None)
+
+        def before(d):
+            dt = d['timestamp'].default(None)
+            return r.branch(
+                t.eq(None), dt.ne(None) | d['id'].lt(row['id']),
+                dt.ne(None) & (dt.lt(t) | (dt.eq(t) & d['id'].lt(row['id']))))
+        hidden_first = table.get_all(key_expr(row), index='message_key') \
+            .filter(lambda d: scope(d) & before(d)).is_empty()
+        # r.branch is lazy: the lookup runs only for entries that do not open their thread
+        return r.branch(row['thread_first'].default(True).ne(False), True, hidden_first)
+    return pred
+
+
 # --- parsing the query string --------------------------------------------------------------------
 
 @dataclass
@@ -213,14 +299,23 @@ class Filters:
 
     @property
     def empty(self) -> bool:
-        return not self.predicates and not self.ranges and not self.unique
+        """No filter and no server restriction of the current request (shortcuts over the whole table are safe)."""
+        return not self.predicates and not self.ranges and not self.unique and host_scope_predicate() is None
 
     def row_predicate(self, skip_range: Optional[str] = None, skip_unique: bool = False) -> Optional[Callable]:
-        """Combine everything (except the range on ``skip_range`` and, with ``skip_unique``, the thread filter that
-        an index already applied) into one ``lambda row: bool``."""
+        """
+        Combine everything (except the range on ``skip_range`` and, with ``skip_unique``, the thread filter that
+        an index already applied) into one ``lambda row: bool``, always including the server restriction of the
+        current request. For a user limited to some servers ``unique`` keeps the first entry of each thread *they may
+        see* (the stored ``thread_first`` may be on a hidden server).
+        """
         preds = list(self.predicates)
+        scope = host_scope_predicate()
+        if scope is not None:
+            preds.append(scope)
         if self.unique and not skip_unique:
-            preds.append(lambda row: row['thread_first'].default(True).ne(False))
+            preds.append(first_visible_predicate(scope) if scope is not None
+                         else (lambda row: row['thread_first'].default(True).ne(False)))
         for f, (lo, hi) in self.ranges.items():
             if f == skip_range:
                 continue
@@ -298,7 +393,8 @@ def apply_filters(table, flt: Filters, indexes: Iterable[str], range_index: Opti
         used = range_index
     elif range_index is None:
         used = next((f for f in flt.ranges if f in indexes), None)
-    if flt.unique and THREAD_INDEX in indexes and used in (None, 'timestamp') and range_index in (None, 'timestamp'):
+    if flt.unique and THREAD_INDEX in indexes and used in (None, 'timestamp') and range_index in (None, 'timestamp') \
+            and host_scope_predicate() is None:
         lo, hi = flt.ranges.get('timestamp', (None, None))
         q = table.between(r.minval if lo is None else lo, r.maxval if hi is None else hi,
                           index=THREAD_INDEX, left_bound='closed', right_bound='closed')

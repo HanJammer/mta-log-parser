@@ -4,10 +4,13 @@
  *
  * Toggles (localStorage, then reload): `mlp.mock.setup=1` (no accounts yet), `mlp.mock.ldap=1`,
  * `mlp.mock.processing=1` (parser running banner), `mlp.mock.slow=1` (2 s latency).
+ * Roles (2.8): log in as `admin` (administrator) or `postmaster` / any other login (operator);
+ * `postmaster` sees only mx01. The admin API is mocked in `./admin.ts`.
  */
 import type { Query } from '../client';
 import type { Email } from '../types';
-import { byTimeThenId, mockEmails } from './data';
+import { assignThreads, byTimeThenId, mockEmails } from './data';
+import { handleAdmin, mockRole, mockServers, mockUsers, onMockLogin, sessionServers, setMockRole } from './admin';
 
 const ls = {
   get: (k: string) => {
@@ -263,8 +266,17 @@ export async function handle(method: string, path: string, query: Query | undefi
   const authed = ls.get('mlp.mock.auth');
   const ldap = ls.get('mlp.mock.ldap') === '1';
 
+  const allHosts = [...new Set(mockEmails().map((e) => e.host ?? ''))].filter(Boolean).sort();
   if (path === '/session' && method === 'GET') {
-    const base = { authenticated: !!authed, login: authed, auth_mode: ldap ? 'ldap' : 'local', needs_setup: users.length === 0 && !ldap, version: '2.0.0-dev' };
+    const base = {
+      authenticated: !!authed,
+      login: authed,
+      auth_mode: ldap ? 'ldap' : 'local',
+      needs_setup: users.length === 0 && !ldap,
+      version: '2.0.0-dev',
+      role: authed ? mockRole(authed, ldap) : null,
+      servers: authed ? sessionServers(authed, ldap, allHosts) : null,
+    };
     if (!authed) return json(200, { ...base, config: { mail_domain: 'example.com' } });
     return json(200, {
       ...base,
@@ -284,14 +296,16 @@ export async function handle(method: string, path: string, query: Query | undefi
   if (path === '/login' && method === 'POST') {
     if (!b.login || !b.password || b.password === 'wrong') return err(401, 'INVALID_CREDENTIALS', 'Wrong login or password');
     ls.set('mlp.mock.auth', b.login);
-    return json(200, { login: b.login });
+    onMockLogin(b.login, ldap);
+    return json(200, { login: b.login, role: mockRole(b.login, ldap) });
   }
   if (path === '/setup' && method === 'POST') {
     if (users.length) return err(409, 'ALREADY_SET_UP', 'An account already exists.');
     users = [b.login];
+    setMockRole(b.login, 'admin', b.login);
     ls.set('mlp.mock.setup', null);
     ls.set('mlp.mock.auth', b.login);
-    return json(201, { login: b.login });
+    return json(201, { login: b.login, role: 'admin' });
   }
   if (path === '/logout') {
     ls.set('mlp.mock.auth', null);
@@ -301,26 +315,51 @@ export async function handle(method: string, path: string, query: Query | undefi
 
   if (path === '/process_check') return json(200, { processing: ls.get('mlp.mock.processing') === '1' });
 
+  const isAdmin = mockRole(authed, ldap) === 'admin';
+  const forbidden = () => err(403, 'FORBIDDEN', 'Administrators only.');
+  const admin = handleAdmin(json, method, path, (body ?? {}) as Record<string, unknown>, { login: authed, ldap, users, hosts: allHosts });
+  if (admin) return admin;
+
   if (path === '/users') {
     if (ldap) return err(400, 'LOCAL_AUTH_ONLY', 'Accounts are managed by LDAP.');
-    if (method === 'GET') return json(200, users.map((login) => ({ login })));
+    if (!isAdmin) return forbidden();
+    if (method === 'GET') return json(200, mockUsers(users));
     if (users.includes(b.login)) return err(409, 'USER_EXISTS', 'An account with this login already exists.');
     users = [...users, b.login];
-    return json(201, { login: b.login });
+    const role = b.role === 'admin' ? 'admin' : 'operator';
+    setMockRole(b.login, role, authed);
+    return json(201, { login: b.login, role });
   }
   const um = /^\/users\/(.+)$/.exec(path);
   if (um) {
     const login = decodeURIComponent(um[1]);
+    if (!isAdmin && (login !== authed || method !== 'PUT' || b.role)) return forbidden();
     if (!users.includes(login)) return err(404, 'NOT_FOUND', 'No such account');
-    if (method === 'PUT') return json(200, { login });
+    if (method === 'PUT') {
+      if (b.role === 'admin' || b.role === 'operator') {
+        const e = setMockRole(login, b.role, authed);
+        if (e) return err(409, e, 'The last administrator cannot lose the role.');
+      }
+      return json(200, { login, role: mockRole(login, false) });
+    }
     if (method === 'DELETE') {
       if (users.length === 1) return err(409, 'LAST_ACCOUNT', 'The last account cannot be deleted');
+      if (mockRole(login, false) === 'admin' && mockUsers(users).filter((u) => u.role === 'admin').length <= 1) {
+        return err(409, 'LAST_ADMIN', 'The last administrator cannot be deleted.');
+      }
       users = users.filter((u) => u !== login);
       return json(204, null);
     }
   }
 
-  const all = mockEmails();
+  // per-server access: an operator sees only the servers of their list
+  const visible = mockServers(authed, ldap, allHosts);
+  let all = mockEmails();
+  if (visible !== null) {
+    // threads count only the entries this user may see (like the server does for restricted users)
+    all = all.filter((e) => visible.includes(e.host ?? '')).map((e) => ({ ...e }));
+    assignThreads(all);
+  }
   if (path === '/facets') {
     return json(200, {
       hosts: [...new Set(all.map((e) => e.host ?? ''))].filter(Boolean).sort(),

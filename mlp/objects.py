@@ -5,7 +5,7 @@ from typing import List, Optional
 from dateutil.parser import parse
 from privex.helpers import Dictable, is_false
 
-from mlp.settings import log_timezone
+from mlp import settings
 
 import logging
 log = logging.getLogger(__name__)
@@ -25,7 +25,7 @@ class PostfixLog(Dictable):
 
     def __post_init__(self):
         if type(self.timestamp) is not datetime:
-            self.timestamp = log_timezone.localize(parse(self.timestamp))
+            self.timestamp = settings.log_timezone.localize(parse(self.timestamp))
         self.message = self.message.strip()
         self.queue_id = self.queue_id.strip()
 
@@ -73,7 +73,7 @@ class PostfixMessage(Dictable):
 
     def __post_init__(self):
         if type(self.timestamp) is not datetime:
-            self.timestamp = log_timezone.localize(parse(self.timestamp))
+            self.timestamp = settings.log_timezone.localize(parse(self.timestamp))
         self.queue_id = self.queue_id.strip()
 
     def __repr__(self):

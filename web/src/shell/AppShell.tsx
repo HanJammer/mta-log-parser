@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { BarChart3, CircleHelp, Inbox, LogOut, Settings2, ShieldCheck, UserRound, Users, Waypoints } from 'lucide-react';
+import { BarChart3, CircleHelp, Inbox, KeyRound, LogOut, Settings2, ShieldCheck, SlidersHorizontal, UserRound, Users, Waypoints } from 'lucide-react';
 import { api } from '../api/client';
 import { keys, useProcessing, useSession } from '../api/hooks';
 import type { Session } from '../api/types';
@@ -15,6 +15,8 @@ import { BrandMark } from './Brand';
 import { Footer } from './Footer';
 import { SettingsDialog } from './SettingsDialog';
 import { HelpDialog } from './HelpDialog';
+import { PasswordDialog } from '../pages/accounts/AccountsPage';
+import { draftStore } from '../pages/admin/draft';
 
 export function AppShell() {
   const { t } = useTranslation();
@@ -26,6 +28,7 @@ export function AppShell() {
   const [helpOpen, setHelpOpen] = useState(false);
   const linkSearch = filtersOnlySearch(location.search, defaultRange);
   const ldap = session.auth_mode === 'ldap';
+  const isAdmin = session.role === 'admin';
 
   return (
     <div className="shell">
@@ -56,9 +59,17 @@ export function AppShell() {
                 <span>LDAP</span>
               </span>
             ) : (
-              <NavLink to="/accounts" className="nav-link">
-                <Users size={15} aria-hidden="true" />
-                <span>{t('nav.accounts')}</span>
+              isAdmin && (
+                <NavLink to="/accounts" className="nav-link">
+                  <Users size={15} aria-hidden="true" />
+                  <span>{t('nav.accounts')}</span>
+                </NavLink>
+              )
+            )}
+            {isAdmin && (
+              <NavLink to="/admin" className="nav-link">
+                <SlidersHorizontal size={15} aria-hidden="true" />
+                <span>{t('admin.nav')}</span>
               </NavLink>
             )}
           </nav>
@@ -71,7 +82,7 @@ export function AppShell() {
             )}
             <Button variant="ghost" icon={<CircleHelp size={17} />} onClick={() => setHelpOpen(true)} aria-label={t('help.title')} title={t('help.title')} />
             <Button variant="ghost" icon={<Settings2 size={17} />} onClick={() => setSettingsOpen(true)} aria-label={t('settings.title')} title={t('settings.title')} />
-            <UserMenu login={session.login ?? ''} />
+            <UserMenu login={session.login ?? ''} role={session.role ?? null} canChangePassword={!ldap} />
           </div>
         </div>
       </header>
@@ -91,9 +102,10 @@ export function AppShell() {
   );
 }
 
-function UserMenu({ login }: { login: string }) {
+function UserMenu({ login, role, canChangePassword }: { login: string; role: Session['role']; canChangePassword: boolean }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -105,6 +117,7 @@ function UserMenu({ login }: { login: string }) {
       /* the session is gone either way */
     }
     qc.clear();
+    draftStore.clear();
     await qc.invalidateQueries({ queryKey: keys.session });
     toast('success', t('auth.loggedOut'));
     navigate('/login', { replace: true });
@@ -118,13 +131,28 @@ function UserMenu({ login }: { login: string }) {
         <div className="menu">
           <div className="menu-note">
             {t('auth.signedInAs')} <strong>{login}</strong>
+            {role && <span className="menu-role">{t(`admin.role.${role}`)}</span>}
           </div>
+          {canChangePassword && (
+            <button
+              type="button"
+              className="menu-item"
+              onClick={() => {
+                setOpen(false);
+                setPasswordOpen(true);
+              }}
+            >
+              <KeyRound size={15} aria-hidden="true" />
+              {t('accounts.changePassword')}
+            </button>
+          )}
           <button type="button" className="menu-item" onClick={() => void logout()} data-autofocus>
             <LogOut size={15} aria-hidden="true" />
             {t('auth.logout')}
           </button>
         </div>
       </Popover>
+      {passwordOpen && <PasswordDialog login={login} onClose={() => setPasswordOpen(false)} />}
     </>
   );
 }

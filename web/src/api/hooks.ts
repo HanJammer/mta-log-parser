@@ -133,7 +133,7 @@ export function useUserMutations() {
   const qc = useQueryClient();
   const done = () => qc.invalidateQueries({ queryKey: keys.users });
   return {
-    create: useMutation({ mutationFn: (b: { login: string; password: string }) => api.post('/users', b), onSuccess: done }),
+    create: useMutation({ mutationFn: (b: { login: string; password: string; role?: 'admin' | 'operator' }) => api.post('/users', b), onSuccess: done }),
     setPassword: useMutation({
       mutationFn: (b: { login: string; password: string }) => api.put(`/users/${encodeURIComponent(b.login)}`, { password: b.password }),
       onSuccess: done,

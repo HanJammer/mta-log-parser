@@ -49,7 +49,7 @@ __STORE = {}
 
 # Indexes the web API relies on, created in addition to ``settings.rethink_tables``.
 EXTRA_INDEXES = {'sent_mail': ['host', 'service', 'queue_id', 'subject', 'size', 'message_key', 'thread_timestamp',
-                               'thread_pending']}
+                               'thread_pending', 'host_service']}
 # The same Message-ID as logged by Postfix (without <>), email-oauth2-proxy and Exchange Online (with them).
 MESSAGE_KEY_RE = r'^<?(.*?)>?$'
 # RethinkDB's downcase changes ASCII letters only
@@ -68,9 +68,17 @@ def message_key_index(doc):
     key = doc['message_id'].default('').coerce_to('string').match(MESSAGE_KEY_RE)['groups'][0]['str'].downcase()
     rq = RethinkDB()
     return rq.branch(key.eq(''), rq.error('no message id'), key)
+
+
+def host_service_index(doc):
+    """Compound index ``[host, service]`` (2.8)."""
+    return [doc['host'].default('').coerce_to('string'), doc['service'].default('').coerce_to('string')]
+
+
 # Tables that are not in ``settings.rethink_tables``, with their secondary indexes: reverse DNS cache (mlp.rdns),
-# receptions merged into the message a milter injected again (mlp.handoff).
-EXTRA_TABLES = {'dns_cache': [], 'handoff_stubs': ['merged_into', 'timestamp']}
+# receptions merged into the message a milter injected again (mlp.handoff), values set in the administration panel
+# (mlp.config_store) and roles / server access per user (mlp.access).
+EXTRA_TABLES = {'dns_cache': [], 'handoff_stubs': ['merged_into', 'timestamp'], 'app_settings': [], 'user_access': []}
 
 
 # Connections are bound to the current asyncio context: each web request (one task per request) uses its own
@@ -217,53 +225,52 @@ async def get_rethink() -> Tuple[DB, DefaultConnection, RethinkDB]:
 
 
 async def _ensure_schema(r, conn):
-    """Create the database, tables and indexes if missing (once per process)."""
-    dbs = await r.db_list().run(conn, array_limit=settings.rethink_arr_limit)
+    """Create the database, tables and indexes if missing (once per process). Independent steps run concurrently."""
+    lim = dict(array_limit=settings.rethink_arr_limit)
+    dbs = await r.db_list().run(conn, **lim)
     if settings.rethink_db not in dbs:
         log.debug('Database %s did not exist. Creating.', settings.rethink_db)
-        await r.db_create(settings.rethink_db).run(conn, array_limit=settings.rethink_arr_limit)
+        await r.db_create(settings.rethink_db).run(conn, **lim)
 
-    # Create required tables inside of database
     db = r.db(settings.rethink_db)   # type: DB
-    rtables = await db.table_list().run(conn, array_limit=settings.rethink_arr_limit)
+    rtables = await db.table_list().run(conn, **lim)
+    wanted = {}     # table -> [index, ...]
     for t, t2, indexes in settings.rethink_tables:
-        if t not in rtables:
-            log.debug('Table %s did not exist. Creating.', t)
-            await db.table_create(t).run(conn, array_limit=settings.rethink_arr_limit)
-        if t2 not in rtables:
-            log.debug('Table %s did not exist. Creating.', t2)
-            await db.table_create(t2).run(conn, array_limit=settings.rethink_arr_limit)
-        idxs = await db.table(t).index_list().run(conn, array_limit=settings.rethink_arr_limit)
-        wanted = list(indexes) + [i for i in EXTRA_INDEXES.get(t, []) if i not in indexes]
-        created = []
-        for index in wanted:
-            if index not in idxs:
-                log.debug('Index %s on table %s did not exist. Creating.', index, t)
-                if index == 'status_code':
-                    await db.table(t).index_create(index, r.row['status']['code'], multi=True).run(conn, array_limit=settings.rethink_arr_limit)
-                elif index == 'message_key':
-                    await db.table(t).index_create(index, message_key_index).run(conn, array_limit=settings.rethink_arr_limit)
-                elif index in ('thread_timestamp', 'thread_pending'):
-                    from mlp import threads
-                    fn = threads.first_index if index == 'thread_timestamp' else threads.pending_index
-                    await db.table(t).index_create(index, fn).run(conn, array_limit=settings.rethink_arr_limit)
-                else:
-                    await db.table(t).index_create(index).run(conn, array_limit=settings.rethink_arr_limit)
-                created.append(index)
-        if created:
-            await db.table(t).index_wait(*created).run(conn, array_limit=settings.rethink_arr_limit)
+        wanted[t] = list(indexes) + [i for i in EXTRA_INDEXES.get(t, []) if i not in indexes]
+        wanted.setdefault(t2, [])
     for t, extra_indexes in EXTRA_TABLES.items():
-        if t not in rtables:
-            log.debug('Table %s did not exist. Creating.', t)
-            await db.table_create(t).run(conn, array_limit=settings.rethink_arr_limit)
-        if extra_indexes:
-            idxs = await db.table(t).index_list().run(conn, array_limit=settings.rethink_arr_limit)
-            created = [i for i in extra_indexes if i not in idxs]
-            for index in created:
-                log.debug('Index %s on table %s did not exist. Creating.', index, t)
-                await db.table(t).index_create(index).run(conn, array_limit=settings.rethink_arr_limit)
-            if created:
-                await db.table(t).index_wait(*created).run(conn, array_limit=settings.rethink_arr_limit)
+        wanted.setdefault(t, list(extra_indexes))
+    missing = [t for t in wanted if t not in rtables]
+    for t in missing:
+        log.debug('Table %s did not exist. Creating.', t)
+    await asyncio.gather(*(db.table_create(t).run(conn, **lim) for t in missing))
+
+    def index_spec(t, index):
+        if t == 'sent_mail' and index == 'status_code':
+            return db.table(t).index_create(index, r.row['status']['code'], multi=True)
+        if t == 'sent_mail' and index == 'message_key':
+            return db.table(t).index_create(index, message_key_index)
+        if t == 'sent_mail' and index in ('thread_timestamp', 'thread_pending'):
+            from mlp import threads
+            return db.table(t).index_create(index, threads.first_index if index == 'thread_timestamp'
+                                            else threads.pending_index)
+        if t == 'sent_mail' and index == 'host_service':
+            # facets of users restricted to some servers (2.8): the services of the allowed hosts only
+            return db.table(t).index_create(index, host_service_index)
+        return db.table(t).index_create(index)
+
+    async def table_indexes(t, indexes):
+        if not indexes:
+            return
+        idxs = await db.table(t).index_list().run(conn, **lim)
+        created = [i for i in indexes if i not in idxs]
+        for index in created:
+            log.debug('Index %s on table %s did not exist. Creating.', index, t)
+        await asyncio.gather(*(index_spec(t, i).run(conn, **lim) for i in created))
+        if created:
+            await db.table(t).index_wait(*created).run(conn, **lim)
+
+    await asyncio.gather(*(table_indexes(t, idx) for t, idx in wanted.items()))
 
 
 async def run(query, conn, timeout: float = None, **kwargs):

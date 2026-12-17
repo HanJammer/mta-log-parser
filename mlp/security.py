@@ -70,7 +70,7 @@ def load_or_create_secret_key(instance_path: str) -> str:
     return _read_key(fpath)
 
 
-def resolve_secret_key(configured: Optional[str] = None, instance_path: Optional[str] = None) -> str:
+def resolve_secret_key(configured: Optional[str] = None, instance_path: Optional[str] = None, warn: bool = True) -> str:
     """
     Return the secret key to sign session cookies with. An empty or well-known default ``SECRET_KEY``
     is never used: a random key is generated and persisted instead (with a loud warning).
@@ -82,6 +82,8 @@ def resolve_secret_key(configured: Optional[str] = None, instance_path: Optional
     if configured and configured not in settings.insecure_secret_keys:
         log.warning('SECRET_KEY is shorter than 16 characters - ignoring it.')
     key = load_or_create_secret_key(instance_path)
+    if not warn:
+        return key
     log.warning(
         '!!! SECRET_KEY is not set (or uses an insecure default). Using the generated key stored in %s. '
         'Set a long random SECRET_KEY in your .env to silence this warning. !!!',
@@ -121,12 +123,23 @@ class LoginThrottle:
     """
 
     def __init__(self, max_failures: int = None, max_failures_ip: int = None, window: int = None):
-        self.max_failures = settings.login_max_failures if max_failures is None else max_failures
-        self.max_failures_ip = settings.login_max_failures_ip if max_failures_ip is None else max_failures_ip
-        self.window = settings.login_throttle_window if window is None else window
+        # None = the current setting (it may change in the administration panel)
+        self._max_failures, self._max_failures_ip, self._window = max_failures, max_failures_ip, window
         self._pairs: Dict[Tuple[str, str], Deque[float]] = defaultdict(deque)
         self._ips: Dict[str, Deque[float]] = defaultdict(deque)
         self._lock = threading.Lock()
+
+    @property
+    def max_failures(self) -> int:
+        return settings.login_max_failures if self._max_failures is None else self._max_failures
+
+    @property
+    def max_failures_ip(self) -> int:
+        return settings.login_max_failures_ip if self._max_failures_ip is None else self._max_failures_ip
+
+    @property
+    def window(self) -> int:
+        return settings.login_throttle_window if self._window is None else self._window
 
     def _prune(self, dq: Deque[float], now: float):
         while dq and dq[0] <= now - self.window:

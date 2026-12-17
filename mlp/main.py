@@ -75,14 +75,17 @@ sendm_match = r'.*\:\s([0-9A-Za-z]+)\:[ \t]+?(.*)'
 exch_match = r'([^#]([^,]*,){12}.+)'
 """Regex to match the (2) message ID and the (1) Log Message"""
 
-if settings.mta == '': settings.mta = 'postfix'
-
 _MATCHES = {'postfix': postf_match, 'exim': exim_match, 'sendmail': sendm_match, 'exchange': exch_match}
-if settings.mta not in _MATCHES:
-    log.error('Incorrect value of MTA env variable: %s. Check example and set the correct one!', settings.mta)
-    exit(1)
+_COMPILED_MATCHES = {k: re.compile(v) for k, v in _MATCHES.items()}
 
-match = re.compile(_MATCHES[settings.mta])
+
+def line_match(mta: str = None) -> 're.Pattern':
+    """Line pattern of ``mta`` (default: ``settings.mta``, which the administration panel may change between runs)."""
+    return _COMPILED_MATCHES[mta or settings.mta]
+
+
+match = line_match()
+"""Legacy module-level name (pattern of the MTA at import time); use :func:`line_match`"""
 
 _postf_qid = re.compile(r'(?!statistics|warning)(' + _QID + r'):[ \t]+(.*)')
 """Postfix: (1) queue id (2) message, applied to the text after ``program[pid]: ``"""
@@ -223,7 +226,7 @@ class LogImporter:
         self.mta = mta or settings.mta
         self.host_name = settings.mail_host_name if host_name is None else host_name
         self.ts = TimestampParser(tz=tz, now=now)
-        self._match = match if self.mta == settings.mta else re.compile(_MATCHES[self.mta])
+        self._match = line_match(self.mta)
         self.messages: Dict[str, PostfixMessage] = {}
         # legacy multiple recipients detection
         self.multiple_recipients_qids = []
@@ -1027,6 +1030,18 @@ async def import_exchange_online():
         log.exception('Exchange Online import failed')
 
 
+async def apply_panel_settings():
+    """Values set in the administration panel (2.8) apply from the start of every run (see mlp.config_store)."""
+    from mlp import config_store, parser
+    try:
+        changed = await config_store.refresh(force=True)
+    except Exception as e:
+        log.error('Could not read the settings stored in the panel (%s) - using env / defaults', e)
+        return
+    if changed:
+        parser.set_regex_overrides()    # MTA or parser patterns may have changed
+
+
 async def backfill_threads():
     """Threads of the entries saved before 2.8 or left over by an interrupted run (mlp.threads); never fatal."""
     try:
@@ -1037,6 +1052,7 @@ async def backfill_threads():
 
 async def main():
     lock_created = False
+    await apply_panel_settings()
     if settings.mail_log_timestamp_convert_requested:
         log.warning('MAIL_LOG_TIMESTAMP_CONVERT is ignored since 2.5.2 (it slowed the import down several hundred '
                     'times; the web UI formats the times itself) - remove it from .env')

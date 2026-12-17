@@ -30,6 +30,9 @@ help_text = textwrap.dedent('''\
         parse             - Parse the mail log and import it into the DB
         ldaptest <login>  - Check the LDAP configuration step by step for one login (asks for the password)
         exotest [tenant]  - Check the Exchange Online tenants: configuration, sign-in, the last hour of message trace
+        settings list     - Show the settings stored in the administration panel (and where each value comes from)
+        settings reset KEY [KEY ...] | --all
+                          - Remove panel values (env / default applies again), e.g. after a lock-out
 
 ''')
 
@@ -53,11 +56,25 @@ def runserver(opt):
     )
 
 
+def _panel_settings():
+    """Apply the values set in the administration panel (they take precedence over .env)."""
+    from mlp.main import apply_panel_settings
+    from mlp.core import close_rethink
+
+    async def go():
+        try:
+            await apply_panel_settings()
+        finally:
+            await close_rethink()
+    asyncio.run(go())
+
+
 def runldaptest(opt):
     import getpass
     import logging
     import sys
     from mlp import auth
+    _panel_settings()
     logging.disable(logging.CRITICAL)   # the steps are printed; keep the log lines out of the way
     password = '' if opt.no_password else getpass.getpass(f'Password for {opt.login} (Enter = skip the user bind): ')
     sys.exit(0 if auth.ldap_diagnose(opt.login, password) else 1)
@@ -66,13 +83,39 @@ def runldaptest(opt):
 def runexotest(opt):
     import sys
     from mlp import exchange_online
+    _panel_settings()
     sys.exit(0 if exchange_online.check(opt.tenant) else 1)
+
+
+def runsettings(opt):
+    import sys
+    from mlp import config_store
+    from mlp.core import close_rethink
+
+    async def go():
+        try:
+            if opt.action == 'list':
+                await config_store.cli_list()
+                return True
+            if not opt.keys and not opt.all:
+                print('Name the settings to reset, or --all')
+                return False
+            return await config_store.cli_reset([k.upper() for k in opt.keys], opt.all)
+        finally:
+            await close_rethink()
+    sys.exit(0 if asyncio.run(go()) else 1)
 
 
 def runparse(opt):
     from mlp.main import main
     asyncio.run(main())
 
+
+p_settings = subparser.add_parser('settings', description='List or reset the values set in the administration panel')
+p_settings.add_argument('action', choices=('list', 'reset'))
+p_settings.add_argument('keys', nargs='*', help='settings to reset (e.g. LDAP_CONNECT)')
+p_settings.add_argument('--all', action='store_true', help='reset every panel value')
+p_settings.set_defaults(func=runsettings)
 
 p_run = subparser.add_parser('runserver', description='Run Quart dev server (DO NOT USE IN PRODUCTION. USE Hypercorn)')
 p_run.add_argument('--port', help='Port to listen on', default=5222, type=int)

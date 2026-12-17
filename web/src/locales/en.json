@@ -574,5 +574,169 @@
       "label": "Share not delivered (from 5 %)",
       "pseudo": "Where mail enters or leaves the logged systems"
     }
+  },
+  "admin": {
+    "nav": "Administration",
+    "title": "Administration",
+    "lead": "Settings of this installation, roles and the servers each user sees.",
+    "tabs": "Administration sections",
+    "tab": {
+      "settings": "Settings",
+      "access": "Users & access"
+    },
+    "role": {
+      "admin": "Administrator",
+      "operator": "Operator",
+      "adminHint": "Sees every server and manages settings and users.",
+      "operatorHint": "Works with the messages of the servers assigned to them."
+    },
+    "users": {
+      "role": "Role"
+    },
+    "group": {
+      "general": "General",
+      "access": "Server access",
+      "sessions": "Sessions and login",
+      "ldap": "LDAP",
+      "ldap_groups": "LDAP groups and roles",
+      "import": "Import",
+      "messages": "Messages",
+      "parser": "Parser patterns",
+      "oauth2_proxy": "email-oauth2-proxy",
+      "exchange_online": "Exchange Online",
+      "dns": "Reverse DNS",
+      "bootstrap": "Environment (.env only)"
+    },
+    "groupIntro": {
+      "access": "Administrators always see every server. The lists of single users are on the Users & access tab.",
+      "ldap": "Used when LDAP_CONNECT is set; without it people log in with local accounts.",
+      "ldap_groups": "Without groups every LDAP user is an administrator, as in earlier versions. With groups the role is checked at login and again every ROLE_RECHECK_MINUTES.",
+      "import": "The importer reads these at the start of its next run.",
+      "parser": "Your own regular expression replaces the built-in one for that field; leave it empty to keep the built-in pattern.",
+      "bootstrap": "Needed before the database can be read, so they are set in the environment (.env) and take a restart. Shown here read-only."
+    },
+    "source": {
+      "default": "Default",
+      "env": "From .env",
+      "panel": "Set here",
+      "bootstrap": ".env only",
+      "shell": "run.sh / compose"
+    },
+    "applies": {
+      "import": "Applies at the next import run",
+      "restart": "Takes a restart",
+      "restartPending": "Restart pending"
+    },
+    "settings": {
+      "groups": "Setting groups",
+      "search": "Search settings",
+      "noMatch": "No setting matches",
+      "noMatchHint": "Search by name (e.g. LDAP_TIMEOUT) or by a word of the description.",
+      "on": "On",
+      "off": "Off",
+      "empty": "empty",
+      "notSet": "not set",
+      "emptyOff": "Empty = off",
+      "secretSet": "Stored - type a new value to replace it",
+      "secretUnset": "Not set",
+      "secretIsSet": "Set (hidden)",
+      "changedBy": "changed by {{who}}, {{when}}",
+      "resetToEnv": "Back to the .env value ({{value}})",
+      "resetToDefault": "Back to the default ({{value}})",
+      "removeSecret": "Remove the stored value",
+      "keep": "Keep the current value",
+      "undo": "Undo",
+      "unsaved": "Not saved",
+      "willReset": "Reset when saved",
+      "unsavedRegion": "Unsaved changes",
+      "pending_one": "{{count}} unsaved change",
+      "pending_other": "{{count}} unsaved changes",
+      "invalid_one": "{{count}} value needs fixing",
+      "invalid_other": "{{count}} values need fixing",
+      "discard": "Discard",
+      "save": "Save changes",
+      "saved_one": "Saved {{count}} change",
+      "saved_other": "Saved {{count}} changes",
+      "switchTitle": "Change the login method?",
+      "switchToLdap": "With LDAP_CONNECT set, people log in with their LDAP accounts and local accounts stop working, yours too. Check the LDAP settings first. If you get locked out, \"run.sh settings reset LDAP_CONNECT\" brings back the local accounts.",
+      "switchToLocal": "Without LDAP_CONNECT people log in with local accounts again and LDAP logins stop working, yours too if you logged in through LDAP.",
+      "switchConfirm": "Save and switch"
+    },
+    "ldapCheck": {
+      "title": "Check an LDAP login",
+      "lead": "Looks the login up with the saved settings, without a password: user entry, groups and the resulting role. Save changed settings first.",
+      "login": "Login",
+      "run": "Check",
+      "running": "Checking...",
+      "ok": "Found",
+      "failed": "Check failed"
+    },
+    "access": {
+      "serversTitle": "Servers",
+      "serversLead": "Servers marked admins only are hidden from operators, even when they are on their list.",
+      "defaultLabel": "Users without their own list see",
+      "defaultAll": "Every server",
+      "defaultNone": "No server",
+      "noServers": "No servers in the data yet.",
+      "noData": "no data yet",
+      "adminOnly": "Admins only",
+      "usersTitle": "Users",
+      "addLdap": "Add LDAP login",
+      "localLead": "Roles and servers of the local accounts. Accounts are created and deleted on the Accounts page.",
+      "ldapLead": "Roles come from the LDAP groups at each login. Here you choose the servers, also for a login that has not logged in yet.",
+      "ldapNoGroups": "No LDAP groups are set, so every LDAP user is an administrator and sees every server. Set the groups in Settings, under LDAP groups and roles.",
+      "noUsers": "No users yet",
+      "noUsersLdap": "LDAP users appear here after their first login, or add a login.",
+      "servers": "Servers",
+      "lastLogin": "Last login",
+      "actions": "Actions",
+      "never": "never",
+      "edit": "Servers",
+      "editFor": "Servers of {{login}}",
+      "roleOf": "Role of {{login}}",
+      "roleChanged": "{{login}} is now: {{role}}",
+      "roleFromGroups": "From the LDAP groups at the last login",
+      "roleUnknown": "not logged in yet",
+      "allAdmin": "Every server (administrator)",
+      "all": "Every server",
+      "none": "No server",
+      "byDefaultAll": "Default: every server",
+      "byDefaultNone": "Default: no server",
+      "dialogTitle": "Servers of {{login}}",
+      "adminNote": "Administrators always see every server; this choice counts once the role changes to operator.",
+      "modeDefault": "Default access",
+      "modeAll": "Every server",
+      "modeAllHint": "Except the servers marked admins only.",
+      "modeList": "Only these servers",
+      "otherServer": "Another server name",
+      "add": "Add",
+      "badServer": "Use letters, digits, dots, dashes and underscores.",
+      "emptyList": "No server chosen: this user will see no messages.",
+      "ldapLoginHint": "The login MLP shows after the user logs in (the first LDAP_USERNAME_ATTR); case does not matter.",
+      "save": "Save",
+      "saved": "Servers of {{login}} saved"
+    },
+    "errorCode": {
+      "FORBIDDEN": "Only administrators can do this.",
+      "NO_ROLE": "Your account has no access to this log parser. Ask an administrator to add you to the right LDAP group.",
+      "LAST_ADMIN": "The last administrator cannot lose the role or be deleted.",
+      "INVALID_SETTINGS": "Some values are not valid.",
+      "INVALID_BODY": "The request was not understood."
+    },
+    "choice": {
+      "DEFAULT_SERVER_ACCESS": {
+        "all": "Every server",
+        "none": "No server"
+      },
+      "LDAP_GROUP_MEMBERSHIP": {
+        "memberof": "memberOf of the user",
+        "nested": "Nested groups (Active Directory)",
+        "member": "Search in the group (member, uniqueMember, memberUid)"
+      },
+      "LDAP_DEFAULT_ROLE": {
+        "none": "No access",
+        "operator": "Operator"
+      }
+    }
   }
 }

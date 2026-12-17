@@ -130,7 +130,7 @@ async def test_login_logout(client, user):
     res = await login(client, 'nobody', 'password123')
     assert res.status_code == 401
     res = await login(client)
-    assert res.status_code == 200 and (await _json(res)) == {'login': 'admin'}
+    assert res.status_code == 200 and (await _json(res)) == {'login': 'admin', 'role': 'admin'}
     cookie = res.headers.get('Set-Cookie', '')
     assert 'mlp_session=' in cookie and 'HttpOnly' in cookie and 'SameSite=Lax' in cookie
     assert (await client.get('/api/emails')).status_code == 200
@@ -201,16 +201,16 @@ async def test_legacy_plaintext_password_upgrade(client, db):
 
 async def test_users_crud(authed):
     res = await authed.get('/api/users')
-    assert res.status_code == 200 and (await _json(res)) == [{'login': 'admin'}]
+    assert res.status_code == 200 and (await _json(res)) == [{'login': 'admin', 'role': 'admin'}]
 
     res = await post(authed, '/api/users', {'login': 'second.user', 'password': 'password456'})
-    assert res.status_code == 201 and (await _json(res)) == {'login': 'second.user'}
+    assert res.status_code == 201 and (await _json(res)) == {'login': 'second.user', 'role': 'operator'}
     assert (await post(authed, '/api/users', {'login': 'second.user', 'password': 'password456'})).status_code == 409
     assert (await post(authed, '/api/users', {'login': 'x', 'password': 'password456'})).status_code == 400
     assert (await post(authed, '/api/users', {'login': 'valid.name', 'password': '1234567'})).status_code == 400
 
     body = await _json(await authed.get('/api/users'))
-    assert body == [{'login': 'admin'}, {'login': 'second.user'}]
+    assert body == [{'login': 'admin', 'role': 'admin'}, {'login': 'second.user', 'role': 'operator'}]
     assert 'password' not in str(body)
 
     res = await post(authed, '/api/users/second.user', {'password': 'changed-pass'}, method='PUT')
@@ -223,7 +223,7 @@ async def test_users_crud(authed):
 
     res = await post(authed, '/api/users/second.user', method='DELETE')
     assert res.status_code == 204
-    assert (await _json(await authed.get('/api/users'))) == [{'login': 'admin'}]
+    assert (await _json(await authed.get('/api/users'))) == [{'login': 'admin', 'role': 'admin'}]
     assert (await post(authed, '/api/users/ghost', method='DELETE')).status_code == 404
 
 
@@ -422,14 +422,14 @@ async def test_ldap_login_by_sam_or_upn(client, db, fake_ldap, monkeypatch):
     assert not any('@example.com@' in str(c) for c in _binds(fake_ldap))
     assert (await _json(await client.get('/api/session')))['login'] == 'jdoe'
     # and by sAMAccountName as before
-    assert auth._ldap_authenticate_sync('jdoe', 'ldap-secret') == 'jdoe'
+    assert auth._ldap_authenticate_sync('jdoe', 'ldap-secret') == ('jdoe', 'admin')
     assert auth._ldap_authenticate_sync('john.doe@corp.example.com', 'nope') is None
 
 
 async def test_ldap_failover_to_next_server(db, fake_ldap, monkeypatch, caplog):
     monkeypatch.setattr(settings, 'ldap_connect', 'ldaps://dc1.example.com:636, ldaps://dc2.example.com:636')
     fake_ldap.down.add('ldaps://dc1.example.com:636')
-    assert auth._ldap_authenticate_sync('jdoe', 'ldap-secret') == 'jdoe'
+    assert auth._ldap_authenticate_sync('jdoe', 'ldap-secret') == ('jdoe', 'admin')
     # the user is bound on the server that answered the search
     assert _binds(fake_ldap)[-1][1] == 'ldaps://dc2.example.com:636'
     assert 'dc1.example.com' in caplog.text and 'trying the next server' in caplog.text
@@ -474,7 +474,7 @@ async def test_ldap_service_bind_error_names_the_ad_code(db, fake_ldap, monkeypa
 async def test_ldap_bad_settings_are_explained(client, db, fake_ldap, monkeypatch, caplog):
     # an LDAP_CONNECT entry without a scheme is skipped with an explanation, the next one is used
     monkeypatch.setattr(settings, 'ldap_connect', 'dc1.example.com ldap://ldap.invalid')
-    assert auth._ldap_authenticate_sync('jdoe', 'ldap-secret') == 'jdoe'
+    assert auth._ldap_authenticate_sync('jdoe', 'ldap-secret') == ('jdoe', 'admin')
     assert "'dc1.example.com' is not an LDAP URL" in caplog.text
     # a filter without two %s
     monkeypatch.setattr(settings, 'ldap_searchfilter', '(sAMAccountName=%s)')
