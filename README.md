@@ -256,7 +256,7 @@ tenant, and every one of them is an entry in the list. Entries with the same Mes
   server, proxy or tenant with its time, status and the delay since the previous step, then the recipients - and the
   same steps as a small table. Hover a step to find it in the list, click it to open it.
 
-The importer keeps `thread_size` and `thread_first` up to date on every save. After the upgrade to 2.8 the first import
+The importer keeps `thread_size` and `thread_first` up to date on every save. After the upgrade to 2.9 the first import
 runs compute them for the existing data in the background of the import (up to 5 minutes per run, logged as
 `Threads: ...`); until then older entries may still show up twice in the grouped list.
 
@@ -312,7 +312,7 @@ Docker notes:
 
 ### Several mail servers
 
-- **Central syslog** (one file with lines from many servers): nothing to do — the server name is read from every line.
+- **Central syslog** (one file with lines from many servers): nothing to do - the server name is read from every line.
 - **One file per server**, e.g. collected into `/var/log/mail/<server>/mail.log`:
   `MAIL_LOG_PATH=/var/log/mail` and `MAIL_LOG_FILENAME=*/mail.log`.
 - **Logs without a syslog header** (e.g. exim `mainlog`): set `MAIL_HOST_NAME` to the server's name.
@@ -512,7 +512,7 @@ value comes from: *default*, *from .env* or *set here*. Search by name or by a w
 - **Administrator:** everything, on every server: messages and statistics, accounts, settings, server access.
 - **Operator:** messages, statistics and exports of the servers they may see; with local accounts also their own
   password (user menu). No access to Accounts or Administration.
-- **Local accounts:** accounts that existed before 2.8 are administrators; the role of each account is set under
+- **Local accounts:** accounts that existed before 2.9 are administrators; the role of each account is set under
   **Administration > Users & access** (new accounts: chosen when created, operator by default). The last
   administrator cannot lose the role or be deleted.
 - **LDAP:** set `LDAP_ADMIN_GROUP` and/or `LDAP_OPERATOR_GROUP` (group names such as `mlp_admins`, or full DNs) in the
@@ -521,7 +521,7 @@ value comes from: *default*, *from .env* or *set here*. Search by name or by a w
   for the user (`member`, `uniqueMember`, `memberUid`; `LDAP_GROUP_MEMBERSHIP=member`, optionally below
   `LDAP_GROUP_SEARCHBASE`). A group name must match exactly one group. Users in neither group get
   `LDAP_DEFAULT_ROLE` (`none` = no access, the login says so; or `operator`).
-  **Without any group configured every LDAP user is an administrator, as before 2.8.**
+  **Without any group configured every LDAP user is an administrator, as before 2.9.**
 - The role of an LDAP user is checked at login and again every `ROLE_RECHECK_MINUTES` (15) while the session lasts,
   and at once after the group settings change; someone removed from the groups loses access at the next check. If
   LDAP cannot be reached, the known role stays until the next check.
@@ -562,7 +562,7 @@ the optional values to the panel and keep only the bootstrap ones (see [example.
 3. Accounts keep working: plaintext passwords stored by 1.x are converted to hashes at the next login. Passwords must
    now have at least 8 characters for new accounts.
 4. The old web UI (`/emails`, `/auth`, form logins) is gone; bookmarks to `/emails?...` open the new UI.
-5. New settings — all optional — are described in **Administration > Settings** (and still accepted in `.env`): `MAIL_HOST_NAME`,
+5. New settings - all optional - are described in **Administration > Settings** (and still accepted in `.env`): `MAIL_HOST_NAME`,
    `LEGACY_MULTIPLE_STATUS`, `HIDDEN_RECIPIENTS`, `DECODE_SRS`, `IMPORT_SASL_FAILURES`, `MERGE_MILTER_HANDOFF`, `IMPORT_OAUTH2_PROXY`, `OAUTH2_PROXY_NAMES`, `RESOLVE_CLIENT_NAMES` and `DNS_*`, `PARSE_INTERVAL`, `PARSE_REMEMBER_POSITION`, `EXCLUDE_GUI_COLUMNS`, `IMPORT_BATCH_SIZE`, `LOCK_FILE`, `SESSION_COOKIE_SECURE`, `SESSION_LIFETIME_HOURS`,
    `LOGIN_MAX_FAILURES*`, `RETHINK_USER`/`RETHINK_PASSWORD`, `QUERY_TIMEOUT`, `LDAP_TIMEOUT`, `MAIL_LOG_GID`; LDAP_CONNECT / LDAP_USERNAME_ATTR accept lists since 2.2.
 
@@ -570,13 +570,13 @@ the optional values to the panel and keep only the bootstrap ones (see [example.
 
 2.0 fixes a number of problems found in a review of 1.8.5; upgrading is strongly recommended.
 
-- Account management required no login (anyone could create or delete accounts) — now only signed-in users, plus a
+- Account management required no login (anyone could create or delete accounts) - now only signed-in users, plus a
   one-time setup when there are no accounts.
-- Passwords were stored and logged in plaintext and returned by an API — now hashed (werkzeug), never logged or
+- Passwords were stored and logged in plaintext and returned by an API - now hashed (werkzeug), never logged or
   returned.
 - LDAP: the user name is escaped in the search filter, empty passwords (anonymous bind) are rejected, LDAP calls run
   off the event loop with timeouts.
-- The default `SECRET_KEY` allowed forging sessions — it is never used now.
+- The default `SECRET_KEY` allowed forging sessions - it is never used now.
 - Sessions expire (`SESSION_LIFETIME_HOURS`) and end when the password changes or the account is deleted; cookies are
   `HttpOnly`, `SameSite=Lax`, optionally `Secure`; state-changing requests need a JSON body and a custom header (CSRF).
 - Login throttling; strict Content-Security-Policy and other security headers; the UI never renders log data as HTML.
@@ -666,7 +666,7 @@ on) the REST API and the MCP endpoint.
 - Tests: `pipenv install --dev`, a RethinkDB on `localhost:28015`, then `python -m pytest` (parser tests use
   anonymised fixtures in `tests/fixtures/`, API tests use their own database).
 - Demo data: `python tools/gen_demo_log.py --messages 2000 > demo.log` writes a synthetic multi-server postfix log
-  (example domains and documentation IP ranges only) — the screenshots above were made from it.
+  (example domains and documentation IP ranges only) - the screenshots above were made from it.
 - Web UI: see [web/README.md](web/README.md) (`npm run dev:mock` runs it without a backend).
 
 The upstream [project wiki](https://github.com/drlight17/mta-log-parser/wiki) describes 1.x; parts of it (e.g. exim logging) still apply.
