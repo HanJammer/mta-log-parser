@@ -948,7 +948,7 @@
       "secretRequired": "Wpisz sekret klienta.",
       "certificate": "Plik certyfikatu",
       "certificateReplace": "Zastąp certyfikat",
-      "certificateHint": "PEM z kluczem prywatnym albo PFX / P12; najwyżej {{kib}} KiB. Wczytywany do pamięci, nigdy nie zapisywany na dysk.",
+      "certificateHint": "PEM z kluczem prywatnym albo PFX / P12; najwyżej {{kib}} KiB. Przechowywany w postaci zaszyfrowanej, nigdy jawnie na dysku.",
       "certificateRequired": "Wybierz plik certyfikatu.",
       "keyFile": "Klucz prywatny (opcjonalnie)",
       "keyHint": "Tylko gdy certyfikat PEM nie zawiera swojego klucza.",

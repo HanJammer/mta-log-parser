@@ -293,8 +293,8 @@ recipient's status message.
 directory (tenant) ID, application (client) ID, and either the client secret or the certificate file (PEM with its
 private key, or `.pfx` / `.p12` with its password; at most 32 KiB, uploaded from the browser). Secrets and certificates
 are stored in the database encrypted with a key derived from `SECRET_KEY` (a new `SECRET_KEY` means entering them
-again), never written to disk and never shown again: the panel shows only that a secret is set, and for a certificate
-its subject, expiry (with a warning from 30 days before) and its `x5t#S256` thumbprint. Per tenant: enabled, headers
+again), stored nowhere unencrypted and never shown again: the panel shows only that a secret is set, and for a
+certificate its subject, expiry (with a warning from 30 days before) and its `x5t#S256` thumbprint. Per tenant: enabled, headers
 (below) and details (`failed`, `all`, `none`). The list shows the last import of each tenant (records, saved entries,
 the error if it failed). Changes apply at the next import run; a disabled or deleted tenant is not read any more and
 its imported entries stay. A tenant whose entries are already imported cannot be renamed (add a new one instead), so

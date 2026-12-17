@@ -819,7 +819,7 @@
       "secretRequired": "Enter the client secret.",
       "certificate": "Certificate file",
       "certificateReplace": "Replace the certificate",
-      "certificateHint": "PEM with its private key, or PFX / P12; at most {{kib}} KiB. Loaded in memory, never written to disk.",
+      "certificateHint": "PEM with its private key, or PFX / P12; at most {{kib}} KiB. Stored encrypted, never written to disk unencrypted.",
       "certificateRequired": "Choose the certificate file.",
       "keyFile": "Private key (optional)",
       "keyHint": "Only when the PEM certificate does not contain its key.",
