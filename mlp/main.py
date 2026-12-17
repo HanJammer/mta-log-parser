@@ -36,7 +36,7 @@ from typing import Dict, Iterable, List, Optional, Union
 import rethinkdb.query
 
 from mlp import settings
-from mlp.core import close_rethink, get_rethink
+from mlp.core import close_rethink, get_rethink, message_key
 from mlp import threads
 from mlp.objects import PostfixLog, PostfixMessage
 from mlp import oauthproxy
@@ -928,13 +928,18 @@ async def save_documents(docs: List[dict], batch_size: int = None) -> Counter:
                 except Exception:
                     totals['errors'] += 1
                     log.exception('Could not save message %s - skipping it', d.get('id'))
-    try:
-        if others is not None:
+    if others is not None:
+        try:
             await threads.write(others)
-        else:
-            await threads.refresh(keys)
+            return totals
+        except Exception:
+            log.exception('Threads: could not update the other entries of the saved messages\' threads - '
+                          'recomputing them')
+            keys = {k for k in (message_key(d.get('message_id')) for d in docs) if k}
+    try:
+        await threads.refresh(keys)
     except Exception:
-        log.exception('Threads: could not update the other entries of the saved messages\' threads')
+        log.exception('Threads: could not recompute the threads of %d saved messages', len(keys))
     return totals
 
 

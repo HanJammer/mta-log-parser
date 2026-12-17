@@ -281,6 +281,7 @@
     "here": "this entry",
     "gap": "{{delay}} later",
     "delivered": "delivered after {{delay}}",
+    "lastAttempt": "last attempt after {{delay}}",
     "step": "Step",
     "source": "Source",
     "since": "Since previous",

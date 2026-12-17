@@ -72,8 +72,8 @@ from (the release a version appeared in is in brackets; details in [CHANGES.md](
   Message-ID, size, client address, and for failed recipients the events that explain why. Sign-in with a client secret
   or a certificate, chosen per tenant; `IMPORT_EXCHANGE_ONLINE=false` turns it off at once. See
   [Exchange Online tenants](#exchange-online-tenants).
-- **Related messages** (2.7): the message details list the same mail as seen elsewhere - other mail servers, proxies,
-  tenants - found by its Message-ID.
+- **Related messages** (2.7; the message flow since 2.8): the message details list the same mail as seen elsewhere -
+  other mail servers, proxies, tenants - found by its Message-ID.
 - **Fields from the right lines only** (2.0): a Subject header or a remote server's reply can no longer set the
   recipient, status, relay or client of a message.
 

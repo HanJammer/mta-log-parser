@@ -134,6 +134,38 @@ def test_save_when_the_threads_cannot_be_read(db, monkeypatch):
     assert after == {'mx07:AA00': (3, True), 'mx08:AA01': (3, False), 'mx09:AA02': (3, False), 'mx07:NOID': (1, True)}
 
 
+def test_save_when_the_other_entries_cannot_be_updated(db, monkeypatch):
+    """The saved documents carry their fields; if the updates of the others fail, the threads are recomputed."""
+    async def broken(changes):
+        raise RuntimeError('write failed')
+
+    async def go():
+        await mlp_main.save_documents([doc('mx08:AA01', '<w@example.com>', 0)])
+        monkeypatch.setattr(threads, 'write', broken)
+        await mlp_main.save_documents([doc('mx07:AA00', '<w@example.com>', -1)])
+        return await _threads()
+
+    assert run(go()) == {'mx07:AA00': (2, True), 'mx08:AA01': (2, False)}
+
+
+def test_sub_millisecond_times_keep_their_order(db):
+    """Python keeps microseconds, RethinkDB about milliseconds: a re-save must not reorder the thread."""
+    async def go():
+        a = doc('mx09:AA01', '<ms@example.com>', 0.0004)     # same millisecond as mx08:BB01 once stored
+        b = doc('mx08:BB01', '<ms@example.com>', 0.0001)
+        await mlp_main.save_documents([a])
+        await mlp_main.save_documents([b])
+        first = await _threads()
+        again = await mlp_main.save_documents([doc('mx09:AA01', '<ms@example.com>', 0.0004),
+                                               doc('mx08:BB01', '<ms@example.com>', 0.0001)])
+        return first, again, await threads.refresh(['ms@example.com']), await _threads()
+
+    first, again, refreshed, after = run(go())
+    assert first == after == {'mx08:BB01': (2, True), 'mx09:AA01': (2, False)}     # same time: lower id first
+    assert again['unchanged'] == 2
+    assert not refreshed.get('updated')
+
+
 def test_housekeeping_and_stub_deletes(db, monkeypatch):
     now = datetime.now(timezone.utc)
 

@@ -61,7 +61,7 @@ the related messages API and the threads; `thread_timestamp` (2.8, sparse): `tim
   message keys the documents have, and had (a changed Message-ID; read by id), are read through the `message_key` index
   (only `id`, key, `timestamp` and the two fields); the documents are saved with their values (each document is written
   once, an unchanged one stays unchanged), the other stored entries of those threads whose values change are updated
-  after the insert. A document without a Message-ID is its own thread (`thread_size` 1, `thread_first` true). If the
+  after the insert (if that fails, the threads of the saved keys are recomputed from the database). A document without a Message-ID is its own thread (`thread_size` 1, `thread_first` true). If the
   threads cannot be read, the documents are saved without the fields (stored values dropped) and computed after the
   save.
 - Deletes (housekeeping, milter hand-off stubs moved to `handoff_stubs`, the Exchange Online 2.7.0 -> 2.7.1 migration)
@@ -71,10 +71,9 @@ the related messages API and the threads; `thread_timestamp` (2.8, sparse): `tim
   logged. Idempotent; safe to interrupt. Until it is done, uncomputed documents count as the first of their thread (the
   `unique` list may show duplicates for a while).
 - Concurrency: only the importer writes (one run at a time, `flock` in `run.sh`); the web app only reads and may see a
-  thread mid-update for a moment (two firsts or none). A run that dies between the insert and the updates of the other
-  entries leaves stale values in those; the next run reads the same messages again (the incremental import and
-  Exchange Online advance their position only after a clean save, a full read re-reads everything) and its save
-  corrects them.
+  thread mid-update for a moment (two firsts or none). A run killed between the insert and the updates of the other
+  entries (or a database failure during both the updates and the recomputation, which is logged) leaves stale values
+  in those entries until a document of that mail is saved again; the documents themselves are always consistent.
 - Access rules: `thread_size` counts the entries of all sources; with per-server access a user may see `+N` for
   entries they cannot open, and `unique=1` hides a mail whose first entry is on a server they cannot see.
 

@@ -287,6 +287,7 @@
     "here": "ten wpis",
     "gap": "{{delay}} później",
     "delivered": "doręczono po {{delay}}",
+    "lastAttempt": "ostatnia próba po {{delay}}",
     "step": "Krok",
     "source": "Źródło",
     "since": "Od poprzedniego",

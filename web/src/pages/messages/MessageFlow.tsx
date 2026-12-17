@@ -146,7 +146,7 @@ export function MessageFlow({ e, onOpen }: { e: Email; onOpen?: (id: string) => 
             );
           })}
           <li className="flow-hop">
-            <Link text={delivered !== null ? t('flow.delivered', { delay: gapText(delivered) }) : undefined} final />
+            <Link text={delivered !== null ? t(last.status?.code === 'sent' ? 'flow.delivered' : 'flow.lastAttempt', { delay: gapText(delivered) }) : undefined} final />
             <span className="flow-end">
               <span className="flow-end-icon" aria-hidden="true">
                 <Inbox size={15} />
