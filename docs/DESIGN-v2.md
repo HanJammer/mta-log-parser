@@ -279,8 +279,8 @@ All timestamps in responses are ISO 8601 strings with offset (`2026-10-26T06:28:
 
 | method & path | body / query | answer |
 |---|---|---|
-| GET `/api/session` | — | `{authenticated, login, auth_mode: "local"\|"ldap", needs_setup, version, role: "admin"\|"operator"\|null, servers: null\|[host, …], config: {mta, mail_domain, default_limit, max_limit, housekeeping_days, datetime_format, gui_max_log_period, exclude_from_top_senders: [], exclude_from_top_recipients: [], exclude_columns: []}}` (`exclude_columns` = `EXCLUDE_GUI_COLUMNS`, column ids the SPA does not offer, 2.5). `role` and `servers` (2.8, see *Administration*): `servers` = the servers the user may see, `null` = all. Works without login (then `login: null`, `role: null`, `config` limited to `version`, `auth_mode`, `needs_setup`, `mail_domain`). |
-| POST `/api/login` | `{login, password}` | `200 {login, role}` / `401`. With LDAP, `login` in the answer and the session is the account's value of the first `LDAP_USERNAME_ATTR` (e.g. the sAMAccountName also when the userPrincipalName was typed). `403 NO_ROLE` (2.8): LDAP groups are configured and the account is in none of them (and `LDAP_DEFAULT_ROLE=none`). LDAP failures: `LDAP_BIND_ERROR` 500 (service account), `LDAP_CONFIG_ERROR` 500 (invalid `LDAP_SEARCHFILTER`), `LDAP_ERROR` 502, `LDAP_UNREACHABLE` 503 (no server of `LDAP_CONNECT` answered), `LDAP_UNAVAILABLE` 500 (python-ldap missing) - generic messages only, the details go to the server log. |
+| GET `/api/session` | — | `{authenticated, login, auth_mode: "local"\|"ldap"\|"entra", needs_setup, version, role: "admin"\|"operator"\|null, servers: null\|[host, …], config: {mta, mail_domain, default_limit, max_limit, housekeeping_days, datetime_format, gui_max_log_period, exclude_from_top_senders: [], exclude_from_top_recipients: [], exclude_columns: []}}` (`exclude_columns` = `EXCLUDE_GUI_COLUMNS`, column ids the SPA does not offer, 2.5). `role` and `servers` (2.8, see *Administration*): `servers` = the servers the user may see, `null` = all. Works without login (then `login: null`, `role: null`, `config` limited to `version`, `auth_mode`, `needs_setup`, `mail_domain`). |
+| POST `/api/login` | `{login, password}` | `200 {login, role}` / `401`. With LDAP, `login` in the answer and the session is the account's value of the first `LDAP_USERNAME_ATTR` (e.g. the sAMAccountName also when the userPrincipalName was typed). `403 NO_ROLE` (2.8): LDAP groups are configured and the account is in none of them (and `LDAP_DEFAULT_ROLE=none`). LDAP failures: `LDAP_BIND_ERROR` 500 (service account), `LDAP_CONFIG_ERROR` 500 (invalid `LDAP_SEARCHFILTER`), `LDAP_ERROR` 502, `LDAP_UNREACHABLE` 503 (no server of `LDAP_CONNECT` answered), `LDAP_UNAVAILABLE` 500 (python-ldap missing) - generic messages only, the details go to the server log. `400 PASSWORD_LOGIN_DISABLED` (2.11) when `AUTH_MODE=entra` (sign-in through `/api/auth/entra/start`, see *Microsoft Entra ID sign-in*). |
 | POST `/api/logout` | — | `204` |
 | POST `/api/setup` | `{login, password}` | creates the first account (role `admin`); `409` if any account exists. Logs the new user in. |
 | GET `/api/users` | — | `[{login, role}]` (local auth only, admin only; never passwords) |
@@ -406,7 +406,9 @@ GET `/api/process_check` → `{processing: bool}` (unchanged, no login needed).
   `INVALID_ACCOUNT`/`LOCAL_AUTH_ONLY`/`INVALID_STATS_MODE`/`RESULT_TOO_LARGE`/`INVALID_SETTINGS`/`INVALID_TENANT` 400,
   `FORBIDDEN`/`NO_ROLE` 403, `NOT_FOUND` 404,
   `USER_EXISTS`/`ALREADY_SET_UP`/`LAST_ACCOUNT`/`LAST_ADMIN`/`TENANT_EXISTS`/`TENANT_HAS_DOCUMENTS` 409, `QUERY_TIMEOUT` 504, `DB_UNAVAILABLE` 503,
-  `LDAP_BIND_ERROR`/`LDAP_CONFIG_ERROR`/`LDAP_UNAVAILABLE` 500, `LDAP_ERROR` 502, `LDAP_UNREACHABLE` 503.
+  `LDAP_BIND_ERROR`/`LDAP_CONFIG_ERROR`/`LDAP_UNAVAILABLE` 500, `LDAP_ERROR` 502, `LDAP_UNREACHABLE` 503,
+  `PASSWORD_LOGIN_DISABLED` 400, `ENTRA_UNREACHABLE` 503 (2.11; the sign-in redirect codes are listed in *Microsoft Entra
+  ID sign-in*).
 - Every response has `Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self'
   'unsafe-inline'; script-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; …` — the SPA
   must not rely on inline scripts or third-party origins (fonts, CDNs).
@@ -445,6 +447,9 @@ JSON arrays in the panel).
   re-applied (the other attributes are not touched).
 - Validation per type (range, choices, list items, regex compiles, `LDAP_SEARCHFILTER` has two `%s`, LDAP URLs, IP
   networks, DNS server addresses, time zone names, `MAIL_LOG_FILENAME` entries neither absolute nor containing `..`).
+  Cross-field (2.11): `AUTH_MODE=entra` needs the Entra tenant, client, secret and admin group, `AUTH_MODE=ldap` needs
+  `LDAP_CONNECT` (checked on the merged result when the save touches them). Changing `ENTRA_TENANT_ID` or
+  `ENTRA_CLIENT_ID` while a client secret exists needs `ENTRA_CLIENT_SECRET` in the same save.
   Changing `LDAP_CONNECT` or `LDAP_BIND_DN` while a panel/env bind password exists needs `LDAP_BIND_DN_PWD` in the
   same save (else `400 INVALID_SETTINGS`): a stolen admin session cannot redirect the stored password to another host.
 - Audit: every change logs `Setting KEY changed by <login> (panel)` / `reset by <login>` - never a value of a secret
@@ -516,11 +521,14 @@ Tenants are managed in the panel (tab *Exchange Online*); `.env` keeps only what
   service account after the user bind. The role is re-checked every `ROLE_RECHECK_MINUTES` (default 15) and at once
   when the group settings changed: user gone or no role -> session ends; LDAP unreachable -> the role stays, the next
   check one minute later (the session expiry still applies).
+- Microsoft Entra ID (2.11): `ENTRA_ADMIN_GROUP` / `ENTRA_OPERATOR_GROUP` checked through Microsoft Graph, nested
+  groups included; the same re-check rules. **No group configured is refused** (the admin group is required), see
+  *Microsoft Entra ID sign-in*.
 
 ### Per-server access (`mlp/access.py`)
 
 - Table `user_access`: `{id: "<auth mode>:<login>", mode, login, role, servers, last_login, updated_at, updated_by}`
-  (LDAP logins lower case; rows may exist before the first login). `role`: local accounts only (LDAP: the role seen at
+  (LDAP logins lower case; rows may exist before the first login; Entra users: `entra:<oid>` with the UPN in `login`). `role`: local accounts only (LDAP: the role seen at
   the last login, informational). `servers`: `null` = all servers, or a list of host names.
 - `ADMIN_ONLY_SERVERS` (setting, list): servers only admins see. `DEFAULT_SERVER_ACCESS` (`all` default / `none`):
   operators without a row.
@@ -539,11 +547,12 @@ Tenants are managed in the panel (tab *Exchange Online*); `.env` keeps only what
 |---|---|---|
 | GET `/api/admin/settings` | — | `{groups: [id…], settings: [{key, group, type, value, default, env, source: "default"\|"env"\|"panel", secret, is_set, bootstrap, shell, applies, description, choices, min, max, optional, restart_pending, updated_at, updated_by, error}]}`; secrets have `value: null` and `is_set`; `restart_pending` when an `applies: restart` value differs from the one the process started with. |
 | PUT `/api/admin/settings` | `{values: {KEY: value}, reset: [KEY]}` | all validated first, then saved together; `200` = the GET answer; `400 INVALID_SETTINGS` with `errors: {KEY: message}`. Bootstrap keys -> error. A secret value `""` or `null` in `values` = unset (like reset). |
-| GET `/api/admin/access` | — | `{auth_mode, ldap_groups, users: [{login, mode, role, account, default, servers, last_login, updated_at, updated_by}], servers: [{host, admin_only, seen}], admin_only: [...], default_access}`. `users`: local accounts (local mode) plus every login with its own entry in `user_access`; `account`: a local account exists; `default: true` = no own server list (`DEFAULT_SERVER_ACCESS` applies, `servers: null`), otherwise `servers: null` = every server; LDAP `role` = the role of the last login (`admin` for everyone when no groups are configured). `ldap_groups`: LDAP mode only, group names configured. `servers` = every host in the data (`seen: true`) plus `ADMIN_ONLY_SERVERS` entries without data yet. |
-| PUT `/api/admin/access/<login>` | `{servers: null\|[...]}` | upsert for the current auth mode (an LDAP login before its first login, too); `200 {login, servers}` |
+| GET `/api/admin/access` | — | `{auth_mode, ldap_groups, users: [{login, key, mode, role, account, default, servers, last_login, updated_at, updated_by}], servers: [{host, admin_only, seen}], admin_only: [...], default_access}`. `users`: local accounts (local mode) plus every login with its own entry in `user_access`; `account`: a local account exists; `default: true` = no own server list (`DEFAULT_SERVER_ACCESS` applies, `servers: null`), otherwise `servers: null` = every server; LDAP / Entra `role` = the role of the last login (LDAP: `admin` for everyone when no groups are configured); `key` = the value to use in the URLs below (the login; the `oid` for Entra users, 2.11). `ldap_groups`: LDAP mode only, group names configured. `servers` = every host in the data (`seen: true`) plus `ADMIN_ONLY_SERVERS` entries without data yet. |
+| PUT `/api/admin/access/<login>` | `{servers: null\|[...]}` | upsert for the current auth mode (an LDAP login before its first login, too; Entra: a UPN is resolved to its `oid` through Graph, `404` / `503 ENTRA_UNREACHABLE`); `200 {login, servers}` |
 | DELETE `/api/admin/access/<login>` | — | `204`; back to `DEFAULT_SERVER_ACCESS` |
 | PUT `/api/admin/servers` | `{admin_only: [...], default_access?}` | stores `ADMIN_ONLY_SERVERS` / `DEFAULT_SERVER_ACCESS` (settings store, audited); `200` = GET access |
 | POST `/api/admin/ldap-test` | `{login}` | `{ok, lines: [...]}` - the steps of `manage.py ldaptest` without the user bind, plus groups and the resulting role |
+| POST `/api/admin/entra-test` | `{upn?}` | `{ok, lines: [...]}` (2.11) - the steps of `manage.py entratest`: discovery, keys, Graph sign-in, groups and, for a UPN, the user's role; never a secret or token; at most 60 s |
 | GET `/api/admin/exchange-online` | — | `{import_enabled, config_file, file_error, tenants: [{name, source: "panel"\|"file", overridden, tenant_id, client_id, auth, enabled, details, headers, secret_set, certificate: {format, subject, not_after, x5t_s256}\|null, error, status: {at, done, records, documents, unchanged, details, headers, headers_found, header_errors, error}\|null, updated_at, updated_by}]}`; panel tenants first, then file tenants (`overridden: true` = a panel tenant of the same name wins); `config_file` = the path when the file exists; `error` = the tenant cannot be used (e.g. a secret that cannot be decrypted, a certificate file that does not load). |
 | POST `/api/admin/exchange-online/tenants` | `{name, tenant_id, client_id, auth, enabled?, details?, headers?, client_secret?, certificate?: {data: <base64>, filename?}, private_key?: {data: <base64>}, certificate_password?}` | `201` the tenant entry; `400 INVALID_TENANT` with `errors: {field: message}`; `409 TENANT_EXISTS` |
 | PUT `/api/admin/exchange-online/tenants/<name>` | the fields to change (secrets: omitted = kept) | `200` the tenant entry; `404`; `400 INVALID_TENANT`; `409 TENANT_EXISTS` / `TENANT_HAS_DOCUMENTS` (rename) |
@@ -581,7 +590,8 @@ and revoke tokens at any time.
   next 6 characters). The lookup is by the hash index; the stored hash is compared with `hmac.compare_digest`.
 - Row: `{id: <16 hex, public>, hash, prefix, name, mode, login, owner: "<mode>:<login>" (index), scopes: ["api"] |
   ["mcp"] | ["api", "mcp"], servers: null | [host, …], created_at, created_by, expires_at | null, last_used_at |
-  null, last_used_ip}`. The owner identity is the one of `user_access` (auth mode + login, LDAP logins lower case).
+  null, last_used_ip}`. The owner identity is the one of `user_access` (auth mode + login, LDAP logins lower case;
+  Entra users `entra:<oid>`, the token's `login` is the UPN for display).
 - `name` 1-64 printable characters; at most 50 tokens per owner; `expires_days` 1..`API_TOKEN_MAX_DAYS` (`null` =
   never, only when `API_TOKEN_MAX_DAYS=0`).
 - `servers` (optional) can only **narrow** the owner's access: at use the effective scope is the owner's current
@@ -690,6 +700,151 @@ with `initialize` is legacy, one with the modern `_meta` is modern (dual-era rul
 - "API documentation" (route `/docs/api`, lazy, when `config.api.api`): rendered from `openapi.json` - endpoints by tag,
   parameters, response schemas, and "try it" with a token kept in memory only (never stored), sent with
   `credentials: "omit"`.
+
+## Microsoft Entra ID sign-in (2.11, `mlp/entra.py`)
+
+A third login method next to local accounts and LDAP: OpenID Connect against one Microsoft Entra ID tenant, roles from
+Entra ID groups (the customer syncs its AD groups there) read through Microsoft Graph with application permissions.
+OIDC only, no SAML. **Built from Microsoft's documentation only; not yet run against a real tenant.** Sources:
+
+- OIDC on the Microsoft identity platform (endpoints, discovery, error responses):
+  https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc
+- Authorization code flow (`response_mode=query`, PKCE `code_challenge` / `code_challenge_method=S256` "recommended
+  for all application types, both public and confidential", code redemption with `client_secret` and
+  `code_verifier`): https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow
+- ID token claims (`aud`, `iss` ending in `/v2.0`, `tid`, `oid` immutable, `preferred_username` mutable and "can't be
+  used to make authorization decisions", `nonce`, `exp`/`nbf`/`iat`):
+  https://learn.microsoft.com/en-us/entra/identity-platform/id-token-claims-reference and validation:
+  https://learn.microsoft.com/en-us/entra/identity-platform/id-tokens#validate-tokens
+- Graph: `checkMemberGroups` (transitive, at most 20 group ids, application permissions for other users
+  `User.ReadBasic.All` and `GroupMember.Read.All`, higher: `User.Read.All` and `GroupMember.Read.All`; groups with
+  hidden membership also need `Member.Read.Hidden`):
+  https://learn.microsoft.com/en-us/graph/api/directoryobject-checkmembergroups?view=graph-rest-1.0;
+  get user (application: `User.Read.All` least privileged; `404` for a user that does not exist; `accountEnabled`
+  "Requires `$select`"): https://learn.microsoft.com/en-us/graph/api/user-get?view=graph-rest-1.0,
+  https://learn.microsoft.com/en-us/graph/api/resources/user?view=graph-rest-1.0;
+  get / list groups (`GroupMember.Read.All` is among the accepted application permissions; `displayName` supports
+  `$filter` `eq` without advanced queries): https://learn.microsoft.com/en-us/graph/api/group-get?view=graph-rest-1.0,
+  https://learn.microsoft.com/en-us/graph/api/group-list?view=graph-rest-1.0,
+  https://learn.microsoft.com/en-us/graph/api/resources/group?view=graph-rest-1.0
+
+### Login method (`AUTH_MODE`)
+
+`AUTH_MODE` (group `sessions`, panel-editable): `auto` (default, the behaviour before 2.11: `ldap` when `LDAP_CONNECT`
+is set, else `local`), `local`, `ldap`, `entra`. One method is active at a time; a session or API token of another
+method is invalid at once (as before). In `entra` mode the password login answers `400 PASSWORD_LOGIN_DISABLED`
+(also when `LDAP_CONNECT` is still set), account management stays local-only (`400 LOCAL_AUTH_ONLY`), `/api/setup`
+too. Rescue from a lock-out: `run.sh settings set AUTH_MODE=auto` (or `local`) or `run.sh settings reset AUTH_MODE`.
+
+### Settings (group `entra`, panel-editable, applied live)
+
+| key | default | meaning |
+|---|---|---|
+| `ENTRA_TENANT_ID` | `""` | Directory (tenant) ID, a GUID (a domain name or `common`/`organizations` is refused: `iss` and `tid` are compared exactly) |
+| `ENTRA_CLIENT_ID` | `""` | Application (client) ID of the app registration, a GUID |
+| `ENTRA_CLIENT_SECRET` | `""` | client secret (secret: encrypted, write-only) |
+| `ENTRA_REDIRECT_URI` | `""` | the redirect URI registered in Entra, e.g. `https://mlp.example.com/api/auth/entra/callback` (with `PATH_PREFIX`). Empty = derived from the request: scheme (`X-Forwarded-Proto` only from `TRUSTED_PROXIES`), `Host`, `PATH_PREFIX` + `/api/auth/entra/callback`. Recommended to set it behind a proxy |
+| `ENTRA_ADMIN_GROUP` | `""` | group whose members are admins: object ID (GUID) or display name resolved through Graph to exactly one group (none / several = error, the group is ignored) |
+| `ENTRA_OPERATOR_GROUP` | `""` | operators, same forms |
+| `ENTRA_DEFAULT_ROLE` | `none` | users in neither group: `none` (no access) or `operator` |
+
+Validation (panel and `settings set`, on the merged result of the save - panel values, resets, env, defaults - and
+only when the save touches `AUTH_MODE` or an `ENTRA_*` key): with `AUTH_MODE=entra` the tenant id and client id
+(GUIDs), the client secret and the admin group are required (**no group configured never means "everyone is admin"**
+as with LDAP; without the admin group nobody could administer MLP). `AUTH_MODE=ldap` needs `LDAP_CONNECT`.
+`ENTRA_TENANT_ID` / `ENTRA_CLIENT_ID` changes need `ENTRA_CLIENT_SECRET` in the same save (`SECRET_GUARDS`, like the
+LDAP bind password). `AUTH_MODE=entra` set in `.env` with incomplete values is not validated: the sign-in then fails
+closed (`ENTRA_CONFIG_ERROR`); it never falls back to local accounts (that could open `/api/setup`).
+
+### Sign-in flow (authorization code + PKCE, confidential client)
+
+Sessions are Quart's signed cookies (readable by the browser), so the flow state lives in the database: table
+`entra_flows`, `{id: sha256(state), nonce, verifier, next, redirect_uri, fp, created}` (`fp` = fingerprint of tenant
+and client id).
+
+1. `GET /api/auth/entra/start?next=<local path>` (a plain browser navigation, not `fetch`): `404` unless
+   `AUTH_MODE=entra`; config incomplete -> redirect to the login page with `ENTRA_CONFIG_ERROR`. Creates `state`
+   (32 random bytes), `nonce` (32), `code_verifier` (64 bytes, base64url = 86 characters, RFC 7636 allows 43-128),
+   stores the row, keeps `sha256(state)` in the session cookie (at most 5 pending flows per browser: several tabs),
+   deletes rows older than 10 minutes, refuses with `ENTRA_BUSY` when more than 5000 flows are pending, and redirects
+   (`302`) to `https://login.microsoftonline.com/{tenant}/oauth2/v2.0/authorize` with `client_id`,
+   `response_type=code`, `redirect_uri`, `response_mode=query`, `scope=openid profile email`, `state`, `nonce`,
+   `code_challenge` (S256), `code_challenge_method=S256`. `next` is kept only when it is a local path (`/`, not `//`,
+   no `\`, no scheme, no control characters, at most 512 characters), else `/`.
+2. `GET /api/auth/entra/callback?code&state` (or `?error&error_description&state`): the state must be one of the
+   browser's pending flows (cookie) **and** its row is deleted atomically (single use; a reused, unknown or other
+   browser's state -> `ENTRA_STATE_INVALID`; older than 10 minutes -> `ENTRA_STATE_EXPIRED`; tenant / client changed
+   meanwhile -> invalid). Microsoft's `error` -> `ENTRA_DENIED` (`access_denied`) or `ENTRA_ERROR`; the
+   `error_description` goes to the server log only (free text from a URL never reaches the page).
+3. Code redemption: `POST https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token` with `client_id`,
+   `client_secret`, `grant_type=authorization_code`, `code`, the stored `redirect_uri` (never derived again),
+   `code_verifier`, `scope=openid profile email`. Failure -> `ENTRA_ERROR` (`invalid_grant`, `invalid_client`, ...;
+   logged with the reason, without trace ids) or `ENTRA_UNREACHABLE` (network, 5xx).
+4. `id_token` verification (own code, `cryptography`): three base64url parts; header `alg` must be `RS256` (`none`,
+   `HS*` and anything else refused), `kid` required; key from the tenant JWKS
+   `https://login.microsoftonline.com/{tenant}/discovery/v2.0/keys` (`kty=RSA`, cached 24 h per worker, fetched again
+   once for an unknown `kid`, at most once a minute); RSASSA-PKCS1-v1_5 SHA-256 signature; `iss` =
+   `https://login.microsoftonline.com/{tenant}/v2.0`, `aud` = client id, `tid` = tenant (else `ENTRA_WRONG_TENANT`),
+   `exp` > now, `nbf` and `iat` <= now (120 s skew each way), `nonce` = the stored nonce, `oid` a GUID. Anything else
+   -> `ENTRA_TOKEN_INVALID`. Microsoft recommends a validation library; MLP adds no packages, so these checks are
+   written out and tested against a fake signer (see tests).
+5. Role (below) by `oid`; no role -> `NO_ROLE`. Success: the session is cleared and started anew (the cookie content
+   changes completely; there is no server-side session id to rotate), `{login: <UPN>, uid: <oid>, auth: "entra",
+   role, rchk, rfp}`, `user_access` records the login, redirect to `PATH_PREFIX + next`.
+
+Every failure redirects (`302`) to `PATH_PREFIX/login?error=<CODE>` (`next` kept); the login page shows a fixed text
+per code. Codes: `ENTRA_DENIED`, `ENTRA_ERROR`, `ENTRA_STATE_INVALID`, `ENTRA_STATE_EXPIRED`, `ENTRA_TOKEN_INVALID`,
+`ENTRA_WRONG_TENANT`, `ENTRA_UNREACHABLE`, `ENTRA_CONFIG_ERROR`, `ENTRA_BUSY`, `NO_ROLE`. Logout ends the MLP session
+only (not the Microsoft one). The session cookie stays `SameSite=Lax`: the redirect back from Microsoft is a top-level
+`GET` navigation, which sends Lax cookies. CSRF rules unchanged (both endpoints are `GET`; login CSRF is prevented by
+binding the state to the browser's cookie). All network calls have a 15 s timeout; logs never contain codes, tokens,
+the verifier or the secret.
+
+### Roles from Entra ID groups (Graph, application permissions)
+
+The `groups` claim of the token is not used (overage above 200 groups, depends on the app's token configuration).
+MLP signs in to Graph itself (client credentials, `scope=https://graph.microsoft.com/.default`, token cached until a
+minute before expiry) and calls:
+
+1. `GET https://graph.microsoft.com/v1.0/users/{oid}?$select=id,userPrincipalName,accountEnabled` - `404` = the user
+   was deleted -> no role; `accountEnabled=false` -> no role. The UPN read here (lower case) becomes the login shown
+   (fallback `preferred_username`), so a rename shows at the next check.
+2. Group ids: a GUID is read with `GET /v1.0/groups/{id}?$select=id,displayName`; a name with
+   `GET /v1.0/groups?$filter=displayName eq '<name>'&$select=id,displayName` (quotes doubled), exactly one match
+   (cached per worker for `ROLE_RECHECK_MINUTES`; a missing or ambiguous group is logged and ignored).
+3. `POST /v1.0/users/{oid}/checkMemberGroups` `{"groupIds": [admin, operator]}` (transitive: nested groups count).
+   Admin group first; neither -> `ENTRA_DEFAULT_ROLE`.
+
+Permissions the admin grants (type **Application**, then "Grant admin consent"): **`User.Read.All`** and
+**`GroupMember.Read.All`** (`Member.Read.Hidden` too when a role group has hidden membership). The sign-in itself
+needs no API permission beyond the OIDC scopes. Any other Graph answer (`401`, `403`, `429`, `5xx`, timeout, network
+error) is "unreachable": it never removes a role on its own.
+
+Re-check: like LDAP - sessions every `ROLE_RECHECK_MINUTES` (default 15) and at once when the group settings change
+(fingerprint of tenant, client, both groups and the default role); user deleted, disabled or in no group -> the
+session ends; Graph unreachable -> a known role stays and the next check is a minute later, no known role (e.g. right
+after a settings change) -> the session ends. API / MCP tokens of Entra users: the same rules in the server-side role
+cache of `mlp/tokens.py`; no known role and Graph unreachable -> `503 ENTRA_UNREACHABLE`.
+
+### Identity and access rows
+
+The stable key is the `oid` (immutable per tenant). `user_access` rows of Entra users have `id = "entra:<oid>"`
+(lower case), `oid`, and `login` = the UPN of the last login or check (display only). API token owners are
+`entra:<oid>` too (`login` of the token row = the UPN at creation, display only). A renamed UPN therefore never hands
+a server list or a token to whoever gets the old UPN. Admins may add a server list before the first login by UPN:
+`PUT /api/admin/access/<upn>` resolves the UPN to its `oid` through Graph at save time (`404 NOT_FOUND` when Entra has
+no such user, `503 ENTRA_UNREACHABLE`); an `oid` (GUID) is accepted directly. `GET /api/admin/access` lists Entra
+users with `key` = the `oid` (the UI addresses rows by `key`); `DELETE /api/admin/access/<key>` takes the `oid` or a
+UPN of an existing row.
+
+### Diagnostics
+
+`manage.py entratest [upn]` / `run.sh entratest [upn]` and `POST /api/admin/entra-test {upn?}` (`{ok, lines}`, at most
+60 s) print: the settings (secret only "set" / "EMPTY"), the discovery document
+`https://login.microsoftonline.com/{tenant}/v2.0/.well-known/openid-configuration` and whether its `issuer`,
+`authorization_endpoint`, `token_endpoint` and `jwks_uri` are the ones MLP uses, the JWKS (number of keys), the
+client-credentials sign-in, each group (object id + display name), and for a UPN: user found, enabled, member of which
+group, resulting role. Never a secret, token or code.
 
 ## Web UI
 
