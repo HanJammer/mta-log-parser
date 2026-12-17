@@ -888,21 +888,29 @@ def documents_as_reql_json(docs: List[dict]) -> str:
 
 async def save_documents(docs: List[dict], batch_size: int = None) -> Counter:
     """
-    Upsert documents into ``sent_mail`` with batched inserts (``conflict='update'``, the stored thread fields
-    dropped), then recompute the threads of the message keys they had and have (:mod:`mlp.threads`).
+    Upsert documents into ``sent_mail`` with batched ``insert(..., conflict='update')``. The thread fields
+    (:mod:`mlp.threads`) are computed before and saved with the documents; other stored entries of their threads are
+    updated after.
     """
     r, conn, r_q = await get_rethink()
     batch_size = batch_size or settings.import_batch_size
     totals = Counter()
     table = r.table('sent_mail')
-    keys = set()
+    try:
+        others = await threads.assign(docs)
+        conflict = 'update'
+    except Exception:
+        log.exception('Threads: could not read the stored threads - computing them after the save')
+        others = None
+        keys = threads.prepare(docs)
+        conflict = threads.conflict     # stored thread fields dropped: they wait in thread_pending
 
     async def _insert(chunk):
         try:
             data = r_q.json(documents_as_reql_json(chunk))
         except (TypeError, ValueError):
             data = chunk   # let the driver convert values plain JSON cannot hold
-        res = await table.insert(data, conflict=threads.conflict).run(conn, array_limit=settings.rethink_arr_limit)
+        res = await table.insert(data, conflict=conflict).run(conn, array_limit=settings.rethink_arr_limit)
         for k in ('inserted', 'replaced', 'unchanged', 'errors'):
             totals[k] += res.get(k, 0)
         if res.get('errors'):
@@ -910,12 +918,6 @@ async def save_documents(docs: List[dict], batch_size: int = None) -> Counter:
 
     for i in range(0, len(docs), batch_size):
         chunk = docs[i:i + batch_size]
-        try:
-            # a changed Message-ID leaves its former thread one entry shorter
-            keys |= await threads.stored_keys([d['id'] for d in chunk if d.get('id')])
-        except Exception:
-            log.exception('Could not read the stored Message-IDs of %d messages', len(chunk))
-        keys |= threads.prepare(chunk)
         try:
             await _insert(chunk)
         except Exception:
@@ -927,10 +929,12 @@ async def save_documents(docs: List[dict], batch_size: int = None) -> Counter:
                     totals['errors'] += 1
                     log.exception('Could not save message %s - skipping it', d.get('id'))
     try:
-        await threads.refresh(keys)
+        if others is not None:
+            await threads.write(others)
+        else:
+            await threads.refresh(keys)
     except Exception:
-        # the documents stay in the index thread_pending: the backfill at the end of the run computes them
-        log.exception('Could not update the threads (related entries) of the saved messages')
+        log.exception('Threads: could not update the other entries of the saved messages\' threads')
     return totals
 
 

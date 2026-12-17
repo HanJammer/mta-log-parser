@@ -118,6 +118,22 @@ def test_changed_message_id_and_time(db):
     assert earlier['mx09:AA02'] == (2, True) and earlier['mx09:BB01'] == (2, False)
 
 
+def test_save_when_the_threads_cannot_be_read(db, monkeypatch):
+    """Fallback: the documents are saved without the fields and their threads computed after the save."""
+    async def broken(docs):
+        raise RuntimeError('no index')
+
+    async def go():
+        await mlp_main.save_documents([doc('mx08:AA01', '<f@example.com>', 0), doc('mx09:AA02', '<f@example.com>', 1)])
+        monkeypatch.setattr(threads, 'assign', broken)
+        totals = await mlp_main.save_documents([doc('mx07:AA00', '<f@example.com>', -1), doc('mx07:NOID', '', 0)])
+        return totals, await _threads()
+
+    totals, after = run(go())
+    assert totals['inserted'] == 2 and totals['errors'] == 0
+    assert after == {'mx07:AA00': (3, True), 'mx08:AA01': (3, False), 'mx09:AA02': (3, False), 'mx07:NOID': (1, True)}
+
+
 def test_housekeeping_and_stub_deletes(db, monkeypatch):
     now = datetime.now(timezone.utc)
 

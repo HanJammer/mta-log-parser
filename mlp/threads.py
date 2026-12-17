@@ -7,16 +7,19 @@ tenant, ... - share the Message-ID (index ``message_key``). Every ``sent_mail`` 
 
 so ``/api/emails?unique=1`` lists each mail once through the sparse index ``thread_timestamp`` and counts it cheaply.
 
-The importer is the only writer (one run at a time): after every save or delete it recomputes the threads of the
-message keys it touched (:func:`refresh`). Documents with a Message-ID are saved without both fields (the insert drops
-stored values, :func:`conflict`), so a run that dies before the refresh leaves them in the sparse index
-``thread_pending``, which :func:`backfill` works through at the end of each run - also all documents of a database
-imported before 2.8. See ``docs/DESIGN-v2.md`` ("Threads").
+The importer is the only writer (one run at a time). Before a save, :func:`assign` reads the stored threads of the
+message keys the documents have and had, puts the fields into the documents (so each is written once) and returns
+the updates of the stored documents of those threads, written after the save. Deletes recompute the threads they
+touched (:func:`refresh`). Documents without the fields (imported before 2.8) sit in the sparse index
+``thread_pending``, which :func:`backfill` works through at the end of each run. A run that dies between the save and
+the updates leaves a few stale values; the importers read the same messages again in their next run (the position of
+the incremental import and of Exchange Online advances only after a clean save) and that save corrects them.
+See ``docs/DESIGN-v2.md`` ("Threads").
 """
 import logging
 import time
 from collections import Counter, defaultdict
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Dict, Iterable, List, Set, Tuple
 
 from rethinkdb import r
@@ -33,12 +36,11 @@ PENDING_INDEX = 'thread_pending'
 FIELDS = ('thread_size', 'thread_first')
 
 KEY_CHUNK = 500
+ID_CHUNK = 1000
 UPDATE_CHUNK = 1000
 BACKFILL_BATCH = 2000
 #: Time the backfill may take per import run (seconds); the next run goes on where it stopped.
 BACKFILL_SECONDS = 300
-
-_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 
 def first_index(doc):
@@ -58,17 +60,12 @@ def key_expr(doc):
     return r.branch(m.eq(None), '', m['groups'][0]['str'].default('').downcase())
 
 
-def is_first(row):
-    """ReQL predicate of ``unique=1``: the document opens its thread (not computed yet counts as first)."""
-    return row['thread_first'].default(True).ne(False)
-
-
 def conflict(_id, old, new):
     """
-    ``insert(conflict=...)``: like ``conflict='update'``; when the time or the Message-ID changes (the order of the
-    thread may change) the stored thread fields are dropped, so the document waits in :data:`PENDING_INDEX` until
-    :func:`refresh` (right after the save, or the backfill of the next run if the import dies in between). A document
-    saved again unchanged stays unchanged.
+    ``insert(conflict=...)`` when :func:`assign` failed: like ``conflict='update'``; when the time or the Message-ID
+    changes (the order of the thread may change) the stored thread fields are dropped, so the document waits in
+    :data:`PENDING_INDEX` until :func:`refresh` right after the save (or the backfill). A document saved again
+    unchanged stays unchanged.
     """
     same = old['timestamp'].default(None).eq(new['timestamp'].default(None)) & key_expr(old).eq(key_expr(new))
     return r.branch(same, old.merge(new), old.without(*FIELDS).merge(new))
@@ -90,15 +87,6 @@ def prepare(docs: List[dict]) -> Set[str]:
     return keys
 
 
-async def stored_keys(ids: List[str]) -> Set[str]:
-    """Message keys the documents with these ids have in the database (before they are replaced or deleted)."""
-    if not ids:
-        return set()
-    db, conn, _ = await get_rethink()
-    keys = await run(db.table(TABLE).get_all(*ids).map(key_expr).filter(lambda k: k.ne('')).distinct(), conn)
-    return set(keys)
-
-
 async def keys_of(selection, shared_only: bool = True) -> Set[str]:
     """Message keys of a selection of ``sent_mail`` (before deleting it). ``shared_only``: only documents that share
     their thread with others (a document alone in its thread leaves nothing to update)."""
@@ -112,13 +100,17 @@ async def keys_of(selection, shared_only: bool = True) -> Set[str]:
 def _order(row: dict) -> Tuple:
     t = row.get('t')
     if not isinstance(t, datetime):
-        return (1, _EPOCH, str(row['id']))
-    return (0, t, str(row['id']))
+        return (1, 0, str(row['id']))
+    # milliseconds: RethinkDB keeps about that much, a document about to be saved has microseconds
+    return (0, round(t.timestamp() * 1000), str(row['id']))
 
 
 def plan(rows: Iterable[dict]) -> Dict[Tuple[int, bool], List[str]]:
-    """Group ``{id, k, t, s, f}`` rows into threads; ``{(thread_size, thread_first): [ids to update]}`` for the rows
-    whose stored values differ."""
+    """
+    Group ``{id, k, t, s, f}`` rows into threads; ``{(thread_size, thread_first): [ids to update]}`` for the rows
+    whose stored values differ. A row with ``doc`` (a document about to be saved) gets the values put into the
+    document instead.
+    """
     groups = defaultdict(list)
     for row in rows:
         groups[row['k']].append(row)
@@ -127,11 +119,61 @@ def plan(rows: Iterable[dict]) -> Dict[Tuple[int, bool], List[str]]:
         members.sort(key=_order)
         n = len(members)
         for i, row in enumerate(members):
+            doc = row.get('doc')
+            if doc is not None:
+                doc['thread_size'] = n
+                doc['thread_first'] = i == 0
+                continue
             s, f = row.get('s'), row.get('f')
             same_size = isinstance(s, (int, float)) and not isinstance(s, bool) and s == n
             if not (same_size and isinstance(f, bool) and f == (i == 0)):
                 changes[(n, i == 0)].append(row['id'])
     return changes
+
+
+def _row(d):
+    return {'id': d['id'], 'k': key_expr(d), 't': d['timestamp'].default(None),
+            's': d['thread_size'].default(None), 'f': d['thread_first'].default(None)}
+
+
+async def assign(docs: List[dict]) -> Dict[Tuple[int, bool], List[str]]:
+    """
+    Before saving ``docs``: put ``thread_size``/``thread_first`` into each of them, computed from the stored threads
+    of their message keys (also the keys the stored versions had: a changed Message-ID) and the documents themselves.
+    Returns the updates of stored documents of those threads (``{(size, first): [ids]}``) for :func:`write` after
+    the save.
+    """
+    by_id = {d['id']: d for d in docs if d.get('id') is not None}
+    rows, keys = [], set()
+    for d in by_id.values():
+        k = message_key(d.get('message_id'))
+        if k:
+            keys.add(k)
+            rows.append({'id': d['id'], 'k': k, 't': d.get('timestamp'), 'doc': d})
+        else:
+            d['thread_size'] = 1
+            d['thread_first'] = True
+    if not rows and not by_id:
+        return {}
+    db, conn, _ = await get_rethink()
+    table = db.table(TABLE)
+    ids = list(by_id)
+    for i in range(0, len(ids), ID_CHUNK):
+        keys |= set(await run(table.get_all(*ids[i:i + ID_CHUNK]).map(key_expr).filter(lambda k: k.ne(''))
+                              .distinct(), conn))
+    ordered = sorted(keys)
+    for i in range(0, len(ordered), KEY_CHUNK):
+        stored = await run(table.get_all(*ordered[i:i + KEY_CHUNK], index='message_key').map(_row), conn)
+        rows.extend(row for row in stored if row['id'] not in by_id)
+    return plan(rows)
+
+
+async def write(changes: Dict[Tuple[int, bool], List[str]]) -> int:
+    """Write the updates returned by :func:`assign` (after the documents were saved)."""
+    if not changes:
+        return 0
+    db, conn, _ = await get_rethink()
+    return await _write(db.table(TABLE), conn, changes)
 
 
 async def _write(table, conn, changes: Dict[Tuple[int, bool], List[str]]) -> int:
@@ -154,9 +196,7 @@ async def refresh(keys: Iterable[str]) -> Counter:
     table = db.table(TABLE)
     for i in range(0, len(keys), KEY_CHUNK):
         chunk = keys[i:i + KEY_CHUNK]
-        rows = await run(table.get_all(*chunk, index='message_key').map(lambda d: {
-            'id': d['id'], 'k': key_expr(d), 't': d['timestamp'].default(None),
-            's': d['thread_size'].default(None), 'f': d['thread_first'].default(None)}), conn)
+        rows = await run(table.get_all(*chunk, index='message_key').map(_row), conn)
         stats['keys'] += len(chunk)
         stats['documents'] += len(rows)
         stats['updated'] += await _write(table, conn, plan(rows))
