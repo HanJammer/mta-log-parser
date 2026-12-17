@@ -447,6 +447,197 @@
   color: var(--ink-2);
 }
 
+/* ---------- Exchange Online tenants (2.9) ---------- */
+.tenants-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 12px;
+  color: var(--st-deferred);
+  background: var(--st-deferred-bg);
+}
+.tenants-note svg {
+  flex: none;
+  margin-top: 2px;
+}
+.tenants-table tbody th .tag {
+  margin-left: 6px;
+  white-space: nowrap;
+}
+.tenant-name {
+  white-space: nowrap;
+}
+.tenants-table tr.is-muted > :not(.admin-table-actions) {
+  color: var(--ink-3);
+}
+.tenant-id {
+  max-width: 22ch;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-sm);
+}
+.tenant-error,
+.tenant-run-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  color: var(--danger);
+  font-family: var(--font-ui);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+.tenant-error {
+  margin-top: 3px;
+}
+.tenant-error svg,
+.tenant-run-error svg,
+.tenant-run-ok svg,
+.cert-expiry svg {
+  flex: none;
+  margin-top: 2px;
+}
+.tenant-auth,
+.tenant-run {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+/* the expiry of a certificate: quiet while far, amber within 30 days, red once past */
+.cert-expiry {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 2px 5px;
+  color: var(--ink-3);
+  font-size: var(--fs-sm);
+}
+.cert-expiry.is-soon {
+  color: var(--st-deferred);
+}
+.cert-expiry.is-expired {
+  color: var(--danger);
+  font-weight: 650;
+}
+.cert-expiry strong {
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  background: var(--st-deferred-bg);
+  font-weight: 650;
+}
+.tenant-run-ok {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  font-size: var(--fs-sm);
+}
+.tenant-run-ok > svg {
+  color: var(--st-sent);
+}
+.tenant-run-error span {
+  display: -webkit-box;
+  max-width: 36ch;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* add / edit dialog */
+.tenant-ids {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.tenant-credential {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 12px 14px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface-2);
+}
+.tenant-credential legend {
+  padding: 0 4px;
+  font-weight: 650;
+}
+.tenant-credential .segmented {
+  align-self: flex-start;
+}
+.file-input {
+  max-width: 100%;
+  font: inherit;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+.file-input::file-selector-button {
+  margin-right: 10px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+.file-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--r-md);
+}
+.cert-card {
+  display: flex;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+.cert-card > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--accent-text);
+}
+.cert-card dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 3px 12px;
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+.cert-card dt {
+  color: var(--ink-3);
+}
+.cert-card dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.cert-thumb {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.tenant-options {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.tenant-options .select {
+  width: min(240px, 100%);
+}
+.tenant-check-running {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-2);
+}
+
+@media (max-width: 560px) {
+  .tenant-ids {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @media (max-width: 860px) {
   .admin-settings {
     grid-template-columns: minmax(0, 1fr);
