@@ -27,7 +27,9 @@ export function AppShell() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const linkSearch = filtersOnlySearch(location.search, defaultRange);
-  const ldap = session.auth_mode === 'ldap';
+  // accounts are managed in LDAP or Microsoft Entra ID: no Accounts page, no password change
+  const directory = session.auth_mode === 'ldap' || session.auth_mode === 'entra';
+  const entra = session.auth_mode === 'entra';
   const isAdmin = session.role === 'admin';
 
   return (
@@ -53,10 +55,10 @@ export function AppShell() {
               <Waypoints size={15} aria-hidden="true" />
               <span>{t('nav.flows')}</span>
             </NavLink>
-            {ldap ? (
-              <span className="nav-link is-disabled" title={t('nav.ldapTitle')}>
+            {directory ? (
+              <span className="nav-link is-disabled" title={t(entra ? 'nav.entraTitle' : 'nav.ldapTitle')}>
                 <ShieldCheck size={15} aria-hidden="true" />
-                <span>LDAP</span>
+                <span>{entra ? 'Entra ID' : 'LDAP'}</span>
               </span>
             ) : (
               isAdmin && (
@@ -82,7 +84,7 @@ export function AppShell() {
             )}
             <Button variant="ghost" icon={<CircleHelp size={17} />} onClick={() => setHelpOpen(true)} aria-label={t('help.title')} title={t('help.title')} />
             <Button variant="ghost" icon={<Settings2 size={17} />} onClick={() => setSettingsOpen(true)} aria-label={t('settings.title')} title={t('settings.title')} />
-            <UserMenu login={session.login ?? ''} role={session.role ?? null} canChangePassword={!ldap} tokens={!!session.config.api?.tokens} />
+            <UserMenu login={session.login ?? ''} role={session.role ?? null} canChangePassword={session.auth_mode === 'local'} tokens={!!session.config.api?.tokens} />
           </div>
         </div>
       </header>

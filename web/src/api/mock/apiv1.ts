@@ -4,7 +4,7 @@
  * the server, the mock keeps the token value to recognise it (the server stores only a SHA-256 hash).
  */
 import type { ApiToken, TokenScope } from '../tokens';
-import { mockRole, mockServers, mockSetting } from './admin';
+import { mockEntra, mockRole, mockServers, mockSetting } from './admin';
 
 type Json = (status: number, body: unknown) => Response;
 
@@ -82,7 +82,7 @@ export function handleTokens(
 ): Response | null {
   const err = (status: number, code: string, message: string, extra: object = {}) => json(status, { error: true, error_code: code, message, ...extra });
   const role = mockRole(ctx.login, ctx.ldap);
-  const mode = ctx.ldap ? 'ldap' : 'local';
+  const mode = ctx.ldap ? (mockEntra() ? 'entra' : 'ldap') : 'local';
   const s = switches();
   const own = () => tokens.filter((x) => x.login === ctx.login && x.mode === mode).map(pub);
   if (path === '/admin/tokens' && method === 'GET') {
@@ -154,7 +154,7 @@ export function tokenPrincipal(
   if (!t.scopes.includes('api')) return err(403, 'INSUFFICIENT_SCOPE', "The token lacks the 'api' scope.");
   t.last_used_at = nowIso();
   t.last_used_ip = '192.0.2.1';
-  const ldap = t.mode === 'ldap';
+  const ldap = t.mode === 'ldap' || t.mode === 'entra';
   const mine = mockServers(t.login, ldap, hosts);
   const servers = t.servers ? t.servers.filter((h) => (mine ?? hosts).includes(h)) : mine;
   return { token: pub(t), login: t.login, role: mockRole(t.login, ldap), servers };
@@ -293,7 +293,7 @@ export function mockSpec(): object {
         },
         Window: { type: 'object', description: 'The time window that applied.', properties: { field: str(), from: { type: ['string', 'null'], format: 'date-time' }, to: { type: ['string', 'null'], format: 'date-time' }, defaulted: { type: 'boolean', description: 'No date filter was given.' } } },
         Count: obj({ value: str(), count: int() }),
-        Me: obj({ login: str(), auth_mode: str({ enum: ['local', 'ldap'] }), role: str({ enum: ['admin', 'operator'] }), servers: { type: ['array', 'null'], items: str(), description: 'null = every server' }, token: { type: 'object' } }),
+        Me: obj({ login: str(), auth_mode: str({ enum: ['local', 'ldap', 'entra'] }), role: str({ enum: ['admin', 'operator'] }), servers: { type: ['array', 'null'], items: str(), description: 'null = every server' }, token: { type: 'object' } }),
       },
       responses: {
         BadRequest: resp('Invalid filter or parameter (INVALID_FILTER, INVALID_DATE, INVALID_ORDER, INVALID_PARAMETER).'),

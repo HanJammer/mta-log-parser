@@ -8,7 +8,8 @@
     "stats": "Statistiques",
     "flows": "Flux",
     "accounts": "Comptes",
-    "ldapTitle": "Les comptes sont gérés par LDAP"
+    "ldapTitle": "Les comptes sont gérés par LDAP",
+    "entraTitle": "Les comptes sont gérés dans Microsoft Entra ID"
   },
   "processing": {
     "banner": "L'analyse des journaux est en cours. Les nouvelles données apparaîtront une fois terminée.",
@@ -37,7 +38,7 @@
       "INVALID_ORDER": "Impossible de trier selon cette colonne.",
       "INVALID_PARAMETER": "Paramètre non valide.",
       "INVALID_ACCOUNT": "Identifiant ou mot de passe non valide.",
-      "LOCAL_AUTH_ONLY": "Les comptes sont gérés par LDAP.",
+      "LOCAL_AUTH_ONLY": "Les comptes sont gérés dans l'annuaire (LDAP ou Microsoft Entra ID).",
       "RESULT_TOO_LARGE": "Le résultat est trop volumineux. Affinez les filtres.",
       "TIME_WINDOW_REQUIRED": "La recherche dans les lignes de journal nécessite une date de début. Choisissez une période.",
       "NOT_FOUND": "Introuvable.",
@@ -50,12 +51,26 @@
       "LDAP_UNREACHABLE": "Impossible de joindre le serveur LDAP. L'administrateur trouvera les détails dans le journal de l'application.",
       "LDAP_BIND_ERROR": "LDAP est mal configuré (compte de service). L'administrateur trouvera les détails dans le journal de l'application.",
       "LDAP_UNAVAILABLE": "La prise en charge de LDAP n'est pas installée sur le serveur.",
-      "LDAP_CONFIG_ERROR": "LDAP est mal configuré. L'administrateur trouvera les détails dans le journal de l'application."
+      "LDAP_CONFIG_ERROR": "LDAP est mal configuré. L'administrateur trouvera les détails dans le journal de l'application.",
+      "PASSWORD_LOGIN_DISABLED": "La connexion par mot de passe est désactivée : connectez-vous avec Microsoft.",
+      "ENTRA_UNREACHABLE": "Microsoft Entra ID est injoignable. Réessayez dans un instant ; l'administrateur trouvera les détails dans le journal de l'application.",
+      "ENTRA_DENIED": "La connexion a été annulée ou refusée chez Microsoft.",
+      "ENTRA_ERROR": "La connexion avec Microsoft a échoué. Réessayez ; l'administrateur trouvera les détails dans le journal de l'application.",
+      "ENTRA_STATE_INVALID": "Cette connexion n’est plus valide (déjà utilisée ou commencée dans un autre navigateur). Recommencez.",
+      "ENTRA_STATE_EXPIRED": "La connexion a pris trop de temps. Recommencez.",
+      "ENTRA_TOKEN_INVALID": "La réponse de Microsoft n'a pas pu être vérifiée. Réessayez ; l'administrateur trouvera les détails dans le journal de l'application.",
+      "ENTRA_WRONG_TENANT": "Ce compte Microsoft appartient à une autre organisation. Connectez-vous avec votre compte professionnel.",
+      "ENTRA_CONFIG_ERROR": "La connexion avec Microsoft n'est pas entièrement configurée. Contactez un administrateur (run.sh entratest).",
+      "ENTRA_BUSY": "Trop de connexions sont en cours. Attendez une minute et réessayez.",
+      "ENTRA_NO_ROLE": "Votre compte Microsoft n'a pas accès à cet analyseur de journaux (dans aucun groupe MLP, ou désactivé). Contactez un administrateur."
     }
   },
   "auth": {
     "loginTitle": "Connectez-vous pour continuer",
     "loginLdap": "Connectez-vous avec votre compte LDAP",
+    "loginEntra": "Connectez-vous avec votre compte Microsoft",
+    "entraLead": "Vous serez redirigé vers Microsoft pour vous connecter, puis ramené ici.",
+    "entraButton": "Se connecter avec Microsoft",
     "login": "Identifiant",
     "password": "Mot de passe",
     "loginButton": "Se connecter",
@@ -789,8 +804,9 @@
       "saved_many": "{{count}} modifications enregistrées",
       "saved_other": "{{count}} modifications enregistrées",
       "switchTitle": "Changer de méthode de connexion ?",
-      "switchToLdap": "Une fois LDAP_CONNECT défini, la connexion se fait avec les comptes LDAP et les comptes locaux cessent de fonctionner, y compris le vôtre. Vérifiez d'abord les paramètres LDAP. Si vous perdez l'accès, « run.sh settings reset LDAP_CONNECT » rétablit les comptes locaux.",
-      "switchToLocal": "Sans LDAP_CONNECT, la connexion se fait de nouveau avec les comptes locaux et les identifiants LDAP cessent de fonctionner, y compris le vôtre si vous vous êtes connecté via LDAP.",
+      "switchToLdap": "La connexion se fait avec les comptes LDAP et les comptes locaux cessent de fonctionner, le vôtre aussi. Vérifiez d’abord les paramètres LDAP. En cas de blocage, \"run.sh settings set AUTH_MODE=local\" rétablit les comptes locaux.",
+      "switchToLocal": "La connexion se fait de nouveau avec les comptes locaux ; les connexions LDAP et Microsoft Entra ID cessent de fonctionner, la vôtre aussi si vous en utilisez une.",
+      "switchToEntra": "La connexion se fait avec Microsoft Entra ID ; les connexions locales et LDAP cessent de fonctionner, la vôtre aussi. Lancez d’abord la vérification Microsoft Entra ID. En cas de blocage, \"run.sh settings set AUTH_MODE=auto\" rétablit la méthode précédente.",
       "switchConfirm": "Enregistrer et basculer"
     },
     "ldapCheck": {
@@ -801,6 +817,15 @@
       "running": "Vérification…",
       "ok": "Trouvé",
       "failed": "Échec de la vérification"
+    },
+    "entraCheck": {
+      "title": "Vérifier Microsoft Entra ID",
+      "lead": "Vérifie les paramètres enregistrés : points de terminaison et clés de signature de Microsoft, connexion à Graph et autorisations, groupes et, avec un nom d'utilisateur principal, le rôle de cet utilisateur. Enregistrez d'abord les paramètres modifiés.",
+      "upn": "Nom d'utilisateur principal (facultatif)",
+      "run": "Vérifier",
+      "running": "Vérification...",
+      "ok": "Toutes les vérifications ont réussi",
+      "failed": "La vérification a échoué"
     },
     "access": {
       "serversTitle": "Serveurs",
@@ -813,6 +838,11 @@
       "adminOnly": "Administrateurs uniquement",
       "usersTitle": "Utilisateurs",
       "addLdap": "Ajouter un identifiant LDAP",
+      "addEntra": "Ajouter un utilisateur Entra ID",
+      "entraLead": "Les rôles viennent des groupes Microsoft Entra ID à chaque connexion et sont vérifiés régulièrement. Ici, vous choisissez les serveurs, y compris pour un utilisateur qui ne s'est pas encore connecté.",
+      "noUsersEntra": "Les utilisateurs Entra ID apparaissent ici après leur première connexion, ou ajoutez-en un par nom d'utilisateur principal.",
+      "entraLoginHint": "Nom d'utilisateur principal (p. ex. jdoe@example.com) ou ID d'objet ; il est recherché dans Microsoft Entra ID à l'enregistrement.",
+      "entraBadUpn": "Saisissez un nom d'utilisateur principal comme jdoe@example.com.",
       "localLead": "Rôles et serveurs des comptes locaux. Les comptes se créent et se suppriment sur la page Comptes.",
       "ldapLead": "Les rôles proviennent des groupes LDAP à chaque connexion. Ici, vous choisissez les serveurs, y compris pour un identifiant qui ne s'est pas encore connecté.",
       "ldapNoGroups": "Aucun groupe LDAP n'est défini : chaque utilisateur LDAP est donc administrateur et voit tous les serveurs. Définissez les groupes dans Paramètres, section Groupes LDAP et rôles.",

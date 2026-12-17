@@ -11,7 +11,10 @@ type Mode = 'default' | 'all' | 'list';
 
 const HOST_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
-/** Server access of one user; `user: null` adds an LDAP login before its first login. */
+/** UPN characters Microsoft Entra ID allows (or an object ID) */
+const UPN_RE = /^[A-Za-z0-9'._!#^~@-]{1,256}$/;
+
+/** Server access of one user; `user: null` adds an LDAP login or (2.11) an Entra ID user before the first login. */
 export function UserAccessDialog({ user, data, onClose }: { user: AccessUser | null; data: AccessData; onClose: () => void }) {
   const { t } = useTranslation();
   const { setServers, clearServers } = useAccessMutations();
@@ -22,7 +25,8 @@ export function UserAccessDialog({ user, data, onClose }: { user: AccessUser | n
   const [touched, setTouched] = useState(false);
   const known = data.servers.map((s) => s.host);
   const hosts = [...known, ...chosen.filter((h) => !known.includes(h))];
-  const loginErr = user ? null : validateLogin(login, t);
+  const entra = data.auth_mode === 'entra';
+  const loginErr = user ? null : entra ? (UPN_RE.test(login.trim()) ? null : t('admin.access.entraBadUpn')) : validateLogin(login, t);
   const extraErr = extra.trim() && !HOST_RE.test(extra.trim()) ? t('admin.access.badServer') : null;
   const pending = setServers.isPending || clearServers.isPending;
   const error = setServers.error ?? clearServers.error;
@@ -37,13 +41,15 @@ export function UserAccessDialog({ user, data, onClose }: { user: AccessUser | n
     e.preventDefault();
     setTouched(true);
     if (loginErr) return;
-    const name = user?.login ?? login.trim();
+    // the URL takes the key (the object ID of an Entra ID user); the toast shows the login
+    const key = user ? (user.key ?? user.login) : login.trim();
+    const shown = user?.login ?? login.trim();
     const done = () => {
-      toast('success', t('admin.access.saved', { login: name }));
+      toast('success', t('admin.access.saved', { login: shown }));
       onClose();
     };
-    if (mode === 'default') clearServers.mutate(name, { onSuccess: done });
-    else setServers.mutate({ login: name, servers: mode === 'all' ? null : chosen }, { onSuccess: done });
+    if (mode === 'default') clearServers.mutate(key, { onSuccess: done });
+    else setServers.mutate({ login: key, servers: mode === 'all' ? null : chosen }, { onSuccess: done });
   };
   const admin = user?.role === 'admin';
 
@@ -51,7 +57,7 @@ export function UserAccessDialog({ user, data, onClose }: { user: AccessUser | n
     <Dialog
       open
       onClose={onClose}
-      title={user ? t('admin.access.dialogTitle', { login: user.login }) : t('admin.access.addLdap')}
+      title={user ? t('admin.access.dialogTitle', { login: user.login }) : t(entra ? 'admin.access.addEntra' : 'admin.access.addLdap')}
       footer={
         <>
           <Button onClick={onClose}>{t('common.cancel')}</Button>
@@ -63,7 +69,7 @@ export function UserAccessDialog({ user, data, onClose }: { user: AccessUser | n
     >
       <form id="user-access" className="form-stack" onSubmit={submit} noValidate>
         {!user && (
-          <Field label={t('auth.login')} error={touched ? loginErr : null} hint={t('admin.access.ldapLoginHint')}>
+          <Field label={t('auth.login')} error={touched ? loginErr : null} hint={t(entra ? 'admin.access.entraLoginHint' : 'admin.access.ldapLoginHint')}>
             <Input value={login} onChange={(e) => setLogin(e.target.value)} autoComplete="off" spellCheck={false} data-autofocus />
           </Field>
         )}

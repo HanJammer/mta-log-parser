@@ -14,7 +14,7 @@ type Mode = { kind: 'create' } | { kind: 'password'; login: string } | { kind: '
 export function AccountsPage() {
   const { t } = useTranslation();
   const session = useSession().data;
-  const ldap = session?.auth_mode === 'ldap';
+  const ldap = !!session && session.auth_mode !== 'local';   // LDAP or Microsoft Entra ID: no local accounts
   const isAdmin = session?.role === 'admin';
   const users = useUsers(!ldap && isAdmin);
   const [mode, setMode] = useState<Mode>(null);

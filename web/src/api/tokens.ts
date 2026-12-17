@@ -1,6 +1,7 @@
 /** API tokens (2.10) - see docs/DESIGN-v2.md, "REST API and MCP". */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
+import type { AuthMode } from './types';
 
 export type TokenScope = 'api' | 'mcp';
 
@@ -9,7 +10,7 @@ export interface ApiToken {
   name: string;
   /** `mlp_` and the next 6 characters: enough to recognise a token, useless to use it */
   prefix: string;
-  mode: 'local' | 'ldap';
+  mode: AuthMode;
   login: string;
   scopes: TokenScope[];
   /** null = every server the owner may see */
