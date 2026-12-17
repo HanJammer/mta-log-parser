@@ -314,7 +314,7 @@ def _ordered_page_query(table, flt, indexes, order: str, order_dir: str):
 @login_required
 async def api_emails():
     """
-    List of messages (without ``lines``). See :mod:`mlp.queries` for the filter syntax, e.g.::
+    List of messages (without ``lines`` and ``hops``). See :mod:`mlp.queries` for the filter syntax, e.g.::
 
         /api/emails?status.code__eq=sent,deferred&host__eq=mx1&mail_to=example.com&timestamp__gt=2026-10-26T00:00:00Z
     """
@@ -336,7 +336,7 @@ async def api_emails():
     total_pages = max((count + limit - 1) // limit, 1)
 
     q = _ordered_page_query(table, flt, indexes, order, order_dir)
-    docs = await run(q.skip(offset).limit(limit).without('lines'), conn)
+    docs = await run(q.skip(offset).limit(limit).without('lines', 'hops'), conn)
     return jsonify({
         'error': False, 'result': docs, 'count': count, 'remaining': max(count - offset, 0),
         'page': offset // limit + 1, 'total_pages': total_pages,

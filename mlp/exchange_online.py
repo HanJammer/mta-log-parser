@@ -8,7 +8,12 @@ registration and either a client secret or a certificate. Every run of the impor
 overlap (statuses change, records arrive late), turns them into documents and saves them. Errors of one tenant are
 logged and never stop the other tenants or the mail log import. ``IMPORT_EXCHANGE_ONLINE=false`` turns it all off.
 
-Nothing here logs or saves secrets, tokens or message content (the API does not give the content).
+Tenants with ``headers = true`` also get the internet headers of their messages from a mailbox of the tenant
+(application permission ``Mail.ReadBasic.All``, never the body): authentication results, spam verdicts and the hops of
+the delivery path (:mod:`mlp.headers`), and every header as a log line of the message.
+
+Nothing here logs or saves secrets, tokens or message content (the trace API does not give the content; the headers are
+read without the body).
 """
 import base64
 import hashlib
@@ -26,6 +31,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Dict, Iterable, List, NamedTuple, Optional, Tuple
 
+from mlp import headers as mail_headers
 from mlp import settings
 from mlp.core import message_key
 from mlp.objects import PostfixLog, PostfixMessage
@@ -60,7 +66,28 @@ REQUEST_TIMEOUT = 60
 TRACE_KEEP = timedelta(days=3)
 """How long the state remembers a trace (longer than any window re-reads it)"""
 MAX_MESSAGE = 1000
-"""Longer texts from the API (event descriptions) are shortened"""
+"""Longer texts from the API (event descriptions, header values) are shortened"""
+
+HEADER_SELECT = ('internetMessageId,internetMessageHeaders,from,sender,toRecipients,ccRecipients,replyTo,'
+                 'receivedDateTime,sentDateTime,conversationId')
+"""Properties of a message read for its headers (``internetMessageHeaders`` only comes with ``$select``; never the
+body, which ``Mail.ReadBasic.All`` does not give anyway)"""
+HEADER_ATTEMPTS = 3
+"""Tries to find a message in a mailbox (it may not be there yet) before giving up"""
+HEADER_RETRY = timedelta(minutes=10)
+"""Pause between two tries for the same message"""
+HEADER_CANDIDATES = 3
+"""Mailboxes tried for one message (recipients of the tenant it was delivered to, then the sender)"""
+HEADER_FORBIDDEN_STOP = 3
+"""Header requests refused (403) in one run of a tenant, without any success, after which the run stops asking"""
+HEADER_TEXT_KEEP = timedelta(hours=1)
+"""The state keeps the header lines of a message while a read can still rebuild it: until it is this long before the
+start of the regular read (and not pending); a later rebuild reads them again"""
+MAX_HEADER_LINES = 200
+NOT_KEPT_HEADERS = ('subject', 'thread-topic')
+"""Headers that are not stored as lines (the subject is a field of the message already)"""
+MAILBOX_GONE = (400, 403, 404)
+"""Answers that mean the mailbox cannot be used for this message (no such mailbox, external, out of the app's scope)"""
 
 NAME_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$')
 _DSN = re.compile(r'\b([245]\.\d{1,3}\.\d{1,3})\b')
@@ -99,7 +126,11 @@ class GraphError(Exception):
 
 
 class Throttled(GraphError):
-    """429: too many requests for this tenant (100 per 5 minutes per API)."""
+    """429: too many requests for this tenant (100 per 5 minutes per API) or mailbox."""
+
+TRACE_THROTTLED = 'too many requests (HTTP 429): Microsoft allows 100 per 5 minutes per tenant'
+MAILBOX_THROTTLED = ('too many mailbox requests (HTTP 429): Microsoft allows 10,000 per 10 minutes per app and '
+                     'mailbox')
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -117,6 +148,7 @@ class Tenant:
     certificate_password: str = field(default='', repr=False)
     enabled: bool = True
     details: str = 'failed'
+    headers: bool = False
 
     @property
     def auth(self) -> str:
@@ -140,7 +172,7 @@ def load_tenants(path: str) -> List[Tenant]:
     if not isinstance(entries, list):
         raise ConfigError(f'{path}: tenants are [[tenant]] tables')
     known = {'name', 'tenant_id', 'client_id', 'client_secret', 'client_secret_file', 'certificate_file',
-             'private_key_file', 'certificate_password', 'certificate_password_file', 'enabled', 'details'}
+             'private_key_file', 'certificate_password', 'certificate_password_file', 'enabled', 'details', 'headers'}
     tenants, names = [], set()
     for i, e in enumerate(entries, 1):
         where = f'{path}, tenant #{i}'
@@ -187,10 +219,13 @@ def load_tenants(path: str) -> List[Tenant]:
         enabled = e.get('enabled', True)
         if not isinstance(enabled, bool):
             raise ConfigError(f'{where}: "enabled" must be true or false')
+        headers = e.get('headers', False)
+        if not isinstance(headers, bool):
+            raise ConfigError(f'{where}: "headers" must be true or false')
         tenants.append(Tenant(
             name=name, tenant_id=str(e['tenant_id']).strip(), client_id=str(e['client_id']).strip(),
             client_secret=secret, certificate_file=cert, private_key_file=file_of('private_key_file'),
-            certificate_password=password, enabled=enabled, details=details,
+            certificate_password=password, enabled=enabled, details=details, headers=headers,
         ))
     return tenants
 
@@ -330,7 +365,7 @@ class GraphClient:
             raise GraphError('sign-in failed: the answer has no access token', resp.status)
         return self._token
 
-    def get(self, url: str) -> dict:
+    def get(self, url: str, throttled: str = TRACE_THROTTLED) -> dict:
         resp = self.transport('GET', url, None, {'Authorization': f'Bearer {self.token()}',
                                                  'Accept': 'application/json'})
         self.requests += 1
@@ -344,7 +379,7 @@ class GraphClient:
                                                      'Accept': 'application/json'})
             self.requests += 1
         if resp.status == 429:
-            raise Throttled('too many requests (HTTP 429): Microsoft allows 100 per 5 minutes per tenant', 429)
+            raise Throttled(throttled, 429)
         if resp.status != 200:
             code, text = _error_text(resp)
             raise GraphError(f'HTTP {resp.status} {code}: {text}', resp.status, code)
@@ -372,6 +407,23 @@ class GraphClient:
                f"recipientAddress='{urllib.parse.quote(address, safe='@')}')")
         data = self.get(url)
         return [r for r in data.get('value') or [] if isinstance(r, dict)]
+
+    def message_headers(self, mailbox: str, internet_message_id: str) -> Optional[List[Tuple[str, str]]]:
+        """The internet headers of the message ``internet_message_id`` in ``mailbox`` (all its folders; the copy with
+        the most ``Received`` headers when there are several), or ``None`` when the mailbox has no such message."""
+        mid = internet_message_id.strip()
+        if not mid.startswith('<'):
+            mid = f'<{mid}>'
+        flt = "internetMessageId eq '" + mid.replace("'", "''") + "'"       # an OData string literal
+        url = (f'{GRAPH_URL}/v1.0/users/{urllib.parse.quote(mailbox, safe="@")}/messages?' +
+               urllib.parse.urlencode({'$filter': flt, '$select': HEADER_SELECT, '$top': '5'},
+                                      quote_via=urllib.parse.quote))
+        data = self.get(url, MAILBOX_THROTTLED)
+        copies = [mail_headers.normalize(m.get('internetMessageHeaders'))
+                  for m in data.get('value') or [] if isinstance(m, dict)]
+        if not copies:
+            return None
+        return max(copies, key=lambda hs: sum(1 for k, _ in hs if k.lower() == 'received'))
 
 
 def _iso(t: datetime) -> str:
@@ -459,9 +511,10 @@ def merge_records(known: List[dict], rows: List[dict]) -> List[dict]:
     return sorted(out.values(), key=lambda r: (r['at'], r['to'].lower(), r['id']))
 
 
-def records_hash(records: List[dict], events: Dict[str, list]) -> str:
-    """Digest of what a document is made of."""
-    data = json.dumps([records, sorted(events)], sort_keys=True, default=str)
+def records_hash(records: List[dict], events: Dict[str, list], headers: str = '') -> str:
+    """Digest of what a document is made of (``headers``: ``ok`` once its headers are read; left out before, so that
+    tenants without headers keep the digests of 2.7.1)."""
+    data = json.dumps([records, sorted(events)] + ([headers] if headers else []), sort_keys=True, default=str)
     return hashlib.sha256(data.encode('utf-8')).hexdigest()[:16]
 
 
@@ -473,9 +526,11 @@ def wants_details(tenant: Tenant, records: List[dict], events: Dict[str, list]) 
 
 
 def build_message(tenant: Tenant, key: str, head: dict, records: List[dict],
-                  events: Optional[Dict[str, List[dict]]] = None) -> Optional[PostfixMessage]:
-    """The message ``key``: its fields from ``head`` (a record of it read now), a recipient per record, the records
-    and the processing events read for it as log lines."""
+                  events: Optional[Dict[str, List[dict]]] = None,
+                  header_lines: Optional[List[List[str]]] = None) -> Optional[PostfixMessage]:
+    """The message ``key``: its fields from ``head`` (a record of it read now), a recipient per record, the records,
+    the processing events read for it and its headers (``[name, value]``, top first) as log lines; with headers also
+    ``auth`` and ``hops``."""
     times = [t for t in (_parse_time(r['at']) for r in records) if t]
     if not times:
         return None
@@ -496,7 +551,9 @@ def build_message(tenant: Tenant, key: str, head: dict, records: List[dict],
             t = _parse_time(e.get('dateTime')) or first
             action = f" ({e.get('action')})" if e.get('action') else ''
             lines.append((t, _clip(f"{to}: {e.get('event') or 'event'}{action}: {e.get('description') or ''}")))
-    lines.sort(key=lambda x: x[0])
+    for name, value in header_lines or ():
+        lines.append((first, _clip(f'Header {name}: {value}')))
+    lines.sort(key=lambda x: x[0])        # stable: the headers stay in their order
     msg.lines = [PostfixLog(timestamp=t, queue_id=qid, message=m) for t, m in lines]
     fields = dict(
         mail_from=str(head.get('senderAddress') or ''), subject=str(head.get('subject') or ''),
@@ -519,7 +576,118 @@ def build_message(tenant: Tenant, key: str, head: dict, records: List[dict],
             relay=dict(host='', ip=r['ip'], port=''), dsn=dsn.group(1) if dsn else '',
             delay=None, delays='', timestamp=_parse_time(r['at']) or first, trace_id=r['id'],
         ))
+    if header_lines:
+        # not fields of PostfixMessage (the mail logs have none): set on the instance only, so that they are in this
+        # document only (Dictable turns every attribute into a document field)
+        pairs = [(n, v) for n, v in header_lines]
+        auth = mail_headers.analyze_auth(pairs)
+        hops = mail_headers.hops(pairs)
+        if auth:
+            msg.auth = auth
+        if hops:
+            msg.hops = hops
     return msg
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# Headers (tenants with ``headers = true``)
+# ----------------------------------------------------------------------------------------------------------------------
+
+def header_candidates(head: dict, records: List[dict]) -> List[str]:
+    """Mailboxes that should hold the message: the recipients it was delivered to inside the tenant (status Delivered,
+    no receiving IP - an outgoing message has the IP of the server it went to), then the sender when the message went
+    out, was delivered to no one inside or comes from the domain of such a recipient."""
+    inside: List[str] = []
+    for r in records:
+        to = r['to'].strip()
+        if r['st'].lower() == 'delivered' and not r['ip'] and '@' in to and to.lower() not in map(str.lower, inside):
+            inside.append(to)
+    sender = str(head.get('senderAddress') or '').strip()
+    domains = {a.rsplit('@', 1)[1].lower() for a in inside}
+    outgoing = any(r['ip'] for r in records)
+    out = inside[:HEADER_CANDIDATES - 1]
+    if '@' in sender and sender.lower() not in map(str.lower, out) and (
+            outgoing or not inside or sender.rsplit('@', 1)[1].lower() in domains):
+        out.append(sender)
+    return out
+
+
+def headers_due(key: str, head: dict, records: List[dict], hd: dict, now: datetime) -> bool:
+    """Whether to ask for the headers of a message now (``hd``: its header state): it has a Message-ID, a final
+    status, a mailbox left to try, tries left and the pause since the last one is over; or its saved entry lost the
+    header lines in a rebuild (``rf``)."""
+    if not key.startswith('m:') or hd.get('s') == 'gone' or (hd.get('s') == 'ok' and not hd.get('rf')):
+        return False
+    if int(hd.get('n') or 0) >= HEADER_ATTEMPTS or not any(is_final(r['st']) for r in records):
+        return False
+    bad = {b.lower() for b in hd.get('bad') or ()}
+    if not [c for c in header_candidates(head, records) if c.lower() not in bad]:
+        return False
+    last = _parse_time(hd.get('a'))
+    return last is None or now - last >= HEADER_RETRY
+
+
+def header_hint(e: GraphError) -> str:
+    if e.status == 403:
+        return (' - the app needs the application permission Mail.ReadBasic.All with admin consent, and the mailbox '
+                'must be in its scope (RBAC for Applications)')
+    if e.status == 404:
+        return ' - no such mailbox in this tenant (an external address, or no Exchange Online mailbox)'
+    return ''
+
+
+def keep_lines(pairs: List[Tuple[str, str]]) -> List[List[str]]:
+    """The headers kept as log lines: without the subject, each value on one line and shortened."""
+    return [[n[:100], _clip(v)] for n, v in pairs if n.lower() not in NOT_KEPT_HEADERS][:MAX_HEADER_LINES]
+
+
+def fetch_headers(client: 'GraphClient', key: str, head: dict, records: List[dict], hd: dict, budget: List[int],
+                  result: 'TenantResult', now: datetime) -> dict:
+    """Ask the mailboxes of a message for its headers (within ``budget``); the new header state: ``s`` ``ok`` (``x``:
+    the lines) or ``gone`` (given up), ``n`` tries, ``a`` time of the last one, ``bad`` mailboxes that cannot be used.
+    Errors of a request are logged (the first of a run as a warning) and never stop the tenant; 429 does."""
+    hd = dict(hd)
+    mid = str(head.get('messageId') or '').strip()
+    bad = list(hd.get('bad') or [])
+    asked = False
+    for mailbox in header_candidates(head, records):
+        if mailbox.lower() in {b.lower() for b in bad}:
+            continue
+        if budget[0] < 1 or (result.headers_forbidden >= HEADER_FORBIDDEN_STOP and not result.headers_found):
+            if not asked:
+                result.headers_skipped += 1
+            return hd
+        budget[0] -= 1
+        result.headers += 1
+        asked = True
+        try:
+            found = client.message_headers(mailbox, mid)
+        except Throttled:
+            raise
+        except GraphError as e:
+            result.header_errors += 1
+            if e.status == 403:
+                result.headers_forbidden += 1
+            level = logging.WARNING if result.header_errors == 1 else logging.DEBUG
+            log.log(level, 'Exchange Online "%s": no headers of a message from a mailbox: %s%s', client.tenant.name,
+                    e, header_hint(e))
+            if e.status in MAILBOX_GONE:
+                bad.append(mailbox)
+                hd['bad'] = bad
+                continue
+            hd.update(n=int(hd.get('n') or 0) + 1, a=_iso(now))
+            break
+        if found is None:       # not in the mailbox (yet): try again later
+            hd.update(n=int(hd.get('n') or 0) + 1, a=_iso(now))
+            break
+        result.headers_found += 1
+        return {'s': 'ok', 'x': keep_lines(found)}
+    if hd.get('s') == 'ok':            # read before and the lines are gone: tried again later (``rf``)
+        return hd
+    left = [c for c in header_candidates(head, records) if c.lower() not in {b.lower() for b in bad}]
+    if not left or int(hd.get('n') or 0) >= HEADER_ATTEMPTS:
+        hd = {'s': 'gone'}
+    return hd
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -613,23 +781,35 @@ class TenantResult:
     details: int = 0
     details_skipped: int = 0
     revisited: int = 0
+    headers: int = 0
+    headers_found: int = 0
+    headers_skipped: int = 0
+    header_errors: int = 0
+    headers_forbidden: int = 0
     error: str = ''
     done: bool = False
 
 
-def process_window(client: GraphClient, st: dict, rows: List[dict], budget: List[int],
-                   result: TenantResult) -> Tuple[List[PostfixMessage], Dict[str, dict]]:
-    """Messages to save for the records of one window, and their state entries to remember once they are saved."""
+def process_window(client: GraphClient, st: dict, rows: List[dict], budget: List[int], result: TenantResult,
+                   header_budget: Optional[List[int]] = None,
+                   now: Optional[datetime] = None) -> Tuple[List[PostfixMessage], Dict[str, dict]]:
+    """Messages to save for the records of one window, and their state entries to remember once they are saved.
+    ``header_budget``: header requests left in this run (tenants with ``headers = true``)."""
     tenant = client.tenant
     msgs = st.get('msgs') or {}
     messages, remember = [], {}
+    now = now or datetime.now(timezone.utc)
+    header_budget = header_budget if header_budget is not None else [0]
     for key, grows in group_rows(rows).items():
         prev = msgs.get(key) or {}
         records = merge_records(prev.get('rows') or [], grows)
         events = dict(prev.get('ev') or {})
         wanted = wants_details(tenant, records, events)
-        h = records_hash(records, events)
-        if prev.get('h') == h and not wanted:
+        head = max(grows, key=lambda r: str(r.get('receivedDateTime') or ''))
+        hd = dict(prev.get('hd') or {}) if tenant.headers else {}
+        want_headers = tenant.headers and headers_due(key, head, records, hd, now)
+        h = records_hash(records, events, 'ok' if hd.get('s') == 'ok' else '')
+        if prev.get('h') == h and not wanted and not want_headers:
             result.unchanged += 1
             continue
         for r in wanted:
@@ -647,16 +827,25 @@ def process_window(client: GraphClient, st: dict, rows: List[dict], budget: List
                 evs = []
             events[f"{r['id']}|{r['to'].lower()}"] = [
                 {k: e.get(k) for k in ('dateTime', 'event', 'action', 'description')} for e in evs]
-        head = max(grows, key=lambda r: str(r.get('receivedDateTime') or ''))
-        msg = build_message(tenant, key, head, records, events)
+        if hd.get('s') == 'ok' and 'x' not in hd and not hd.get('rf'):
+            # read in an earlier run and no longer kept: this rebuild would save the entry without them
+            hd.update(rf=1, n=0)
+            hd.pop('a', None)
+        if want_headers or hd.get('rf'):
+            if headers_due(key, head, records, hd, now):
+                hd = fetch_headers(client, key, head, records, hd, header_budget, result, now)
+        msg = build_message(tenant, key, head, records, events, hd.get('x'))
         if msg is None:
             continue
         messages.append(msg)
         missing = wants_details(tenant, records, events)
         if missing:
             result.details_skipped += 1
-        remember[key] = {'t': _iso(msg.timestamp), 'h': records_hash(records, events), 'rows': records, 'ev': events,
+        remember[key] = {'t': _iso(msg.timestamp), 'h': records_hash(records, events, 'ok' if hd.get('s') == 'ok' else ''),
+                         'rows': records, 'ev': events,
                          'p': bool(missing) or not all(is_final(r['st']) for r in records)}
+        if hd:
+            remember[key]['hd'] = hd
     return messages, remember
 
 
@@ -667,9 +856,20 @@ def documents(messages: List[PostfixMessage]) -> List[dict]:
     return build_documents({'messages': {m.id: m for m in messages}, 'multiple_recipients': {}})
 
 
-def _prune(st: dict, now: datetime):
+def _prune(st: dict, now: datetime, regular_start: Optional[datetime] = None):
+    """Forget messages older than ``TRACE_KEEP``, and the header lines of those no read can rebuild any more (their
+    latest record older than ``HEADER_TEXT_KEEP`` before the start of the regular read, not pending)."""
     limit = now - TRACE_KEEP
     st['msgs'] = {k: v for k, v in (st.get('msgs') or {}).items() if (_parse_time(v.get('t')) or limit) > limit}
+    if regular_start is not None:
+        text_limit = regular_start - HEADER_TEXT_KEEP
+        for m in st['msgs'].values():
+            hd = m.get('hd')
+            if not hd or 'x' not in hd or m.get('p'):
+                continue
+            latest = max((t for t in (_parse_time(r.get('at')) for r in m.get('rows') or ()) if t), default=None)
+            if (latest or text_limit) < text_limit:
+                del hd['x']
 
 
 async def import_tenant(tenant: Tenant, st: dict, save, now: datetime, deadline: float,
@@ -680,6 +880,7 @@ async def import_tenant(tenant: Tenant, st: dict, save, now: datetime, deadline:
     result = TenantResult(tenant.name)
     client = GraphClient(tenant, transport, clock, sleep)
     budget = [max(0, settings.exchange_online_max_details)]
+    header_budget = [max(0, settings.exchange_online_max_headers) if tenant.headers else 0]
     overlap = timedelta(minutes=max(0, settings.exchange_online_overlap_minutes))
     initial = timedelta(days=min(90, max(0.01, settings.exchange_online_initial_days)))
     every = timedelta(minutes=max(1, settings.exchange_online_revisit_minutes))
@@ -691,7 +892,8 @@ async def import_tenant(tenant: Tenant, st: dict, save, now: datetime, deadline:
             return False
         rows = await asyncio.to_thread(client.traces, start, end)
         result.records += len(rows)
-        messages, remember = await asyncio.to_thread(process_window, client, st, rows, budget, result)
+        messages, remember = await asyncio.to_thread(process_window, client, st, rows, budget, result,
+                                                     header_budget, now)
         docs = documents(messages)
         if docs:
             totals = await save(docs)
@@ -705,6 +907,7 @@ async def import_tenant(tenant: Tenant, st: dict, save, now: datetime, deadline:
             st.pop('resume_from', None)
         return True
 
+    regular: List[Tuple[datetime, datetime]] = []
     try:
         regular = windows(st, now, overlap, initial)
         for start, end in regular:
@@ -729,7 +932,7 @@ async def import_tenant(tenant: Tenant, st: dict, save, now: datetime, deadline:
     except OSError as e:
         result.error = f'connection failed: {e}'
     finally:
-        _prune(st, now)
+        _prune(st, now, regular[0][0] if regular else None)
     return result
 
 
@@ -849,6 +1052,11 @@ async def run_import(save, now: Optional[datetime] = None, transport: Transport 
                  tenant.name, res.records, res.documents, res.unchanged, res.details, res.revisited,
                  f', {res.details_skipped} message(s) without details (limit EXCHANGE_ONLINE_MAX_DETAILS)'
                  if res.details_skipped else '')
+        if tenant.headers:
+            log.info('Exchange Online "%s": %d header request(s), headers of %d message(s) read, %d error(s)%s',
+                     tenant.name, res.headers, res.headers_found, res.header_errors,
+                     f', {res.headers_skipped} message(s) left for later (limit EXCHANGE_ONLINE_MAX_HEADERS)'
+                     if res.headers_skipped else '')
         try:
             save_state(path, state)
         except OSError as e:
@@ -867,7 +1075,8 @@ async def run_import(save, now: Optional[datetime] = None, transport: Transport 
 # ----------------------------------------------------------------------------------------------------------------------
 
 def check(name: Optional[str] = None, out=print, transport: Transport = http_request) -> bool:
-    """``manage.py exotest``: the configuration, a token and the last hour of each tenant (or of ``name``)."""
+    """``manage.py exotest``: the configuration, a token and the last hour of each tenant (or of ``name``); for tenants
+    with ``headers = true`` also one header request."""
     path = settings.exchange_online_config
     if not settings.import_exchange_online:
         out('IMPORT_EXCHANGE_ONLINE=false: the import is off (checking the configuration anyway)')
@@ -903,6 +1112,8 @@ def check(name: Optional[str] = None, out=print, transport: Transport = http_req
                 out('  ' + json.dumps({k: r.get(k) for k in ('id', 'receivedDateTime', 'status', 'senderAddress',
                                                              'recipientAddress', 'messageId', 'size', 'fromIP',
                                                              'toIP')}, ensure_ascii=False))
+            if t.headers:
+                ok = check_headers(client, rows, out) and ok
         except (GraphError, ConfigError) as e:
             out(f'ERROR: {e}{_hint(e) if isinstance(e, GraphError) else ""}')
             ok = False
@@ -910,3 +1121,33 @@ def check(name: Optional[str] = None, out=print, transport: Transport = http_req
             out(f'ERROR: connection failed: {e}')
             ok = False
     return ok
+
+
+def check_headers(client: GraphClient, rows: List[dict], out=print) -> bool:
+    """``exotest`` of a tenant with headers: the headers of one delivered message of the last hour (a summary, no
+    header values)."""
+    for key, grows in group_rows(rows).items():
+        records = merge_records([], grows)
+        head = grows[-1]
+        mailboxes = header_candidates(head, records) if key.startswith('m:') else []
+        if not mailboxes:
+            continue
+        try:
+            found = client.message_headers(mailboxes[0], str(head.get('messageId') or ''))
+        except Throttled as e:
+            out(f'headers: ERROR: {e}')
+            return False
+        except GraphError as e:
+            out(f'headers: ERROR: {e}{header_hint(e)}')
+            return False
+        if found is None:
+            out(f'headers: the message {head.get("messageId")} is not in the mailbox {mailboxes[0]} (not there yet, '
+                f'moved or deleted) - the request itself works')
+            return True
+        auth = mail_headers.analyze_auth(found)
+        summary = ', '.join(f'{k} {auth[k]}' for k in ('spf', 'dkim', 'dmarc', 'compauth', 'scl', 'bcl') if k in auth)
+        out(f'headers: OK, {len(found)} header(s) of {head.get("messageId")} from {mailboxes[0]}, '
+            f'{len(mail_headers.hops(found))} hop(s){", " + summary if summary else ", no authentication results"}')
+        return True
+    out('headers: no delivered message with a Message-ID in the last hour to try them with')
+    return True

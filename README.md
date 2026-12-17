@@ -284,6 +284,51 @@ prints a few records of the last hour (with the reason and a hint if something i
   others under **Related messages** (same Message-ID).
 - Only the global Microsoft 365 cloud (graph.microsoft.com).
 
+#### Message headers: SPF, DKIM, DMARC and hops (optional, per tenant)
+
+The message trace has no authentication results. With `headers = true` in a tenant's table MLP also reads the
+**internet headers** of its messages from a mailbox of the tenant and shows:
+
+- **Authentication** in the message details: SPF, DKIM (every signature with its domain), DMARC (with the action),
+  composite authentication (`compauth` and its reason), the spam confidence level (SCL) and the bulk complaint level
+  (BCL), from `Authentication-Results` (the one added by Microsoft; `ARC-Authentication-Results` when it is missing),
+  `Received-SPF`, `X-MS-Exchange-Organization-SCL`, `X-Forefront-Antispam-Report` and `X-Microsoft-Antispam`. An
+  optional list column (column chooser, hidden by default) shows SPF / DKIM / DMARC at a glance.
+- **Hops**: the delivery path from the `Received` headers, like Microsoft's Message Header Analyzer - submitting and
+  receiving host, type, time and the delay of each hop, so a slow hop stands out.
+- Every header (except the subject, which is a field already) as a log line of the message, so the log search finds
+  them.
+
+Setup in the tenant (on top of the message trace permission):
+
+1. API permissions -> Add a permission -> Microsoft Graph -> Application permissions -> `Mail.ReadBasic.All` -> Grant
+   admin consent. It reads every message property **except the body, the preview, attachments and extended
+   properties**; MLP asks only for the headers and a few envelope properties (never the body) and stores only the
+   headers.
+2. Recommended: **limit the app to the mailboxes it needs** with
+   [RBAC for Applications in Exchange Online](https://learn.microsoft.com/en-us/exchange/permissions-exo/application-rbac)
+   (it replaces application access policies): `New-ServicePrincipal` for the app, a management scope (e.g. a
+   recipient filter or an administrative unit) and `New-ManagementRoleAssignment -App <app id> -Role "Application
+   Mail.ReadBasic" -CustomResourceScope <scope>`. Then **remove** the tenant-wide `Mail.ReadBasic.All` consent in Entra
+   ID - the two add up, and while the tenant-wide one exists the scope limits nothing. Changes take 30 minutes to 2
+   hours; `Test-ServicePrincipalAuthorization` shows the result at once. Mailboxes outside the scope answer 403: those
+   messages simply stay without headers.
+3. `headers = true` in the tenant's `[[tenant]]` table, then `run.sh exotest <name>`: it asks for the headers of one
+   delivered message of the last hour and prints a summary (number of headers and hops, SPF/DKIM/DMARC/compauth/SCL/
+   BCL) or the error with a hint.
+
+How it works: once a message has a final status, MLP asks the mailbox of a recipient it was delivered to inside the
+tenant (incoming and internal mail) or the sender's mailbox (outgoing mail, found in Sent Items - such a copy usually
+has no `Received` or authentication headers, since they are added on the receiving side), filtering by the
+Message-ID. A message not in the mailbox yet is asked for again in later runs (at least 10 minutes apart, 3 times);
+the request covers the whole mailbox (Deleted Items included), so a moved message is found; one deleted for good is
+given up. At most `EXCHANGE_ONLINE_MAX_HEADERS`
+(default 20) header requests per tenant and run, separate from the detail requests: the rest waits for the next runs
+while the regular read still covers the message (`EXCHANGE_ONLINE_OVERLAP_MINUTES`) - with more mail than that, raise
+the limit (Microsoft allows 10,000 requests per 10 minutes per app and mailbox). Errors of a request never stop the
+tenant; throttling (429) stops its run like for the message trace. The state file keeps the header lines (without the
+subject) only while a later read may rebuild the message.
+
 ## Upgrading
 
 `./upgrade.sh` pulls the code (`git pull --ff-only`), rebuilds the image and restarts the containers. Data and

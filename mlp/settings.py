@@ -134,6 +134,8 @@ exchange_online_initial_days = float(env('EXCHANGE_ONLINE_INITIAL_DAYS', '1') or
 """How far back the first read of a tenant goes (days, at most 90)"""
 exchange_online_max_details = env_int('EXCHANGE_ONLINE_MAX_DETAILS', 20)
 """Detail requests (processing events of one recipient) per tenant and run"""
+exchange_online_max_headers = env_int('EXCHANGE_ONLINE_MAX_HEADERS', 20)
+"""Header requests (a message's headers from a mailbox, tenants with ``headers = true``) per tenant and run"""
 exchange_online_run_seconds = env_int('EXCHANGE_ONLINE_RUN_SECONDS', 120)
 """Time limit of one run for all tenants; the rest is read in the next run"""
 exchange_online_revisit_minutes = env_int('EXCHANGE_ONLINE_REVISIT_MINUTES', 30)

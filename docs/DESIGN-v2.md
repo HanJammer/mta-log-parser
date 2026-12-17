@@ -46,6 +46,8 @@ Existing fields stay (old UI-independent consumers and stats code rely on them).
 | `dkim` | `{domain, selector}` | **new**. From `opendkim[…]: <qid>: DKIM-Signature field added (s=default, d=example.com)`. |
 | `tls` | bool | **new** (best effort). True when a `TLS connection established` line of the same smtpd/smtp process precedes the message lines. May be left `null` if not cheap to compute. |
 | `lines` | list of `{timestamp, queue_id, message}` | raw log lines; **not** returned by the list API any more (see below). |
+| `auth` | dict | **new** (2.8, Exchange Online tenants with `headers = true`; absent otherwise). Authentication and spam verdicts from the message headers (`mlp/headers.py`), only the keys found: `source` (`authentication-results` = the topmost such header, added by the receiving organisation; `arc-authentication-results` = fallback, highest `i=`), `spf`, `spf_domain` (smtp.mailfrom), `dkim` (`pass` when any signature passes, else the first result), `dkim_domains` [str], `dkim_signatures` [`{result, domain, selector}`], `dmarc`, `dmarc_action`, `dmarc_from` (header.from), `compauth`, `compauth_reason`, `received_spf` (first word of `Received-SPF`), `scl` (-1..9, `X-MS-Exchange-Organization-SCL`, else the `SCL` of `X-Forefront-Antispam-Report`), `bcl` (0..9, `X-Microsoft-Antispam`), `sfv`, `cip`, `country`, `ptr`, `helo`, `direction` (`SFV`, `CIP`, `CTRY`, `PTR`, `H`, `DIR` of `X-Forefront-Antispam-Report`), `auth_as` (`X-MS-Exchange-Organization-AuthAs`). Results in lower case as written (`pass`, `fail`, `softfail`, `neutral`, `none`, `temperror`, `permerror`, `bestguesspass`, ...). |
+| `hops` | list | **new** (2.8, as `auth`). The delivery path from the `Received` headers in delivery order (the last header is hop 1): `{hop, from, from_ip?, by, with, tls?, time, delay}` - `from` submitting host, `by` receiving host (lower case), `with` protocol/type (`ESMTPS`, `Microsoft SMTP Server`, `HTTPS`), `tls` the TLS version named in the header's comment (`TLS1_2`), `time` ISO 8601 in UTC or `null`, `delay` seconds since the previous hop with a time (`null` for the first or without a time; clock skew gives 0, never a negative). At most 50. **Not** returned by the list API. |
 
 Indexes: existing ones + `host`; `message_key` (2.7): the `message_id` without `<>`, lower case (Postfix logs it without
 brackets, email-oauth2-proxy and Exchange Online with them), used by the related messages API.
@@ -175,7 +177,8 @@ was retired in April 2026), stored as `sent_mail` documents next to the mail log
   and 504 are tried once more after 2 s. Throttling (429), errors and a missing permission stop that tenant for this
   run only and never the mail log import. State: `instance/exchange_online_state.json` (`version`, positions, per
   message of the last 3 days its trace records (trace id, recipient, status, time, toIP), the events read and a hash
-  to skip unchanged ones; no tokens, secrets or subjects).
+  to skip unchanged ones; no tokens, secrets or subjects; with headers also their state and, for a while, the header
+  lines without `Subject` and `Thread-Topic`).
 - Documents (2.7.1): one per message and tenant - the trace records with the same Message-ID (compared like the
   `message_key` index) and sender, whatever their trace `id` (Exchange gives the copies of an incoming message for
   different recipients different ids, and one id may cover several recipients); records without a Message-ID are
@@ -195,8 +198,36 @@ was retired in April 2026), stored as `sent_mail` documents next to the mail log
   `details` (`failed`: failed, quarantined, filtered as spam), at most `EXCHANGE_ONLINE_MAX_DETAILS` (default 20)
   calls per tenant and run; the description of the last failing event becomes the recipient's status message (and
   `dsn`). Message content is not available from the API.
+- Headers (2.8, opt-in per tenant: `headers = true`, default false): the app needs the application permission
+  `Mail.ReadBasic.All` (admin consent; all message properties except body, preview, attachments and extended
+  properties). For a message with a Message-ID and a final status, `GET /v1.0/users/<mailbox>/messages?$filter=
+  internetMessageId eq '<id>'&$select=internetMessageId,internetMessageHeaders,from,sender,toRecipients,ccRecipients,
+  replyTo,receivedDateTime,sentDateTime,conversationId&$top=5` (the id with its angle brackets, `'` doubled, the whole
+  query percent-encoded; no `$orderby`; `internetMessageHeaders` only comes with `$select`; the body is never asked
+  for). Mailboxes, at most 3: the recipients it was delivered to inside the tenant (status `Delivered` without `toIP`),
+  then the sender when the message went out (a record has `toIP`), was delivered to no one inside or comes from the
+  domain of such a recipient. Of several copies the one with the most `Received` headers wins. Answers: an empty list
+  = not in the mailbox (yet): tried again in a later run at least 10 minutes later, 3 tries in all; 400, 403 or 404 =
+  this mailbox cannot be used (external, no mailbox, outside the app's RBAC scope): the next mailbox at once, none left
+  = given up; other errors count as a try; 429 stops the tenant for this run (Microsoft: 10,000 requests per 10
+  minutes per app and mailbox). Errors of one request never stop the tenant; the first of a run is logged as a
+  warning with a hint (403: `Mail.ReadBasic.All`, RBAC scope), the rest at debug level; after 3 refusals (403) without
+  a success a run asks no more. At most `EXCHANGE_ONLINE_MAX_HEADERS` (default 20) header requests per tenant and run,
+  separate from the detail budget; a message left over is asked for in a later run while the regular read still
+  covers it (its overlap) - headers never make a message pending (no revisit windows for them), so messages older
+  than the overlap whose turn did not come stay without headers. Document: `auth` and `hops` (see the data model) and
+  every header except `Subject` and `Thread-Topic` (the subject is a field already) as a log line
+  `Header <Name>: <value>` (value on one line, at most 1000 characters, at most 200 headers), time = the message's
+  time, in the order of the message (top first), after the trace lines of that time. State per message (`hd`): `s`
+  (`ok` / `gone`), `n` tries, `a` last try, `bad` mailboxes, `x` the header lines (without the subject) while a read
+  can still rebuild the entry - dropped once its latest record is more than an hour before the start of the regular
+  read and it is not pending; `rf` = a rebuild saved the entry without them, they are read again (within the budget;
+  `auth` and `hops` stay in the saved entry meanwhile, because the save merges top-level fields). The digest of a
+  message includes `ok` once its headers are read (tenants without headers keep the digests of 2.7.1).
 - `manage.py exotest [name]` (`run.sh exotest`): checks the config, gets a token and reads the last hour of each tenant
-  (a few records printed raw).
+  (a few records printed raw); for tenants with headers also one header request for a delivered message of that hour
+  (a summary: number of headers and hops, SPF/DKIM/DMARC/compauth/SCL/BCL; no header values) or the error with a
+  hint.
 
 ## HTTP API (JSON)
 
@@ -243,7 +274,7 @@ GET `/api/emails` — list, paginated. Query parameters:
 - Legacy: `equal=false` negates the old-style single filter; keep working.
 
 Answer: `{error: false, result: [...], count, remaining, page, total_pages}`; documents **without
-`lines`**.
+`lines`** and without `hops` (2.8; `auth` stays, for the authentication column).
 
 GET `/api/emails/<id>` — one document with `lines`. `404` if missing.
 
