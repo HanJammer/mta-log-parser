@@ -24,6 +24,8 @@ function without<T>(obj: Readonly<Record<string, T>>, key: string): Record<strin
   return copy;
 }
 let state: Draft = EMPTY;
+/** login the changes belong to: another login in the same tab starts with none */
+let owner: string | null = null;
 const listeners = new Set<() => void>();
 
 function onBeforeUnload(e: BeforeUnloadEvent) {
@@ -62,6 +64,12 @@ export const draftStore = {
   clear() {
     set(EMPTY);
   },
+  claim(login: string | null) {
+    if (owner !== login) {
+      owner = login;
+      if (state !== EMPTY) set(EMPTY);
+    }
+  },
 };
 
 export function useDraft(): Draft {
@@ -92,6 +100,7 @@ export function fromInput(item: SettingItem, input: DraftValue): SettingValue {
       .map((s) => s.trim())
       .filter(Boolean);
   }
+  if (item.secret) return input; // a password is sent exactly as typed
   if (item.type === 'int' || item.type === 'float') {
     const text = input.trim();
     if (!text) return null;

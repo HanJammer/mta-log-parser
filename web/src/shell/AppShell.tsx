@@ -16,6 +16,7 @@ import { Footer } from './Footer';
 import { SettingsDialog } from './SettingsDialog';
 import { HelpDialog } from './HelpDialog';
 import { PasswordDialog } from '../pages/accounts/AccountsPage';
+import { draftStore } from '../pages/admin/draft';
 
 export function AppShell() {
   const { t } = useTranslation();
@@ -112,6 +113,7 @@ function UserMenu({ login, role, canChangePassword }: { login: string; role: Ses
       /* the session is gone either way */
     }
     qc.clear();
+    draftStore.clear();
     await qc.invalidateQueries({ queryKey: keys.session });
     toast('success', t('auth.loggedOut'));
     navigate('/login', { replace: true });

@@ -114,13 +114,20 @@ async def set_servers(mode: str, login: str, servers: Optional[List[str]], by: s
 
 
 async def clear_servers(mode: str, login: str, by: str) -> bool:
-    """Back to the default access (the row stays when it holds a local role or login data)."""
+    """
+    Back to the default access. The row stays when it holds a local role or login data; an entry that only held the
+    server list (e.g. a mistyped LDAP login added before its first login) is removed.
+    """
     tbl, conn = await _table()
     rid = access_id(mode, login)
     row = await run(tbl.get(rid), conn)
     if row is None or 'servers' not in row:
         return False
-    await run(tbl.get(rid).replace(r.row.without('servers').merge({'updated_at': r.now(), 'updated_by': by})), conn)
+    if 'role' not in row and not row.get('last_login'):
+        await run(tbl.get(rid).delete(), conn)
+    else:
+        await run(tbl.get(rid).replace(r.row.without('servers').merge({'updated_at': r.now(), 'updated_by': by})),
+                  conn)
     log.info('Server access of %s user %r reset to the default by %r', mode, login, by)
     return True
 

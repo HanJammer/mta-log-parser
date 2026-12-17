@@ -1,14 +1,18 @@
-import { useEffect } from 'react';
+import { useEffect, useLayoutEffect } from 'react';
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { useSession } from '../../api/hooks';
 import { SettingsTab } from './SettingsTab';
 import { AccessTab } from './AccessTab';
-import { draftCount, useDraft } from './draft';
+import { draftCount, draftStore, useDraft } from './draft';
 import '../../styles/admin.css';
 
 /** Administration (admins only, loaded on demand): settings panel and users & server access. */
 export default function AdminPage() {
   const { t } = useTranslation();
+  const login = useSession().data?.login ?? null;
+  // unsaved changes (maybe a typed secret) never carry over to another login in this tab
+  useLayoutEffect(() => draftStore.claim(login), [login]);
   const pending = draftCount(useDraft());
 
   useEffect(() => {

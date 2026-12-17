@@ -391,7 +391,7 @@ output is committed so a plain Python install works without Node). Quart serves 
 `PATH_PREFIX/` and the client routes; the app reads `PATH_PREFIX` from a `<meta>` tag injected by Quart.
 
 Screens: login / first-account setup; emails table; message detail (drawer); stats; accounts (local
-auth only; operators see only their own password change); settings (language, page size, theme
+auth, admins only; operators change their own password from the user menu); settings (language, page size, theme
 light/dark/auto, density, auto-refresh, timezone display); help/tips; Administration (2.8, admins only,
 lazy-loaded route `/admin`): tab "Settings" (groups, search, value source default / `.env` / panel, reset,
 write-only secrets, validation errors per field, apply-when notes, unsaved-changes bar, LDAP check of a

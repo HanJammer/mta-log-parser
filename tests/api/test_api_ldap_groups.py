@@ -225,6 +225,32 @@ async def test_admin_access_lists_ldap_users(client, db, ldap_groups):
     assert data['auth_mode'] == 'ldap' and data['ldap_groups'] is True
     assert users['future.user']['servers'] == ['mx09'] and users['future.user']['last_login'] is None
     assert users['anna']['role'] == 'admin'
+    # back to the default: a login that never logged in disappears (e.g. a typo), a real user stays listed
+    assert (await post(client, '/api/admin/access/future.user', method='DELETE')).status_code == 204
+    await post(client, '/api/admin/access/anna', {'servers': ['mx08']}, method='PUT')
+    assert (await post(client, '/api/admin/access/anna', method='DELETE')).status_code == 204
+    users = {u['login']: u for u in (await (await client.get('/api/admin/access')).get_json())['users']}
+    assert 'future.user' not in users and users['anna']['default'] is True
+
+
+async def test_session_ends_when_the_login_method_changes(app, db, user, ldap_groups, monkeypatch):
+    """A local session is not valid under LDAP (and the other way round), even with no LDAP groups (= admin)."""
+    monkeypatch.setattr(settings, 'ldap_admin_group', '')
+    monkeypatch.setattr(settings, 'ldap_operator_group', '')
+    monkeypatch.setattr(settings, 'ldap_connect', '')
+    await auth.create_user('op.user', 'password123')
+    await access.set_local_role('op.user', 'operator', None)
+    local = app.test_client()
+    assert (await login(local, 'op.user', 'password123')).status_code == 200
+    monkeypatch.setattr(settings, 'ldap_connect', 'ldaps://dc1.example.com')
+    assert (await (await local.get('/api/session')).get_json())['authenticated'] is False
+    assert (await local.get('/api/admin/settings')).status_code == 401
+
+    ldap_client = app.test_client()
+    assert await _login_role(ldap_client, 'otto') == (200, 'admin')
+    monkeypatch.setattr(settings, 'ldap_connect', '')
+    assert (await (await ldap_client.get('/api/session')).get_json())['authenticated'] is False
+    assert (await ldap_client.get('/api/emails')).status_code == 401
 
 
 async def test_ldap_filter_values_are_escaped():
