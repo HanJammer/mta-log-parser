@@ -231,3 +231,14 @@ async def test_ldap_filter_values_are_escaped():
     mod = FakeLdap()
     assert auth._norm_dn(' CN=A , OU=B,DC=x ') == 'cn=a,ou=b,dc=x'
     assert mod.filter.escape_filter_chars('a*b(c)') == r'a\2ab\28c\29'
+
+
+async def test_ldap_check_endpoint_times_out(client, db, ldap_groups, monkeypatch):
+    assert await _login_role(client, 'anna') == (200, 'admin')
+    from mlp import admin_views
+    monkeypatch.setattr(admin_views, '_ldap_check_limit', lambda: 0.3)
+    monkeypatch.setattr(auth, 'ldap_diagnose', lambda *a, **k: time.sleep(1.5) or True)
+    res = await post(client, '/api/admin/ldap-test', {'login': 'otto'})
+    body = await res.get_json()
+    assert res.status_code == 200 and body['ok'] is False
+    assert 'do not answer in time' in body['lines'][-1]

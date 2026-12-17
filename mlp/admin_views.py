@@ -147,6 +147,11 @@ async def admin_servers():
 
 # --- LDAP check ----------------------------------------------------------------------------------
 
+def _ldap_check_limit() -> float:
+    """Seconds to wait for the LDAP check: a few network timeouts (failover list, service bind, groups)."""
+    return max(settings.ldap_timeout, 1) * 6 + 5
+
+
 @bp.route('/api/admin/ldap-test', methods=['POST'])
 @admin_required
 async def admin_ldap_test():
@@ -155,7 +160,11 @@ async def admin_ldap_test():
     if not _valid_login(login):
         return api.error('INVALID_ACCOUNT', 'Login must be 3-64 characters: letters, digits, ".", "_", "@" or "-".', 400)
     lines = []
-    ok = await asyncio.wait_for(asyncio.to_thread(auth.ldap_diagnose, login, '', lines.append),
-                                timeout=max(settings.ldap_timeout, 1) * 6 + 5)
+    limit = _ldap_check_limit()
+    try:
+        ok = await asyncio.wait_for(asyncio.to_thread(auth.ldap_diagnose, login, '', lines.append), timeout=limit)
+    except asyncio.TimeoutError:
+        ok = False
+        lines.append(f'Stopped waiting after {limit:g} s: the LDAP servers do not answer in time.')
     log.info('LDAP check of %r run by %r: %s', login, g.mlp_login, 'ok' if ok else 'failed')
     return jsonify({'ok': bool(ok), 'lines': [ln for part in lines for ln in str(part).split('\n')]})

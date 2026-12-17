@@ -193,6 +193,13 @@ async def test_operator_cannot_administer(app, user, method, path, body):
     assert settings.mail_domain != 'x'
 
 
+@pytest.mark.parametrize('method,path,body', [c for c in ADMIN_CALLS[:7] if c[0] != 'GET'])
+async def test_admin_changes_need_csrf_header(authed, method, path, body):
+    res = await authed.open(path, method=method, json=body)        # no X-Requested-With
+    assert res.status_code == 403 and (await _json(res))['error_code'] == 'CSRF_FAILED'
+    assert settings.mail_domain != 'x' and settings.admin_only_servers in (None, [])
+
+
 @pytest.mark.parametrize('method,path,body', ADMIN_CALLS[:7])
 async def test_admin_endpoints_need_login(client, user, method, path, body):
     res = await (client.get(path) if method == 'GET' else post(client, path, body, method=method))
