@@ -1,0 +1,56 @@
+# MTA Log Parser behind Traefik (v2.x / v3.x) - an override of docker-compose.yaml.
+#
+#   cp docker-compose.traefik.example.yaml docker-compose.traefik.yaml   # adjust names below
+#   docker compose -f docker-compose.yaml -f docker-compose.traefik.yaml up -d --build
+#
+# Assumptions (change them to match your Traefik):
+# - Traefik runs in Docker with the docker provider and `exposedByDefault: false`;
+# - it is attached to an external network named `traefik` (docker network create traefik);
+# - it has an HTTPS entrypoint named `websecure` (and usually `web` redirecting to it);
+# - certificates: either a cert resolver (here `letsencrypt`) or a default certificate - then drop the
+#   `tls.certresolver` label and keep `tls=true`.
+#
+# In .env:
+#   HOST=0.0.0.0                  # listen on the container's interfaces (Traefik connects over the network)
+#   SESSION_COOKIE_SECURE=true    # the UI is served over HTTPS only (also settable in Administration > Settings)
+#   TRUSTED_PROXIES=172.30.0.0/16 # subnet of the `traefik` network (docker network inspect traefik), so the
+#                                 # login throttling and the logs see the client's address (X-Forwarded-For)
+#   PATH_PREFIX=                  # or /logs to serve under https://mail.example.com/logs (see the second router)
+#
+# MLP is not meant to be public: keep it on an internal entrypoint/host or use the allow-list middleware below.
+
+services:
+  mlp:
+    # no published port: only Traefik reaches the UI (needs docker compose 2.24+ for !reset; otherwise delete the
+    # `ports:` lines in docker-compose.yaml)
+    ports: !reset []
+    networks:
+      - internal
+      - traefik
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=traefik
+
+      # the UI, the JSON API, the REST API (/api/v1) and the MCP endpoint (/mcp) are all served by this one service
+      - traefik.http.services.mlp.loadbalancer.server.port=8487
+
+      # a host of its own: https://mlp.example.com/
+      - traefik.http.routers.mlp.rule=Host(`mlp.example.com`)
+      - traefik.http.routers.mlp.entrypoints=websecure
+      - traefik.http.routers.mlp.tls=true
+      - traefik.http.routers.mlp.tls.certresolver=letsencrypt
+      - traefik.http.routers.mlp.middlewares=mlp-lan@docker,mlp-headers@docker
+
+      # or under a path of a shared host (set PATH_PREFIX=/logs; the prefix is NOT stripped, MLP expects it):
+      # - traefik.http.routers.mlp.rule=Host(`mail.example.com`) && PathPrefix(`/logs`)
+
+      # only internal networks may connect (Traefik v3: ipallowlist; on v2 use ipwhitelist)
+      - traefik.http.middlewares.mlp-lan.ipallowlist.sourcerange=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+      # HSTS and a few safe defaults (MLP sets its own Content-Security-Policy)
+      - traefik.http.middlewares.mlp-headers.headers.stsSeconds=31536000
+      - traefik.http.middlewares.mlp-headers.headers.contentTypeNosniff=true
+      - traefik.http.middlewares.mlp-headers.headers.referrerPolicy=same-origin
+
+networks:
+  traefik:
+    external: true

@@ -6,6 +6,7 @@ Dockerfile
 *.bak
 *.service
 *.yaml
+!*.example.yaml
 *.JPG
 build
 build/*
