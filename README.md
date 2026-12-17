@@ -16,7 +16,8 @@ React.
 > an installation of this fork.
 
 > **This application is NOT intended to be public facing.** Keep it inside a corporate VPN / LAN and put it behind
-> HTTPS. It has its own accounts (stored in RethinkDB, hashed) or LDAP — one of the two is active at a time.
+> HTTPS. It has its own accounts (stored in RethinkDB, hashed) or LDAP — one of the two is active at a time. Each
+> user is an administrator or an operator and may be limited to some servers.
 
 ![Messages, light theme](docs/screenshots/messages-light.png)
 
@@ -157,7 +158,7 @@ filter in the API (`/api/emails?<field>=text`, `<field>__not=text`, `<field>__eq
 git clone https://github.com/HanJammer/mta-log-parser
 cd mta-log-parser
 cp example.env .env
-nano .env          # at least MAIL_LOG_PATH, MAIL_LOG_FILENAME and a long random SECRET_KEY
+nano .env          # MAIL_LOG_PATH, a long random SECRET_KEY and the log file names (MAIL_LOG_FILENAME)
 
 # the image is built from this repository (there is no published image of this fork)
 docker compose up -d --build
@@ -172,8 +173,9 @@ and `.gz` files are recognised by content), which turns a full re-read of every 
 a second. Add the rotated file to `MAIL_LOG_FILENAME` (`mail.log,mail.log.1`) so lines written just before a
 rotation are not missed.
 
-Open `http://<host>:<PORT><PATH_PREFIX>/`. The first visit asks you to create the first account; more accounts are
-managed under **Accounts**.
+Open `http://<host>:<PORT><PATH_PREFIX>/`. The first visit asks you to create the first account (an administrator);
+more accounts are managed under **Accounts**, and every other setting under **Administration** (see
+[Administration](#administration-settings-roles-and-server-access)).
 
 Docker notes:
 
@@ -284,10 +286,79 @@ prints a few records of the last hour (with the reason and a hint if something i
   others under **Related messages** (same Message-ID).
 - Only the global Microsoft 365 cloud (graph.microsoft.com).
 
+## Administration: settings, roles and server access
+
+Administrators find **Administration** in the top bar (operators do not see it, and the server refuses its API to
+them).
+
+### Settings panel
+
+**Administration > Settings** lists every setting by group with its description, its current value and where the
+value comes from: *default*, *from .env* or *set here*. Search by name or by a word of the description.
+
+- **Order:** a value set in the panel wins over the environment (`.env`), which wins over the built-in default. An
+  existing `.env` therefore keeps working: its values are the starting values, and **Reset** in the panel goes back
+  to them.
+- **When a change applies:** the web UI uses it at once (other web workers within two seconds); settings of the
+  importer (log files, parser patterns, DNS, Exchange Online, ...) apply at the start of the next import run. Each
+  setting says which.
+- **Only in `.env`** (needed before the database can be read, or by `run.sh` / docker compose; shown read-only in the
+  panel, a change needs a restart): `SECRET_KEY`, `RETHINK_HOST`, `RETHINK_PORT`, `RETHINK_DB`, `RETHINK_USER`,
+  `RETHINK_PASSWORD`, `INSTANCE_PATH`, `PATH_PREFIX`, `MAIL_LOG_PATH`, `LOCK_FILE`, `PARSE_STATE_FILE`,
+  `EXCHANGE_ONLINE_CONFIG`, `EXCHANGE_ONLINE_STATE`, `DEBUG`, `HOST`, `PORT`, `PARSE_INTERVAL`, `COMMAND`,
+  `MAIL_LOG_GID`, `RETHINK_EXP_GUI_PORT`. The Exchange Online tenants stay in `exchange-online/tenants.toml`.
+- **Secrets** (the LDAP service password) are write-only: the panel shows whether one is set, never its value. They
+  are stored encrypted with a key derived from `SECRET_KEY` (a new `SECRET_KEY` means typing them again). Changing
+  `LDAP_CONNECT` or `LDAP_BIND_DN` needs the password again in the same save, so it is never sent to a new server.
+- **Checks:** every value is checked before anything is saved (numbers and their limits, choices, regular
+  expressions, LDAP URLs, networks, server names); one wrong value saves nothing. Changing `LDAP_CONNECT` between
+  empty and set switches between local accounts and LDAP, so the panel asks first.
+- **Audit:** every change is logged with the administrator's login and the setting (values of secrets never).
+- **Locked out?** `docker exec -it mta-log-parser /app/run.sh settings list` shows the panel values and
+  `run.sh settings reset LDAP_CONNECT` (or `settings reset --all`) drops them, back to `.env` / defaults.
+
+### Roles
+
+- **Administrator:** everything, on every server: messages and statistics, accounts, settings, server access.
+- **Operator:** messages, statistics and exports of the servers they may see; with local accounts also their own
+  password (user menu). No access to Accounts or Administration.
+- **Local accounts:** accounts that existed before 2.8 are administrators; the role of each account is set under
+  **Administration > Users & access** (new accounts: chosen when created, operator by default). The last
+  administrator cannot lose the role or be deleted.
+- **LDAP:** set `LDAP_ADMIN_GROUP` and/or `LDAP_OPERATOR_GROUP` (group names such as `mlp_admins`, or full DNs) in the
+  group *LDAP groups and roles*. Membership is read from the user's `memberOf` (default), from nested groups with
+  the Active Directory rule `LDAP_MATCHING_RULE_IN_CHAIN` (`LDAP_GROUP_MEMBERSHIP=nested`), or by searching the group
+  for the user (`member`, `uniqueMember`, `memberUid`; `LDAP_GROUP_MEMBERSHIP=member`, optionally below
+  `LDAP_GROUP_SEARCHBASE`). A group name must match exactly one group. Users in neither group get
+  `LDAP_DEFAULT_ROLE` (`none` = no access, the login says so; or `operator`).
+  **Without any group configured every LDAP user is an administrator, as before 2.8.**
+- The role of an LDAP user is checked at login and again every `ROLE_RECHECK_MINUTES` (15) while the session lasts,
+  and at once after the group settings change; someone removed from the groups loses access at the next check. If
+  LDAP cannot be reached, the known role stays until the next check.
+- **Check a login:** *Check an LDAP login* (under *LDAP groups and roles*) or `run.sh ldaptest <login>` shows the
+  user entry, the groups found and the resulting role.
+
+### Server access
+
+On **Administration > Users & access** an administrator chooses for each user *every server*, *only these servers*,
+or the *default access* (`DEFAULT_SERVER_ACCESS`: every server, or none until someone grants a list). LDAP logins can
+be added before their first login. Servers marked **admins only** (`ADMIN_ONLY_SERVERS`) are hidden from every
+operator, also when they are on the operator's list.
+
+The server enforces this on every request that reads messages: the message list and its filters, message details,
+related messages, the server/status/service lists of the filter bar, every statistic and the exports. A hidden
+message answers "not found". Entries without a server name are visible only to users who see every server.
+Administrators always see everything.
+
 ## Upgrading
 
 `./upgrade.sh` pulls the code (`git pull --ff-only`), rebuilds the image and restarts the containers. Data and
-`.env` are kept; new settings are optional (see [example.env](example.env) and [CHANGES.md](CHANGES.md)).
+`.env` are kept; new settings are optional (see [CHANGES.md](CHANGES.md); since 2.8 they are described in
+**Administration > Settings** and can be set there).
+
+From 2.7 to 2.8: nothing to change. Local accounts become administrators; LDAP users stay administrators until LDAP
+groups are configured. Your `.env` keeps working as the starting values of the settings panel; you may later move
+the optional values to the panel and keep only the bootstrap ones (see [example.env](example.env)).
 
 ## Upgrading from 1.x
 
@@ -300,7 +371,7 @@ prints a few records of the last hour (with the reason and a hint if something i
 3. Accounts keep working: plaintext passwords stored by 1.x are converted to hashes at the next login. Passwords must
    now have at least 8 characters for new accounts.
 4. The old web UI (`/emails`, `/auth`, form logins) is gone; bookmarks to `/emails?...` open the new UI.
-5. New settings — all optional — are documented in [example.env](example.env): `MAIL_HOST_NAME`,
+5. New settings — all optional — are described in **Administration > Settings** (and still accepted in `.env`): `MAIL_HOST_NAME`,
    `LEGACY_MULTIPLE_STATUS`, `HIDDEN_RECIPIENTS`, `DECODE_SRS`, `IMPORT_SASL_FAILURES`, `MERGE_MILTER_HANDOFF`, `IMPORT_OAUTH2_PROXY`, `OAUTH2_PROXY_NAMES`, `RESOLVE_CLIENT_NAMES` and `DNS_*`, `PARSE_INTERVAL`, `PARSE_REMEMBER_POSITION`, `EXCLUDE_GUI_COLUMNS`, `IMPORT_BATCH_SIZE`, `LOCK_FILE`, `SESSION_COOKIE_SECURE`, `SESSION_LIFETIME_HOURS`,
    `LOGIN_MAX_FAILURES*`, `RETHINK_USER`/`RETHINK_PASSWORD`, `QUERY_TIMEOUT`, `LDAP_TIMEOUT`, `MAIL_LOG_GID`; LDAP_CONNECT / LDAP_USERNAME_ATTR accept lists since 2.2.
 
@@ -324,8 +395,9 @@ prints a few records of the last hour (with the reason and a hint if something i
 
 ## LDAP authentication
 
-The web UI uses LDAP instead of local accounts when `LDAP_CONNECT` is set; see [example.env](example.env).
-Prefer `ldaps://`.
+The web UI uses LDAP instead of local accounts when `LDAP_CONNECT` is set (in `.env` or in **Administration >
+Settings**); see [example.env](example.env). Prefer `ldaps://`. Roles from LDAP groups: see
+[Roles](#roles).
 
 - **Several servers:** `LDAP_CONNECT='ldaps://dc1.example.com:636 ldaps://dc2.example.com:636'` - the next server is
   tried only when one cannot be reached (each costs up to `LDAP_TIMEOUT` seconds), never after a wrong password.
