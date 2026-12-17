@@ -632,7 +632,8 @@ def header_hint(e: GraphError) -> str:
         return (' - the app needs the application permission Mail.ReadBasic.All with admin consent, and the mailbox '
                 'must be in its scope (RBAC for Applications)')
     if e.status == 404:
-        return ' - no such mailbox in this tenant (an external address, or no Exchange Online mailbox)'
+        return (' - no such mailbox in this tenant (an external address, no Exchange Online mailbox, or an address '
+                'that is only an alias of a mailbox)')
     return ''
 
 
@@ -809,9 +810,16 @@ def process_window(client: GraphClient, st: dict, rows: List[dict], budget: List
         hd = dict(prev.get('hd') or {}) if tenant.headers else {}
         want_headers = tenant.headers and headers_due(key, head, records, hd, now)
         h = records_hash(records, events, 'ok' if hd.get('s') == 'ok' else '')
-        if prev.get('h') == h and not wanted and not want_headers:
-            result.unchanged += 1
-            continue
+        if prev.get('h') == h and not wanted:
+            if want_headers:
+                hd = fetch_headers(client, key, head, records, hd, header_budget, result, now)
+            if hd.get('s') != 'ok' or hd == prev.get('hd'):
+                # nothing new for the entry (headers not found, left for later or given up): no save, only the state
+                result.unchanged += 1
+                if hd != (prev.get('hd') or {}):
+                    remember[key] = dict(prev, hd=hd)
+                continue
+            want_headers = False            # read now: the entry is rebuilt with them below
         for r in wanted:
             if budget[0] < 1:
                 break
@@ -832,7 +840,7 @@ def process_window(client: GraphClient, st: dict, rows: List[dict], budget: List
             hd.update(rf=1, n=0)
             hd.pop('a', None)
         if want_headers or hd.get('rf'):
-            if headers_due(key, head, records, hd, now):
+            if headers_due(key, head, records, hd, now) and 'x' not in hd:
                 hd = fetch_headers(client, key, head, records, hd, header_budget, result, now)
         msg = build_message(tenant, key, head, records, events, hd.get('x'))
         if msg is None:

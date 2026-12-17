@@ -223,7 +223,9 @@ was retired in April 2026), stored as `sent_mail` documents next to the mail log
   can still rebuild the entry - dropped once its latest record is more than an hour before the start of the regular
   read and it is not pending; `rf` = a rebuild saved the entry without them, they are read again (within the budget;
   `auth` and `hops` stay in the saved entry meanwhile, because the save merges top-level fields). The digest of a
-  message includes `ok` once its headers are read (tenants without headers keep the digests of 2.7.1).
+  message includes `ok` once its headers are read (tenants without headers keep the digests of 2.7.1); a message whose
+  records did not change is saved again only when its headers were read now (a try without them changes the state
+  only).
 - `manage.py exotest [name]` (`run.sh exotest`): checks the config, gets a token and reads the last hour of each tenant
   (a few records printed raw); for tenants with headers also one header request for a delivered message of that hour
   (a summary: number of headers and hops, SPF/DKIM/DMARC/compauth/SCL/BCL; no header values) or the error with a

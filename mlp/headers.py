@@ -323,7 +323,7 @@ def parse_received(value: str) -> dict:
     # the address of the submitting host: from its comment (``from a.example.com (b.example.com [192.0.2.1])``)
     fm = re.search(r'(?:^|\s)from\s+(.*?)(?:\sby\s|$)', clauses, re.I)
     if fm:
-        ip = _IP.search(fm.group(1))
+        ip = _IP.search(re.sub(r'IPv6:', ' ', fm.group(1), flags=re.I))
         if ip:
             out['from_ip'] = ip.group(1)
     return out

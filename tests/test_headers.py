@@ -22,8 +22,8 @@ INBOUND = [
     ('Authentication-Results', 'spf=pass (sender IP is 192.0.2.10)\r\n smtp.mailfrom=example.com; dkim=pass'
                                ' (signature was verified)\r\n header.d=example.com;dmarc=pass action=none\r\n'
                                ' header.from=example.com;compauth=pass reason=100'),
-    ('Received-SPF', 'Pass (protection.outlook.com: domain of example.com designates\r\n 192.0.2.10 as permitted'
-                     ' sender) receiver=protection.outlook.com;\r\n client-ip=192.0.2.10; helo=mail.example.com; pr=C'),
+    ('Received-SPF', 'Pass (protection.example.net: domain of example.com designates\r\n 192.0.2.10 as permitted'
+                     ' sender) receiver=protection.example.net;\r\n client-ip=192.0.2.10; helo=mail.example.com; pr=C'),
     ('X-MS-Exchange-Organization-SCL', '1'),
     ('X-Forefront-Antispam-Report', 'CIP:192.0.2.10;CTRY:PL;LANG:en;SCL:1;SRV:;IPV:NLI;SFV:NSPM;H:mail.example.com;'
                                     'PTR:mail.example.com;CAT:NONE;SFS:(13230040)(4636009);DIR:INB;'),
@@ -138,6 +138,9 @@ def test_received_parts():
     assert r['with'] == 'ESMTPS' and r['id'] == '4F1A2B3C4D'
     r = H.parse_received('by mx09.example.com (Postfix, from userid 0) id 1A2B3C; Mon, 14 Dec 2026 11:30:00 +0000')
     assert 'from' not in r and r['by'] == 'mx09.example.com'
+    r = H.parse_received('from mx.example.org (mx.example.org [IPv6:2001:db8::25]) by mx09.example.com (Postfix) '
+                         'with ESMTPS id 1A2B3C; Mon, 14 Dec 2026 11:30:00 +0000')
+    assert r['from_ip'] == '2001:db8::25' and r['from'] == 'mx.example.org'
     r = H.parse_received('from a.example.net (using TLSv1.3 with cipher TLS_AES_256_GCM_SHA384) by b.example.net')
     assert r['tls'] == 'TLS1_3' and r['time'] is None
 

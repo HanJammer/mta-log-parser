@@ -240,6 +240,13 @@ async def test_header_budget_is_separate_and_postpones(exo_settings, monkeypatch
     saver = Saver()
     (res,) = await run(graph, saver, now=NOW + timedelta(minutes=6))
     assert res.headers == 1 and len(saver.docs) == 1 and 'auth' in saver.docs[0]
+    # a message still waiting for its headers is not saved again in every run
+    monkeypatch.setattr(settings, 'exchange_online_max_headers', 0)
+    graph.rows.append(incoming('t-3', messageId='<m3@example.com>'))
+    await run(graph, now=NOW + timedelta(minutes=12))
+    saver = Saver()
+    (res,) = await run(graph, saver, now=NOW + timedelta(minutes=18))
+    assert saver.docs == [] and res.unchanged == 3 and res.headers_skipped == 1
     # a postponed message is not marked pending (no revisit windows for headers)
     assert all(state_of(exo_settings, r)['p'] is False for r in rows)
 
@@ -264,6 +271,11 @@ async def test_forbidden_gives_a_hint_and_stops_asking_in_this_run(exo_settings,
     assert len(graph.header_calls()) == exo.HEADER_FORBIDDEN_STOP and res.headers_skipped == 3
     warnings = [r for r in caplog.records if r.levelname == 'WARNING' and 'no headers' in r.getMessage()]
     assert len(warnings) == 1 and 'Mail.ReadBasic.All' in warnings[0].getMessage()
+    # the next run: the refused messages are not saved again (only their header state changes)
+    saver = Saver()
+    (res,) = await run(graph, saver, now=NOW + timedelta(minutes=6))
+    assert saver.docs == [] and res.unchanged == 6
+
 
 
 @pytest.mark.asyncio
