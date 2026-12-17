@@ -55,7 +55,7 @@ export function onUnauthorized(listener: (() => void) | null): void {
 
 const AUTH_PATHS = ['/session', '/login', '/logout', '/setup'];
 
-type MockHandler = (method: string, path: string, query: Query | undefined, body: unknown) => Promise<Response>;
+type MockHandler = (method: string, path: string, query: Query | undefined, body: unknown, headers?: Record<string, string>) => Promise<Response>;
 let mock: MockHandler | null = null;
 let mockReady: Promise<void> | null = null;
 if (import.meta.env.VITE_MOCK === '1') {
@@ -128,3 +128,33 @@ export const api = {
   put: <T>(path: string, body?: unknown) => request<T>('PUT', path, { body }),
   del: <T>(path: string) => request<T>('DELETE', path),
 };
+
+export interface TryResult {
+  status: number;
+  statusText: string;
+  headers: Array<[string, string]>;
+  body: string;
+  ms: number;
+}
+
+/**
+ * "Try it" of the API documentation: a GET under `/api` with a bearer token and never the session cookie
+ * (`credentials: 'omit'`; the REST API refuses cookies anyway). The token is only passed through, never stored.
+ */
+export async function tryRequest(path: string, query: Query, token: string, signal?: AbortSignal): Promise<TryResult> {
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const started = performance.now();
+  if (mockReady) await mockReady;
+  const response = mock
+    ? await mock('GET', path, query, undefined, headers)
+    : await fetch(API_BASE + path + toSearch(query), { method: 'GET', headers, credentials: 'omit', cache: 'no-store', signal });
+  const body = await response.text();
+  return {
+    status: response.status,
+    statusText: response.statusText,
+    headers: [...response.headers.entries()],
+    body,
+    ms: Math.round(performance.now() - started),
+  };
+}

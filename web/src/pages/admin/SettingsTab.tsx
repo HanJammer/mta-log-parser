@@ -1,4 +1,5 @@
-import { useDeferredValue, useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Search } from 'lucide-react';
 import { useAdminSettings, type SettingItem } from '../../api/admin';
@@ -24,6 +25,15 @@ export function SettingsTab() {
   const draft = useDraft();
   const [query, setQuery] = useState('');
   const needle = useDeferredValue(query.trim().toLowerCase());
+  const { hash } = useLocation();
+  const loaded = !!settings.data;
+  // /admin#group-api (link from the "API & MCP" tab): open at that group once the settings are there
+  useEffect(() => {
+    if (!loaded || !hash.startsWith('#group-')) return;
+    const el = document.getElementById(hash.slice(1));
+    el?.scrollIntoView({ block: 'start' });
+    el?.focus({ preventScroll: true });
+  }, [loaded, hash]);
 
   const groups = useMemo(() => {
     const data = settings.data;

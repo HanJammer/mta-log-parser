@@ -11,6 +11,7 @@ import type { Query } from '../client';
 import type { Email } from '../types';
 import { assignThreads, byTimeThenId, mockEmails } from './data';
 import { handleAdmin, mockRole, mockServers, mockUsers, onMockLogin, sessionServers, setMockRole } from './admin';
+import { handleTokens, mockSpec, sessionApi, switches, tokenPrincipal } from './apiv1';
 
 const ls = {
   get: (k: string) => {
@@ -257,9 +258,141 @@ function flows(list: Email[]) {
     edges: [...edges.values()].sort((a, b) => a.source.localeCompare(b.source) || a.target.localeCompare(b.target)),
   };
 }
+/** by_host / timeline rows of GET /api/stats (also wrapped by the v1 mock) */
+function statsRows(filtered: Email[], q: Query): unknown[] {
+  if (q.by_host) {
+    const hosts = new Map<string, { count: number; sent: number; deferred: number; bounced: number; reject: number } & Record<string, number>>();
+    for (const e of filtered) {
+      const h = hosts.get(e.host ?? '') ?? { count: 0, sent: 0, deferred: 0, bounced: 0, reject: 0 };
+      h.count += 1;
+      const c = e.status?.code === 'quarantined' ? 'reject' : e.status?.code ?? '';
+      if ((MAIN as readonly string[]).includes(c)) h[c] += 1;
+      hosts.set(e.host ?? '', h);
+    }
+    return [...hosts.entries()].map(([host, v]) => ({ host, ...v })).sort((a, b) => b.count - a.count);
+  }
+  if (q.timeline) {
+    const bucketMs = q.bucket === 'day' ? 24 * 3600e3 : 3600e3;
+    const buckets = new Map<number, Record<string, number>>();
+    for (const e of filtered) {
+      const t = new Date(e.timestamp ?? 0).getTime();
+      const k = Math.floor(t / bucketMs) * bucketMs;
+      const v = buckets.get(k) ?? { sent: 0, deferred: 0, bounced: 0, reject: 0, other: 0 };
+      const c = e.status?.code === 'quarantined' ? 'reject' : e.status?.code ?? '';
+      if ((MAIN as readonly string[]).includes(c)) v[c] += 1;
+      else v.other += 1;
+      buckets.set(k, v);
+    }
+    return [...buckets.entries()].sort((a, b) => a[0] - b[0]).map(([k, v]) => ({ t: new Date(k).toISOString().replace('Z', '+00:00'), ...v }));
+  }
+  return [];
+}
+
 const SORT_FIELDS = ['id', 'queue_id', 'host', 'timestamp', 'first_attempt', 'last_attempt', 'mail_from', 'mail_to', 'subject', 'size', 'service'];
 
-export async function handle(method: string, path: string, query: Query | undefined, body: unknown): Promise<Response> {
+/** GET /api/v1/... (2.10) with a bearer token: the same synthetic messages, shaped like mlp/api_v1.py. */
+function handleV1(method: string, path: string, q: Query, headers: Record<string, string> | undefined, allHosts: string[]): Response {
+  if (!switches().api) return err(404, 'NOT_FOUND', 'Unknown API endpoint.');
+  if (method !== 'GET') return err(405, 'METHOD_NOT_ALLOWED', 'The REST API is read-only.');
+  if (path === '/v1/openapi.json') return json(200, mockSpec());
+  const who = tokenPrincipal(json, headers, allHosts);
+  if (who instanceof Response) return who;
+  let list = mockEmails();
+  if (who.servers !== null) {
+    list = list.filter((e) => who.servers!.includes(e.host ?? '')).map((e) => ({ ...e }));
+    assignThreads(list);
+  }
+  const hasDate = Object.keys(q).some((k) => /^(timestamp|first_attempt|last_attempt)__(gt|lt)$/.test(k) && q[k]);
+  const window = { field: 'timestamp', from: hasDate ? (q.timestamp__gt ?? null) : new Date(Date.now() - 4320 * 60e3).toISOString(), to: q.timestamp__lt ?? null, defaulted: !hasDate };
+  const ignore = new Set(['group_by', 'min_count', 'limit', 'page', 'order', 'order_dir', 'bucket', 'tz', 'statuses']);
+  const filtered = () => applyFilters(list, Object.fromEntries(Object.entries({ ...(hasDate ? {} : { timestamp__gt: window.from }), ...q }).filter(([k]) => !ignore.has(k))));
+  const lim = (d: number) => Math.min(Math.max(Number(q.limit ?? d) || d, 1), 100);
+  if (path === '/v1/me') return json(200, { login: who.login, auth_mode: who.token.mode, role: who.role, servers: who.servers, token: who.token });
+  if (path === '/v1/servers') {
+    const hosts = new Map<string, Set<string>>();
+    for (const e of list) hosts.set(e.host ?? '', (hosts.get(e.host ?? '') ?? new Set()).add(e.service ?? ''));
+    return json(200, { items: [...hosts.entries()].sort().map(([host, s]) => ({ host, services: [...s].filter(Boolean).sort() })) });
+  }
+  if (path === '/v1/facets') {
+    return json(200, {
+      hosts: [...new Set(list.map((e) => e.host ?? ''))].filter(Boolean).sort(),
+      statuses: [...new Set(list.map((e) => e.status?.code ?? ''))].sort(),
+      services: [...new Set(list.map((e) => e.service ?? ''))].filter(Boolean).sort(),
+    });
+  }
+  const msg = /^\/v1\/messages\/([^/]+)(\/thread)?$/.exec(path);
+  if (msg) {
+    const id = decodeURIComponent(msg[1]);
+    const e = list.find((x) => x.id === id);
+    if (!e) return err(404, 'NOT_FOUND', `Message ${id} not found`);
+    if (!msg[2]) return json(200, e);
+    const key = (m?: string | null) => (m ?? '').replace(/^<|>$/g, '').toLowerCase();
+    const items = key(e.message_id) ? list.filter((x) => key(x.message_id) === key(e.message_id)).sort(byTimeThenId) : [e];
+    return json(200, { items: items.slice(0, 50).map(stripLines), total: items.length });
+  }
+  const f = filtered();
+  if (f instanceof Response) return f;
+  if (path === '/v1/messages') {
+    const limit = Math.min(Number(q.limit ?? 50) || 50, 1000);
+    const page = Math.max(1, Number(q.page ?? 1) || 1);
+    const sorted = [...f].sort((a, b) => String(b.last_attempt ?? '').localeCompare(String(a.last_attempt ?? '')));
+    return json(200, { items: sorted.slice((page - 1) * limit, page * limit).map(stripLines), page, limit, total: sorted.length, total_pages: Math.max(1, Math.ceil(sorted.length / limit)), window });
+  }
+  if (path === '/v1/stats/summary') {
+    const by: Record<string, number> = {};
+    for (const e of f) by[e.status?.code ?? 'unknown'] = (by[e.status?.code ?? 'unknown'] ?? 0) + 1;
+    return json(200, { total: f.length, by_status: by, window });
+  }
+  const top = (key: (e: Email) => string[], exclude: string[] = []) =>
+    json(200, { items: topBy(f, key, exclude).slice(0, lim(10)).map(([value, count]) => ({ value, count })), window });
+  if (path === '/v1/stats/top-senders') return top((e) => [e.mail_from ?? ''], ['noreply@example.com']);
+  if (path === '/v1/stats/top-recipients') return top((e) => (e.recipients?.length ? e.recipients.map((r) => r.to) : [e.mail_to ?? '']));
+  if (path === '/v1/stats/top-relays') return top((e) => [relayStr(e.relay)]);
+  if (path === '/v1/stats/by-host' || path === '/v1/stats/timeline') {
+    // the UI's /stats answers, wrapped like v1
+    const sub = path.endsWith('by-host') ? { by_host: 1 } : { timeline: 1, bucket: q.bucket ?? 'hour' };
+    return json(200, { items: statsRows(f, sub), window });
+  }
+  if (path === '/v1/stats/delivery-problems') {
+    const statuses = String(q.statuses ?? 'deferred,bounced').split(',');
+    const groups = new Map<string, { key: string; count: number; statuses: Record<string, number>; example_id: string }>();
+    for (const e of f) {
+      const code = e.status?.code ?? 'unknown';
+      if (!statuses.includes(code)) continue;
+      const by = String(q.group_by ?? 'relay');
+      const k = by === 'host' ? (e.host ?? '') : by === 'dsn' ? (e.dsn ?? '') : by === 'status_message' ? (e.status?.message ?? '').slice(0, 200) : by === 'recipient_domain' ? (e.mail_to ?? '').split('@')[1] ?? '' : by === 'sender_domain' ? (e.mail_from ?? '').split('@')[1] ?? '' : relayStr(e.relay);
+      const g = groups.get(k) ?? { key: k, count: 0, statuses: {}, example_id: e.id ?? '' };
+      g.count += 1;
+      g.statuses[code] = (g.statuses[code] ?? 0) + 1;
+      groups.set(k, g);
+    }
+    return json(200, { items: [...groups.values()].sort((a, b) => b.count - a.count).slice(0, lim(20)), window });
+  }
+  if (path === '/v1/stats/campaigns') {
+    const min = Math.max(1, Number(q.min_count ?? 5) || 5);
+    const groups = new Map<string, { sender: string; subject: string; client_ip: string; count: number; recipients: number; statuses: Record<string, number>; first: string; last: string; example_id: string }>();
+    for (const e of f) {
+      const k = [e.mail_from, e.subject, e.client?.ip].join('|');
+      const t = e.timestamp ?? '';
+      const g = groups.get(k) ?? { sender: e.mail_from ?? '', subject: e.subject ?? '', client_ip: e.client?.ip ?? '', count: 0, recipients: 0, statuses: {}, first: t, last: t, example_id: e.id ?? '' };
+      g.count += 1;
+      g.recipients += Math.max(1, e.recipients?.length ?? 0);
+      g.statuses[e.status?.code ?? 'unknown'] = (g.statuses[e.status?.code ?? 'unknown'] ?? 0) + 1;
+      if (t < g.first) g.first = t;
+      if (t > g.last) g.last = t;
+      groups.set(k, g);
+    }
+    return json(200, { items: [...groups.values()].filter((g) => g.count >= min).sort((a, b) => b.count - a.count).slice(0, lim(20)), window });
+  }
+  if (path === '/v1/flows') {
+    const { error: _error, ...rest } = flows(f);
+    void _error;
+    return json(200, { ...rest, window });
+  }
+  return err(404, 'NOT_FOUND', 'Unknown API endpoint.');
+}
+
+export async function handle(method: string, path: string, query: Query | undefined, body: unknown, headers?: Record<string, string>): Promise<Response> {
   await sleep(ls.get('mlp.mock.slow') === '1' ? 2000 : 120 + Math.random() * 180);
   const q = query ?? {};
   const b = (body ?? {}) as Record<string, string>;
@@ -267,6 +400,8 @@ export async function handle(method: string, path: string, query: Query | undefi
   const ldap = ls.get('mlp.mock.ldap') === '1';
 
   const allHosts = [...new Set(mockEmails().map((e) => e.host ?? ''))].filter(Boolean).sort();
+  // the REST API: bearer tokens only, never the session
+  if (path.startsWith('/v1/')) return handleV1(method, path, q, headers, allHosts);
   if (path === '/session' && method === 'GET') {
     const base = {
       authenticated: !!authed,
@@ -290,6 +425,7 @@ export async function handle(method: string, path: string, query: Query | undefi
         gui_max_log_period: 0,
         exclude_from_top_senders: ['noreply@example.com'],
         exclude_from_top_recipients: [],
+        api: sessionApi(authed, ldap),
       },
     });
   }
@@ -317,6 +453,8 @@ export async function handle(method: string, path: string, query: Query | undefi
 
   const isAdmin = mockRole(authed, ldap) === 'admin';
   const forbidden = () => err(403, 'FORBIDDEN', 'Administrators only.');
+  const tok = handleTokens(json, method, path, (body ?? {}) as Record<string, unknown>, { login: authed, ldap, hosts: allHosts });
+  if (tok) return tok;
   const admin = handleAdmin(json, method, path, (body ?? {}) as Record<string, unknown>, { login: authed, ldap, users, hosts: allHosts });
   if (admin) return admin;
 
@@ -417,34 +555,7 @@ export async function handle(method: string, path: string, query: Query | undefi
     if (q.top_recipients)
       return json(200, topBy(filtered, (e) => (e.recipients?.length ? e.recipients.map((r) => r.to) : [e.mail_to ?? ''])).map(([mail_to, count]) => ({ mail_to, count })));
     if (q.top_relays) return json(200, topBy(filtered, (e) => [relayStr(e.relay)]).map(([relay, count]) => ({ relay, count })));
-    if (q.by_host) {
-      const hosts = new Map<string, { count: number; sent: number; deferred: number; bounced: number; reject: number } & Record<string, number>>();
-      for (const e of filtered) {
-        const h = hosts.get(e.host ?? '') ?? { count: 0, sent: 0, deferred: 0, bounced: 0, reject: 0 };
-        h.count += 1;
-        const c = e.status?.code === 'quarantined' ? 'reject' : e.status?.code ?? '';
-        if ((MAIN as readonly string[]).includes(c)) h[c] += 1;
-        hosts.set(e.host ?? '', h);
-      }
-      return json(200, [...hosts.entries()].map(([host, v]) => ({ host, ...v })).sort((a, b) => b.count - a.count));
-    }
-    if (q.timeline) {
-      const bucketMs = q.bucket === 'day' ? 24 * 3600e3 : 3600e3;
-      const buckets = new Map<number, Record<string, number>>();
-      for (const e of filtered) {
-        const t = new Date(e.timestamp ?? 0).getTime();
-        const k = Math.floor(t / bucketMs) * bucketMs;
-        const v = buckets.get(k) ?? { sent: 0, deferred: 0, bounced: 0, reject: 0, other: 0 };
-        const c = e.status?.code === 'quarantined' ? 'reject' : e.status?.code ?? '';
-        if ((MAIN as readonly string[]).includes(c)) v[c] += 1;
-        else v.other += 1;
-        buckets.set(k, v);
-      }
-      return json(
-        200,
-        [...buckets.entries()].sort((a, b) => a[0] - b[0]).map(([k, v]) => ({ t: new Date(k).toISOString().replace('Z', '+00:00'), ...v })),
-      );
-    }
+    if (q.by_host || q.timeline) return json(200, statsRows(filtered, q));
     return err(400, 'BAD_REQUEST', 'Unknown stats query');
   }
   return err(404, 'NOT_FOUND', `No mock for ${method} ${path}`);

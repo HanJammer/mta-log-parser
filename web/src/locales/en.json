@@ -605,6 +605,7 @@
       "oauth2_proxy": "email-oauth2-proxy",
       "exchange_online": "Exchange Online",
       "dns": "Reverse DNS",
+      "api": "API and MCP",
       "bootstrap": "Environment (.env only)"
     },
     "groupIntro": {
@@ -613,7 +614,8 @@
       "ldap_groups": "Without groups every LDAP user is an administrator, as in earlier versions. With groups the role is checked at login and again every ROLE_RECHECK_MINUTES.",
       "import": "The importer reads these at the start of its next run.",
       "parser": "Your own regular expression replaces the built-in one for that field; leave it empty to keep the built-in pattern.",
-      "bootstrap": "Needed before the database can be read, so they are set in the environment (.env) and take a restart. Shown here read-only."
+      "bootstrap": "Needed before the database can be read, so they are set in the environment (.env) and take a restart. Shown here read-only.",
+      "api": "Read-only access for scripts and AI agents with personal API tokens (user menu > API tokens). The tab \"API & MCP\" shows the addresses and every token."
     },
     "source": {
       "default": "Default",
@@ -860,5 +862,131 @@
       "TENANT_HAS_DOCUMENTS": "This tenant has imported entries, so it cannot be renamed. Add a new tenant instead.",
       "TOO_LARGE": "The upload is too large."
     }
+  },
+  "api": {
+    "copy": "Copy",
+    "copied": "Copied",
+    "copyFailed": "Could not copy. Select the text and copy it by hand.",
+    "scope": {
+      "api": "REST API",
+      "mcp": "MCP"
+    },
+    "scopeHint": {
+      "api": "Scripts and tools call /api/v1 (read-only).",
+      "mcp": "AI agents such as Claude Code connect to /mcp (read-only tools)."
+    },
+    "tokens": {
+      "menu": "API tokens",
+      "title": "API tokens",
+      "lead": "Personal tokens for the REST API and for AI agents over MCP. A token reads what you may read, only on the servers you may see now, and never changes anything.",
+      "privacy": "An agent connected over MCP sends what it reads (addresses, subjects, log lines) to its AI provider. Limit the token to the servers it needs and revoke it when you are done.",
+      "caption": "Your API tokens",
+      "allCaption": "API tokens of every user",
+      "col": {
+        "name": "Name",
+        "owner": "Owner",
+        "scopes": "For",
+        "servers": "Servers",
+        "expires": "Expires",
+        "lastUsed": "Last used",
+        "actions": "Actions"
+      },
+      "allServers": "all visible",
+      "never": "Never",
+      "unused": "Not used yet",
+      "expired": "Expired",
+      "new": "New token",
+      "newTitle": "New API token",
+      "create": "Create token",
+      "name": "Name",
+      "nameHint": "Where the token is used, e.g. \"Claude Code on my laptop\".",
+      "nameRequired": "Give the token a name.",
+      "expiry": "Expires after",
+      "days_one": "{{count}} day",
+      "days_other": "{{count}} days",
+      "scopes": "Use for",
+      "scopeRequired": "Choose at least one use.",
+      "switchedOff": "(switched off by the administrator for now)",
+      "servers": "Servers",
+      "allMine": "Every server I may see",
+      "allMineHint": "Follows your access: when it changes, the token changes with it.",
+      "onlyThese": "Only these servers",
+      "serversRequired": "Choose at least one server.",
+      "createdTitle": "Token \"{{name}}\" created",
+      "onlyOnce": "Copy the token now. It is shown only this once; MLP keeps only a fingerprint of it.",
+      "value": "API token",
+      "storedIt": "I have copied it",
+      "empty": "No API tokens",
+      "emptyBody": "Create a token to connect a script or an AI agent.",
+      "emptyNoCreate": "The administrator has not allowed operators to create tokens.",
+      "revoke": "Revoke",
+      "revokeFor": "Revoke {{name}}",
+      "revokeTitle": "Revoke the token?",
+      "revokeText": "\"{{name}}\" stops working at once. Agents and scripts that use it get an error.",
+      "revokeOther": "\"{{name}}\" of {{login}} stops working at once. Agents and scripts that use it get an error.",
+      "revoked": "Token \"{{name}}\" revoked"
+    },
+    "connect": {
+      "title": "Connect an AI agent",
+      "lead": "The MCP server answers at the address below. An agent needs a token with the MCP use, sent as a bearer header.",
+      "claudeTitle": "Claude Code",
+      "claudeHint": "Run this once in a terminal; Claude Code keeps the token in its own configuration.",
+      "otherTitle": "Other MCP clients",
+      "otherHint": "Any client that speaks streamable HTTP and can send a header works: address {{url}}, header Authorization: Bearer <token>. Clients that only support OAuth need an OAuth gateway in front of MLP.",
+      "privacy": "The agent sends what it reads to its AI provider. To keep raw log lines out, turn off MCP_INCLUDE_LOG_LINES in Settings."
+    },
+    "admin": {
+      "tab": "API & MCP",
+      "title": "REST API and MCP server",
+      "lead": "Read-only access for scripts and AI agents with personal API tokens. A switched-off endpoint answers 404, as if it did not exist.",
+      "settings": "Settings",
+      "rest": "REST API",
+      "mcp": "MCP server",
+      "on": "On",
+      "off": "Off",
+      "bothOff": "Both are off. Turn them on in Settings, group \"API and MCP\".",
+      "openapi": "OpenAPI document:",
+      "tokensTitle": "Tokens of every user",
+      "tokensLead": "Administrators may revoke any token. A token works only while its owner still has a role; it never sees more than its owner.",
+      "ownTokens": "My tokens"
+    },
+    "errorCode": {
+      "INVALID_TOKEN": "The token is invalid, expired or revoked.",
+      "TOKENS_NOT_ALLOWED": "The administrator has not allowed operators to create API tokens.",
+      "TOO_MANY_TOKENS": "You have too many tokens. Revoke ones you no longer use."
+    }
+  },
+  "apiDocs": {
+    "title": "API documentation",
+    "lead": "The read-only REST API of this MLP, generated from its OpenAPI document.",
+    "endpoints": "Endpoints",
+    "basics": "Basics",
+    "auth": "Every request needs an API token with the REST API use: Authorization: Bearer mlp_…. The session of the web UI is not accepted. Errors are JSON objects with error_code and message.",
+    "filters": "Filters work as in the message list: <field> contains, <field>__not does not contain, <field>__eq is an exact match, <date>__gt and <date>__lt bound the time. Without a date filter, lists and statistics cover the latest period set by the administrator.",
+    "token": "Token for \"Try it\"",
+    "tokenHint": "Kept in this page only, never saved. Requests leave without the session cookie.",
+    "noToken": "No token needed",
+    "parameters": "Parameters",
+    "filterParams_one": "{{count}} filter",
+    "filterParams_other": "{{count}} filters",
+    "response": "Response",
+    "errors": "Errors:",
+    "inPath": "path",
+    "col": {
+      "name": "Name",
+      "type": "Type",
+      "description": "Description"
+    },
+    "tag": {
+      "meta": "Token and servers",
+      "messages": "Messages",
+      "stats": "Statistics",
+      "flows": "Flows"
+    },
+    "tryIt": "Try it",
+    "extraQuery": "Filters (query string)",
+    "extraHint": "Like in a URL: field=value joined with &.",
+    "send": "Send",
+    "needToken": "Enter a token above first."
   }
 }

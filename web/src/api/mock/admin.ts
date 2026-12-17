@@ -107,7 +107,7 @@ function accessPayload(users: string[], ldap: boolean, hosts: string[]): AccessD
 
 // --- settings ---------------------------------------------------------------------------------------
 
-const GROUPS = ['general', 'access', 'sessions', 'ldap', 'ldap_groups', 'import', 'messages', 'parser', 'oauth2_proxy', 'exchange_online', 'dns', 'bootstrap'];
+const GROUPS = ['general', 'access', 'sessions', 'ldap', 'ldap_groups', 'import', 'messages', 'parser', 'oauth2_proxy', 'exchange_online', 'dns', 'api', 'bootstrap'];
 
 type Def = Pick<SettingItem, 'key' | 'group' | 'type' | 'default' | 'description'> & Partial<SettingItem>;
 
@@ -144,6 +144,13 @@ const DEFS: Def[] = [
   { key: 'EXCHANGE_ONLINE_INTERVAL', group: 'exchange_online', type: 'int', default: 300, min: 60, applies: 'import', description: 'Seconds between two message trace fetches.' },
   { key: 'RESOLVE_CLIENT_NAMES', group: 'dns', type: 'bool', default: false, applies: 'import', description: 'Look up PTR names of unknown clients.' },
   { key: 'DNS_TIMEOUT', group: 'dns', type: 'float', default: 2, min: 0.1, max: 30, applies: 'import', description: 'Seconds per DNS query.' },
+  { key: 'API_ENABLED', group: 'api', type: 'bool', default: false, description: 'REST API /api/v1 for API tokens (read-only), with its OpenAPI document.' },
+  { key: 'MCP_ENABLED', group: 'api', type: 'bool', default: false, description: 'MCP server /mcp for AI agents (read-only tools, API tokens with the mcp scope).' },
+  { key: 'API_OPERATORS_MAY_CREATE_TOKENS', group: 'api', type: 'bool', default: true, description: 'Operators may create their own API tokens (admins always may).' },
+  { key: 'API_TOKEN_MAX_DAYS', group: 'api', type: 'int', default: 365, min: 0, max: 3650, description: 'Longest lifetime of a new API token (days, 0 = tokens may never expire).' },
+  { key: 'API_RATE_LIMIT', group: 'api', type: 'int', default: 120, min: 1, max: 100000, description: 'Requests per minute per API token (counted per worker process).' },
+  { key: 'MCP_INCLUDE_LOG_LINES', group: 'api', type: 'bool', default: true, description: 'MCP tools may return raw log lines (off: never; addresses and subjects are still sent).' },
+  { key: 'MCP_ALLOWED_ORIGINS', group: 'api', type: 'list', default: [], description: 'Browser origins allowed to call /mcp, e.g. http://localhost:6274 (requests without an Origin header, i.e. not from a browser, are always allowed).' },
   { key: 'RETHINK_HOST', group: 'bootstrap', type: 'str', default: 'localhost', bootstrap: true, description: 'RethinkDB host.' },
   { key: 'RETHINK_DB', group: 'bootstrap', type: 'str', default: 'maildata', bootstrap: true, description: 'RethinkDB database.' },
   { key: 'SECRET_KEY', group: 'bootstrap', type: 'str', default: null, bootstrap: true, secret: true, description: 'Signs sessions and encrypts stored secrets.' },
@@ -169,9 +176,19 @@ const panel = new Map<string, Stored>([
   ['LDAP_ADMIN_GROUP', { value: 'mlp_admins', at: '2026-12-12T10:00:00+00:00', by: 'admin' }],
   ['LDAP_OPERATOR_GROUP', { value: 'mlp_operators', at: '2026-12-12T10:00:00+00:00', by: 'admin' }],
   ['LDAP_BIND_DN_PWD', { value: 'secret', at: '2026-12-12T10:00:00+00:00', by: 'admin' }],
+  ['API_ENABLED', { value: true, at: '2026-12-16T11:00:00+00:00', by: 'admin' }],
+  ['MCP_ENABLED', { value: true, at: '2026-12-16T11:00:00+00:00', by: 'admin' }],
   ['HOUSEKEEPING_DAYS', { value: 90, at: '2026-12-13T09:30:00+00:00', by: 'admin' }],
   ['ADMIN_ONLY_SERVERS', { value: ['mx-archive'], at: '2026-12-11T15:20:00+00:00', by: 'admin' }],
 ]);
+
+/** Current value of a setting (panel, then environment, then default). */
+export function mockSetting(key: string): SettingValue {
+  const stored = panel.get(key);
+  if (stored) return stored.value;
+  if (key in ENV) return ENV[key];
+  return DEFS.find((d) => d.key === key)?.default ?? null;
+}
 
 function describe(): { groups: string[]; settings: SettingItem[] } {
   const settings = DEFS.map((d): SettingItem => {

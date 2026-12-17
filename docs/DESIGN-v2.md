@@ -687,7 +687,7 @@ with `initialize` is legacy, one with the modern `_meta` is modern (dual-era rul
   with a copy button, list with last use and expiry, revoke. Hidden when `config.api.tokens` is false.
 - Administration tab "API & MCP" (`/admin/api`): state of the switches (link to the settings group), endpoint URLs
   (with `PATH_PREFIX`), a copyable `claude mcp add` command, every token of every user with revoke.
-- "API documentation" (route `/api-docs`, lazy, when `config.api.api`): rendered from `openapi.json` - endpoints by tag,
+- "API documentation" (route `/docs/api`, lazy, when `config.api.api`): rendered from `openapi.json` - endpoints by tag,
   parameters, response schemas, and "try it" with a token kept in memory only (never stored), sent with
   `credentials: "omit"`.
 
