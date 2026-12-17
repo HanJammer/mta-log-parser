@@ -22,7 +22,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 log = logging.getLogger(__name__)
 
 #: Groups in display order. ``bootstrap`` holds the env-only values.
-GROUPS = ('general', 'access', 'sessions', 'ldap', 'ldap_groups', 'import', 'messages', 'parser', 'oauth2_proxy',
+GROUPS = ('general', 'access', 'sessions', 'ldap', 'ldap_groups', 'entra', 'import', 'messages', 'parser', 'oauth2_proxy',
           'exchange_online', 'dns', 'api', 'bootstrap')
 KINDS = ('str', 'int', 'float', 'bool', 'list', 'enum')
 APPLIES = ('now', 'import', 'restart')
@@ -297,6 +297,34 @@ def _lower_origins(v: List[str]) -> List[str]:
     return [o.lower().rstrip('/') for o in v]
 
 
+GUID_RE = re.compile(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')
+
+
+def _check_guid(v: str) -> Optional[str]:
+    if v and not GUID_RE.match(v.strip()):
+        return 'must be a GUID such as 00000000-0000-0000-0000-000000000001 (find it on the app registration\'s Overview)'
+    return None
+
+
+_REDIRECT_RE = re.compile(r'^https?://[^/\s?#]+(/[^\s?#]*)?$', re.IGNORECASE)
+
+
+def _check_redirect_uri(v: str) -> Optional[str]:
+    if v and not _REDIRECT_RE.match(v.strip()):
+        return 'must be an http(s) URL without query or fragment, e.g. https://mlp.example.com/api/auth/entra/callback'
+    return None
+
+
+def _check_entra_group(v: str) -> Optional[str]:
+    if v and (len(v.strip()) > 256 or any(ord(c) < 32 for c in v)):
+        return 'a group object ID (GUID) or a display name of at most 256 characters'
+    return None
+
+
+def _strip(v: str) -> str:
+    return (v or '').strip()
+
+
 def _check_group(v: str) -> Optional[str]:
     if v and any(c in v for c in '()*\\\x00'):
         return 'a group DN (CN=mlp_admins,OU=Groups,DC=example,DC=com) or a group name, without ( ) * \\'
@@ -432,12 +460,16 @@ REGISTRY: List[Setting] = [
     S('TRUSTED_PROXIES', 'sessions', 'list', [], 'Reverse proxies (addresses or networks, e.g. 172.20.0.0/16 for a '
       'Traefik or nginx container) whose X-Forwarded-For header names the client; the login throttling and the logs '
       'then use the client\'s address. Empty = the connecting address is the client.', panel_check=_check_networks),
-    S('ROLE_RECHECK_MINUTES', 'sessions', 'int', 15, 'LDAP: how often the group membership of a logged-in user is '
-      'checked again (minutes).', min=1, max=1440),
+    S('ROLE_RECHECK_MINUTES', 'sessions', 'int', 15, 'LDAP and Microsoft Entra ID: how often the group membership of a '
+      'logged-in user (and of the owner of an API token) is checked again (minutes).', min=1, max=1440),
+    S('AUTH_MODE', 'sessions', 'enum', 'auto', 'Login method: auto = LDAP when LDAP_CONNECT is set, else local '
+      'accounts; local; ldap; entra = Microsoft Entra ID (sign-in with Microsoft). Changing it ends every session. '
+      'Locked out: run.sh settings set AUTH_MODE=auto.', choices=('auto', 'local', 'ldap', 'entra')),
 
     # --- LDAP ---
     S('LDAP_CONNECT', 'ldap', 'str', '', 'LDAP servers (spaces or commas), tried in this order when one cannot be '
-      'reached. Empty = local accounts. Changing it switches the login method at once.', panel_check=_check_ldap_urls),
+      'reached. With AUTH_MODE=auto: empty = local accounts, and changing it switches the login method at once.',
+      panel_check=_check_ldap_urls),
     S('LDAP_VERSION', 'ldap', 'int', 3, 'LDAP protocol version.', min=2, max=3),
     S('LDAP_BIND_DN', 'ldap', 'str', '', 'Service account that searches the directory.'),
     S('LDAP_BIND_DN_PWD', 'ldap', 'str', '', 'Password of the service account.', secret=True),
@@ -461,6 +493,23 @@ REGISTRY: List[Setting] = [
     S('LDAP_GROUP_SEARCHBASE', 'ldap_groups', 'str', '', 'Where group names are looked up (default: LDAP_SEARCHBASE).'),
     S('LDAP_DEFAULT_ROLE', 'ldap_groups', 'enum', 'none', 'Role of LDAP users in none of the groups (when a group is '
       'configured): none = no access, or operator.', choices=('none', 'operator')),
+
+    # --- Microsoft Entra ID sign-in (2.11) ---
+    S('ENTRA_TENANT_ID', 'entra', 'str', '', 'Directory (tenant) ID of your Microsoft Entra ID, a GUID. Only users of '
+      'this tenant can sign in.', check=_check_guid, convert=_strip),
+    S('ENTRA_CLIENT_ID', 'entra', 'str', '', 'Application (client) ID of the app registration, a GUID.',
+      check=_check_guid, convert=_strip),
+    S('ENTRA_CLIENT_SECRET', 'entra', 'str', '', 'Client secret of the app registration (the secret Value, not its '
+      'ID).', secret=True),
+    S('ENTRA_REDIRECT_URI', 'entra', 'str', '', 'Redirect URI registered for the app (platform Web), e.g. '
+      'https://mlp.example.com/api/auth/entra/callback. Empty = built from the request (behind a reverse proxy set '
+      'it, or TRUSTED_PROXIES).', check=_check_redirect_uri, convert=_strip),
+    S('ENTRA_ADMIN_GROUP', 'entra', 'str', '', 'Entra ID group whose members are admins (nested groups count): object '
+      'ID or display name. Required for AUTH_MODE=entra.', check=_check_entra_group, convert=_strip),
+    S('ENTRA_OPERATOR_GROUP', 'entra', 'str', '', 'Entra ID group whose members are operators: object ID or display '
+      'name.', check=_check_entra_group, convert=_strip),
+    S('ENTRA_DEFAULT_ROLE', 'entra', 'enum', 'none', 'Role of Entra ID users in none of the groups: none = no access, '
+      'or operator.', choices=('none', 'operator')),
 
     # --- import ---
     S('MTA', 'import', 'enum', 'postfix', 'Mail server whose logs are read.',
@@ -590,7 +639,29 @@ assert len(BY_KEY) == len(REGISTRY), 'duplicate setting key'
 assert all(s.group in GROUPS and s.kind in KINDS and s.applies in APPLIES for s in REGISTRY)
 
 #: Panel keys whose change needs the bind password in the same save (it would go to a new host / account).
-SECRET_GUARDS = {'LDAP_CONNECT': 'LDAP_BIND_DN_PWD', 'LDAP_BIND_DN': 'LDAP_BIND_DN_PWD'}
+SECRET_GUARDS = {'LDAP_CONNECT': 'LDAP_BIND_DN_PWD', 'LDAP_BIND_DN': 'LDAP_BIND_DN_PWD',
+                 'ENTRA_TENANT_ID': 'ENTRA_CLIENT_SECRET', 'ENTRA_CLIENT_ID': 'ENTRA_CLIENT_SECRET'}
+
+ENTRA_REQUIRED = ('ENTRA_TENANT_ID', 'ENTRA_CLIENT_ID', 'ENTRA_CLIENT_SECRET', 'ENTRA_ADMIN_GROUP')
+"""Settings ``AUTH_MODE=entra`` cannot work without"""
+
+
+def cross_check(effective: Callable[[str], Any], touched: set) -> Dict[str, str]:
+    """
+    Rules across settings, checked on the merged result of a save (``effective(KEY)`` = the typed value after it) when
+    the save touches one of the keys involved: the login method must be usable.
+    """
+    errors: Dict[str, str] = {}
+    mode = effective('AUTH_MODE')
+    if mode == 'entra' and touched & ({'AUTH_MODE'} | {k for k in BY_KEY if k.startswith('ENTRA_')}):
+        missing = [k for k in ENTRA_REQUIRED if not (effective(k) or '').strip()]
+        for k in missing:
+            errors[k] = 'required while AUTH_MODE=entra'
+        if missing and 'AUTH_MODE' in touched:
+            errors['AUTH_MODE'] = f'Microsoft Entra ID sign-in needs {", ".join(missing)} first'
+    if mode == 'ldap' and touched & {'AUTH_MODE', 'LDAP_CONNECT'} and not (effective('LDAP_CONNECT') or '').strip():
+        errors['AUTH_MODE' if 'AUTH_MODE' in touched else 'LDAP_CONNECT'] = 'AUTH_MODE=ldap needs LDAP_CONNECT'
+    return errors
 
 
 def editable() -> List[Setting]:

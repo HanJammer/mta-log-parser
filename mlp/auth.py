@@ -1,5 +1,6 @@
 """
-Authentication: local accounts (table ``auth``, hashed passwords) and optional LDAP.
+Authentication: local accounts (table ``auth``, hashed passwords), optional LDAP and (2.11) Microsoft Entra ID
+(:mod:`mlp.entra`).
 
 Local account rows look like ``{"id": <login>, "password_hash": <werkzeug hash>}``. Rows written by
 1.x hold a plaintext ``password`` field; they keep working and are upgraded to a hash on the first
@@ -41,8 +42,49 @@ class AuthError(Exception):
         self.status = status
 
 
+MODES = ('local', 'ldap', 'entra')
+
+
 def auth_mode() -> str:
+    """The login method: ``AUTH_MODE`` (2.11), or for ``auto`` LDAP when ``LDAP_CONNECT`` is set, else local accounts."""
+    mode = (settings.auth_mode or 'auto').lower()
+    if mode in MODES:
+        return mode
     return 'ldap' if settings.ldap_connect else 'local'
+
+
+def directory_mode(mode: str) -> bool:
+    """Roles come from a directory (LDAP groups, Entra ID groups) and are re-checked periodically."""
+    return mode in ('ldap', 'entra')
+
+
+def groups_configured(mode: str) -> bool:
+    """LDAP without groups = every user is an admin; Entra always reads its groups (an empty config refuses login)."""
+    return mode == 'entra' or ldap_groups_configured()
+
+
+def group_fingerprint(mode: str) -> str:
+    if mode == 'entra':
+        from mlp import entra
+        return entra.group_fingerprint()
+    return ldap_group_fingerprint()
+
+
+async def directory_role(mode: str, key: str) -> Tuple[bool, Optional[str], Optional[str]]:
+    """
+    ``(found, role, display login)`` of a directory user for the periodic re-check (LDAP: the login; Entra: the oid,
+    the display login is the current UPN). Raises AuthError when the directory cannot be asked.
+    """
+    if mode == 'entra':
+        from mlp import entra
+        res = await entra.lookup(key)
+        return res.found, res.role if res.found and res.enabled else None, res.upn or None
+    found, role = await ldap_lookup_role(key)
+    return found, role, None
+
+
+def unreachable_code(mode: str) -> str:
+    return 'ENTRA_UNREACHABLE' if mode == 'entra' else 'LDAP_UNREACHABLE'
 
 
 def validate_login(login) -> Optional[str]:

@@ -1,15 +1,17 @@
 """
 Administration endpoints (2.8, admins only): settings panel, users and server access, LDAP check, Exchange Online
-tenants (2.9).
+tenants (2.9), Microsoft Entra ID check (2.11).
 Registered on the blueprint of :mod:`mlp.views` (same CSRF guard, request scope and error handling).
 See docs/DESIGN-v2.md, "Administration".
 """
 import asyncio
 import logging
+import re
 
 from quart import Response, g, jsonify
 
-from mlp import access, api, auth, config_store, exchange_online, exo_tenants, settings
+from mlp import access, api, auth, config_store, entra, exchange_online, exo_tenants, settings
+from mlp.settings_registry import GUID_RE
 from mlp.core import get_rethink, run
 from mlp.views import EMAILS_TABLE, _json_body, admin_required, bp
 
@@ -57,7 +59,8 @@ async def _access_payload() -> dict:
             row = rows.pop(access.access_id('local', u['login']), None)
             users.append(_user_entry(mode, u['login'], row, account=True))
     for row in rows.values():
-        users.append(_user_entry(mode, row.get('login') or row['id'].split(':', 1)[-1], row, account=False))
+        key = row['id'].split(':', 1)[-1]
+        users.append(_user_entry(mode, row.get('login') or key, row, account=False, key=key))
     users.sort(key=lambda u: u['login'].lower())
     admin_only = list(settings.admin_only_servers or [])
     hosts = await _known_hosts()
@@ -73,16 +76,17 @@ async def _access_payload() -> dict:
     }
 
 
-def _user_entry(mode: str, login: str, row, account: bool) -> dict:
+def _user_entry(mode: str, login: str, row, account: bool, key: str = None) -> dict:
+    """``key`` = what the URLs of this user take: the login, the oid for Entra ID users."""
     servers = access.row_servers(row)
     if mode == 'local':
         role = access.local_role(row)
-    elif not auth.ldap_groups_configured():
+    elif mode == 'ldap' and not auth.ldap_groups_configured():
         role = 'admin'
     else:
         role = (row or {}).get('role')      # the role of the last login (groups decide)
     return {
-        'login': login, 'mode': mode, 'role': role, 'account': account,
+        'login': login, 'key': key or login, 'mode': mode, 'role': role, 'account': account,
         'default': servers is access.DEFAULT,
         'servers': None if servers is access.DEFAULT else servers,
         'last_login': (row or {}).get('last_login'),
@@ -100,10 +104,36 @@ def _valid_login(login: str) -> bool:
     return isinstance(login, str) and bool(auth.LOGIN_RE.match(login))
 
 
+UPN_RE = re.compile(r"^[A-Za-z0-9'._!#^~@-]{1,256}$")
+"""Characters Entra ID allows in a user principal name (Graph user resource), or an object id"""
+
+
+def _valid_key(mode: str, login: str) -> bool:
+    if mode == 'entra':
+        return isinstance(login, str) and bool(UPN_RE.match(login))
+    return _valid_login(login)
+
+
+async def _entra_key(login: str, resolve: bool):
+    """``(oid, upn shown or None)`` of an Entra ID user given as an oid or a UPN. A UPN is looked up in the access
+    rows first, then (``resolve``) through Graph; None when there is no such user. Raises AuthError (Graph)."""
+    if GUID_RE.match(login):
+        return login.lower(), None
+    upn = login.lower()
+    for row in await access.rows('entra'):
+        if (row.get('login') or '').lower() == upn:
+            return row['id'].split(':', 1)[-1], upn
+    if not resolve:
+        return None
+    found = await entra.resolve_user(upn)
+    return (found[0], found[1] or upn) if found and found[0] else None
+
+
 @bp.route('/api/admin/access/<login>', methods=['PUT'])
 @admin_required
 async def admin_access_set(login):
-    if not _valid_login(login):
+    mode = auth.auth_mode()
+    if not _valid_key(mode, login):
         return api.error('INVALID_ACCOUNT', 'Invalid login.', 400)
     body = await _json_body()
     if 'servers' not in body:
@@ -112,9 +142,18 @@ async def admin_access_set(login):
         servers = access.validate_servers(body['servers'])
     except ValueError as e:
         return api.error('INVALID_BODY', str(e), 400)
-    mode = auth.auth_mode()
     if mode == 'local' and await auth.get_user(login) is None:
         return api.error('NOT_FOUND', 'No such account.', 404)
+    if mode == 'entra':
+        try:
+            found = await _entra_key(login, resolve=True)
+        except auth.AuthError as e:
+            return api.error(e.error_code, e.message, e.status)
+        if found is None:
+            return api.error('NOT_FOUND', 'Microsoft Entra ID has no such user.', 404)
+        oid, upn = found
+        await access.set_servers(mode, oid, servers, g.mlp_login, display=upn)
+        return jsonify({'login': upn or oid, 'key': oid, 'servers': servers})
     await access.set_servers(mode, login if mode == 'local' else login.lower(), servers, g.mlp_login)
     return jsonify({'login': login, 'servers': servers})
 
@@ -122,9 +161,15 @@ async def admin_access_set(login):
 @bp.route('/api/admin/access/<login>', methods=['DELETE'])
 @admin_required
 async def admin_access_clear(login):
-    if not _valid_login(login):
+    mode = auth.auth_mode()
+    if not _valid_key(mode, login):
         return api.error('INVALID_ACCOUNT', 'Invalid login.', 400)
-    await access.clear_servers(auth.auth_mode(), login, g.mlp_login)
+    if mode == 'entra':
+        found = await _entra_key(login, resolve=False)
+        if found is None:
+            return Response('', status=204)
+        login = found[0]
+    await access.clear_servers(mode, login, g.mlp_login)
     return Response('', status=204)
 
 
@@ -168,6 +213,31 @@ async def admin_ldap_test():
         ok = False
         lines.append(f'Stopped waiting after {limit:g} s: the LDAP servers do not answer in time.')
     log.info('LDAP check of %r run by %r: %s', login, g.mlp_login, 'ok' if ok else 'failed')
+    return jsonify({'ok': bool(ok), 'lines': [ln for part in lines for ln in str(part).split('\n')]})
+
+
+# --- Microsoft Entra ID check (2.11) ----------------------------------------------------------------
+
+ENTRA_CHECK_LIMIT = 60
+"""Seconds to wait for the Entra ID check (discovery, keys, Graph sign-in, groups, one user)"""
+
+
+@bp.route('/api/admin/entra-test', methods=['POST'])
+@admin_required
+async def admin_entra_test():
+    body = await _json_body()
+    upn = body.get('upn') or ''
+    if not isinstance(upn, str) or (upn and not UPN_RE.match(upn.strip())):
+        return api.error('INVALID_ACCOUNT', 'Enter a user principal name such as jdoe@example.com.', 400)
+    lines = []
+    try:
+        ok = await asyncio.wait_for(asyncio.to_thread(entra.diagnose, upn.strip(), lines.append),
+                                    timeout=ENTRA_CHECK_LIMIT)
+    except asyncio.TimeoutError:
+        ok = False
+        lines.append(f'Stopped waiting after {ENTRA_CHECK_LIMIT} s: Microsoft does not answer in time.')
+    log.info('Microsoft Entra ID check%s run by %r: %s', f' of {upn!r}' if upn else '', g.mlp_login,
+             'ok' if ok else 'failed')
     return jsonify({'ok': bool(ok), 'lines': [ln for part in lines for ln in str(part).split('\n')]})
 
 

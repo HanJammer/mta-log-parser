@@ -72,14 +72,19 @@ def _session_lifetime() -> int:
     return max(settings.session_lifetime_hours, 1) * 3600
 
 
-async def _ldap_session_role(login: str) -> Optional[str]:
+_DIRECTORY = {'ldap': 'LDAP', 'entra': 'Microsoft Entra ID'}
+
+
+async def _directory_session_role(mode: str, key: str) -> Optional[str]:
     """
-    Role of an LDAP session: re-checked with the service account every ``ROLE_RECHECK_MINUTES`` and at once when the
-    group settings changed. LDAP unreachable: the known role stays, the next check a minute later.
+    Role of an LDAP or Entra ID session: re-checked (LDAP: with the service account; Entra: through Graph) every
+    ``ROLE_RECHECK_MINUTES`` and at once when the group settings changed. Directory unreachable: the known role stays,
+    the next check a minute later. Entra: a changed UPN becomes the session's login.
     """
+    name = _DIRECTORY[mode]
     role = session.get('role')
-    fp = auth.ldap_group_fingerprint()
-    if not auth.ldap_groups_configured():
+    fp = auth.group_fingerprint(mode)
+    if not auth.groups_configured(mode):
         if role != 'admin' or session.get('rfp') != fp:
             session.update(role='admin', rfp=fp)
         return 'admin'
@@ -87,66 +92,86 @@ async def _ldap_session_role(login: str) -> Optional[str]:
     period = max(settings.role_recheck_minutes, 1) * 60
     if role in access.ROLES and session.get('rfp') == fp and now - session.get('rchk', 0) < period:
         return role
+    who = session.get('login') or key
     try:
-        found, new = await auth.ldap_lookup_role(login)
+        found, new, display = await auth.directory_role(mode, key)
     except auth.AuthError as e:
         if role in access.ROLES and session.get('rfp') == fp:
             session['rchk'] = int(now - period + 60)
-            log.warning('LDAP role check of %r failed (%s) - keeping the role %s for now', login, e.error_code, role)
+            log.warning('%s role check of %r failed (%s) - keeping the role %s for now', name, who, e.error_code, role)
             return role
-        log.warning('LDAP role check of %r failed (%s) after a settings change - ending the session', login, e.error_code)
+        log.warning('%s role check of %r failed (%s) after a settings change - ending the session', name, who,
+                    e.error_code)
         return None
     if not found or new is None:
-        log.info('LDAP role check: %r has no access any more - session ended', login)
+        log.info('%s role check: %r has no access any more - session ended', name, who)
         return None
     if new != role:
-        log.info('LDAP role check: role of %r is now %s', login, new)
+        log.info('%s role check: role of %r is now %s', name, who, new)
     session.update(role=new, rchk=int(now), rfp=fp)
+    if display and display != session.get('login'):
+        log.info('%s: %r is now called %r', name, session.get('login'), display)
+        session['login'] = display
+        try:
+            await access.upsert(mode, key, {}, None, display)
+        except Exception:       # never fail a request over the display name
+            log.exception('Could not record the new name of %r', display)
     return new
 
 
 async def current_login() -> Optional[str]:
     """
     Login of the authenticated user, or None. The session is dropped when it expired, the auth
-    mode changed, (local accounts) the account was deleted or its password changed, or (LDAP) the
-    periodic group check found no role any more. Also sets the user's role (``g.mlp_role``) and the
-    servers the request may read (:func:`mlp.queries.set_host_scope`).
+    mode changed, (local accounts) the account was deleted or its password changed, or (LDAP, Entra ID) the
+    periodic group check found no role any more. Also sets the user's role (``g.mlp_role``), the identity key
+    (``g.mlp_key``: the login; the oid for Entra ID) and the servers the request may read
+    (:func:`mlp.queries.set_host_scope`).
     """
     if 'mlp_login' in g:
         return g.mlp_login
     login = session.get('login')
     mode = session.get('auth')
     iat = session.get('iat')
-    result, role, servers = None, None, access.DEFAULT
+    result, role, servers, key = None, None, access.DEFAULT, None
     if login and mode == auth.auth_mode() and isinstance(iat, (int, float)) and 0 <= time.time() - iat <= _session_lifetime():
         if mode == 'local':
             row = await auth.get_user(login)
             if row is not None and auth.password_version(row) == session.get('pwv'):
                 arow = await access.get_row('local', login)
-                result, role, servers = login, access.local_role(arow), access.row_servers(arow)
-        else:
-            role = await _ldap_session_role(login)
+                result, role, servers, key = login, access.local_role(arow), access.row_servers(arow), login
+        elif mode == 'ldap':
+            role = await _directory_session_role('ldap', login)
             if role is not None:
-                result = login
+                result, key = login, login
                 servers = access.row_servers(await access.get_row('ldap', login))
+        elif mode == 'entra' and isinstance(session.get('uid'), str) and session.get('uid'):
+            key = session['uid']
+            role = await _directory_session_role('entra', key)
+            if role is not None:
+                result = session.get('login') or key
+                servers = access.row_servers(await access.get_row('entra', key))
     if result is None and session:
         session.clear()
     g.mlp_login = result
+    g.mlp_key = key if result is not None else None
     g.mlp_role = role if result is not None else None
     set_host_scope(access.scope_for(g.mlp_role, servers) if result is not None else NO_SERVERS)
     return result
 
 
-def _start_session(login: str, row: dict = None, role: str = None):
+def _start_session(login: str, row: dict = None, role: str = None, uid: str = None):
+    """A new session (everything of the old one is dropped; the signed cookie changes completely)."""
     session.clear()
     session.permanent = True
     session['login'] = login
-    session['auth'] = auth.auth_mode()
+    session['auth'] = mode = auth.auth_mode()
     session['iat'] = int(time.time())
     if row is not None:
         session['pwv'] = auth.password_version(row)
-    if session['auth'] == 'ldap':
-        session.update(role=role, rchk=int(time.time()), rfp=auth.ldap_group_fingerprint())
+    if auth.directory_mode(mode):
+        session.update(role=role, rchk=int(time.time()), rfp=auth.group_fingerprint(mode))
+    if mode == 'entra':
+        session['uid'] = uid
     g.pop('mlp_login', None)
 
 
@@ -175,7 +200,8 @@ def local_auth_only(f):
     @wraps(f)
     async def wrapper(*args, **kwargs):
         if auth.auth_mode() != 'local':
-            return api.error('LOCAL_AUTH_ONLY', 'Accounts are managed in LDAP.', 400)
+            return api.error('LOCAL_AUTH_ONLY', 'Accounts are managed in the directory (LDAP or Microsoft Entra ID).',
+                             400)
         return await f(*args, **kwargs)
     return wrapper
 
@@ -234,6 +260,8 @@ async def api_session():
 
 @bp.route('/api/login', methods=['POST'])
 async def api_login():
+    if auth.auth_mode() == 'entra':
+        return api.error('PASSWORD_LOGIN_DISABLED', 'Sign in with Microsoft.', 400)
     body = await _json_body()
     login, password = _str_field(body, 'login'), _str_field(body, 'password')
     if len(login) > 256 or len(password) > auth.PASSWORD_MAX_LEN:
@@ -254,6 +282,8 @@ async def api_login():
             ok = row is not None
             if ok:
                 role = access.local_role(await access.get_row('local', row['id']))
+        elif mode != 'ldap':        # never reached (entra is refused above): fail closed for an unknown mode
+            return api.error('PASSWORD_LOGIN_DISABLED', 'Password login is not available.', 400)
         else:
             # the account name from the directory: the same person may type sAMAccountName or userPrincipalName
             res = await auth.authenticate_ldap_user(login, password)
@@ -696,6 +726,6 @@ async def spa(client_route: str = ''):
     return resp
 
 
-# administration endpoints (2.8) and API token management (2.10) live in their own modules and register on this
-# blueprint
-from mlp import admin_views, token_views  # noqa: E402,F401
+# administration endpoints (2.8), API token management (2.10) and the Microsoft Entra ID sign-in (2.11) live in their own
+# modules and register on this blueprint
+from mlp import admin_views, entra_views, token_views  # noqa: E402,F401

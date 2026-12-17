@@ -126,6 +126,10 @@ case "$1" in
         shift
         python3 manage.py exotest "$@"
         ;;
+    entratest)
+        shift
+        python3 manage.py entratest "$@"
+        ;;
     settings)
         shift
         python3 manage.py settings "$@"
@@ -142,6 +146,7 @@ case "$1" in
         msg yellow "\t parse - Parse and import the mail log once (also: cron)"
         msg yellow "\t ldaptest <login> - Check the LDAP login of one user step by step"
         msg yellow "\t exotest [tenant] - Check the Exchange Online tenants (sign-in, last hour of message trace)"
+        msg yellow "\t entratest [upn] - Check the Microsoft Entra ID sign-in (endpoints, Graph permissions, groups, one user's role)"
         msg yellow "\t settings list | settings set KEY=value... | settings reset KEY... | settings reset --all - Values set in the administration panel"
         msg
         ;;

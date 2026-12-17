@@ -599,6 +599,7 @@
       "sessions": "Sessions and login",
       "ldap": "LDAP",
       "ldap_groups": "LDAP groups and roles",
+      "entra": "Microsoft Entra ID",
       "import": "Import",
       "messages": "Messages",
       "parser": "Parser patterns",
@@ -610,8 +611,9 @@
     },
     "groupIntro": {
       "access": "Administrators always see every server. The lists of single users are on the Users & access tab.",
-      "ldap": "Used when LDAP_CONNECT is set; without it people log in with local accounts.",
+      "ldap": "Used when AUTH_MODE is ldap, or auto with LDAP_CONNECT set; otherwise people log in with local accounts or Microsoft Entra ID.",
       "ldap_groups": "Without groups every LDAP user is an administrator, as in earlier versions. With groups the role is checked at login and again every ROLE_RECHECK_MINUTES.",
+      "entra": "Sign-in with Microsoft (OpenID Connect) for one tenant. Roles come from the two groups, read through Microsoft Graph (application permissions User.Read.All and GroupMember.Read.All with admin consent) and checked again every ROLE_RECHECK_MINUTES. Switch it on with AUTH_MODE=entra in \"Sessions and login\" once the check below passes.",
       "import": "The importer reads these at the start of its next run.",
       "parser": "Your own regular expression replaces the built-in one for that field; leave it empty to keep the built-in pattern.",
       "bootstrap": "Needed before the database can be read, so they are set in the environment (.env) and take a restart. Shown here read-only.",

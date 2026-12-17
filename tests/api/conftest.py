@@ -65,6 +65,7 @@ async def db():
     await d.table('exo_tenants').delete().run(conn)
     await d.table('exo_tenant_status').delete().run(conn)
     await d.table('api_tokens').delete().run(conn)
+    await d.table('entra_flows').delete().run(conn)
     await d.table('sent_mail').delete().run(conn)
     await d.table('sent_mail').insert(FIXTURE_DOCS).run(conn)
     yield d, conn

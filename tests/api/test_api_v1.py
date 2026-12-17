@@ -212,7 +212,7 @@ async def test_ldap_owner_role_cache(app, db, monkeypatch):
     assert state['calls'] == 1                          # cached for ROLE_RECHECK_MINUTES
     # LDAP down: the known role stays
     state['fail'] = True
-    tokens._ldap_roles['jdoe'] = (tokens._ldap_roles['jdoe'][0], -10 ** 9, tokens._ldap_roles['jdoe'][2])
+    tokens._ldap_roles['ldap:jdoe'] = (tokens._ldap_roles['ldap:jdoe'][0], -10 ** 9, tokens._ldap_roles['ldap:jdoe'][2])
     assert (await c.get('/api/v1/me', headers=bearer(value))).status_code == 200
     # no role any more
     state.update(fail=False, role=None)
