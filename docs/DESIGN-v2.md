@@ -588,7 +588,7 @@ Emails table requirements:
 - Export to Excel (`.xlsx`, SheetJS): current page or all matching rows (up to `MAX_LIMIT`), visible
   columns only, in visible order; multi-recipient rows list recipients and relays joined with `, `.
   Optional second sheet "Recipients" with one row per recipient delivery.
-- Locales: English, Russian (upstream), Polish.
+- Locales: English (bundled, the fallback), Russian (upstream), Polish, German, French, Ukrainian (2.9); every language but English is its own chunk, loaded before the first render (`i18nReady`) or on switching. `tests/test_settings_i18n.py` checks that every locale has the keys, placeholders and tags of `en.json`.
 
 ## Security baseline (must hold after 2.0)
 

@@ -1,8 +1,9 @@
 """
-Every setting the administration panel shows has a Polish and a Russian description (``admin.desc.<KEY>``), and the
-group names and "applies" labels exist in every locale. English uses the description from the API (the registry).
+Every locale of the web UI is complete: every setting the administration panel shows has a description in every
+language but English (``admin.desc.<KEY>``; English uses the description from the API, the registry), the group names
+and "applies" labels exist everywhere, and every locale has the keys, placeholders and tags of ``en.json``.
 
-A setting added to :mod:`mlp.settings_registry` without translations fails here.
+A setting or an English text added without translations fails here.
 """
 import json
 import os
@@ -13,13 +14,72 @@ import pytest
 from mlp.settings_registry import APPLIES, GROUPS, REGISTRY
 
 LOCALES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'web', 'src', 'locales')
-TRANSLATED = ('pl', 'ru')
+TRANSLATED = tuple(sorted(f[:-5] for f in os.listdir(LOCALES) if f.endswith('.json') and f != 'en.json'))
 ENV_TOKEN = re.compile(r'\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b')
 
 
-def _admin(lang: str) -> dict:
+def _load(lang: str) -> dict:
     with open(os.path.join(LOCALES, f'{lang}.json'), encoding='utf-8') as fh:
-        return json.load(fh)['admin']
+        return json.load(fh)
+
+
+def _admin(lang: str) -> dict:
+    return _load(lang)['admin']
+
+
+PLURAL = re.compile(r'_(zero|one|two|few|many|other)$')
+PLACEHOLDER = re.compile(r'\{\{\s*(\w+)[^}]*\}\}|</?(\w+)>')
+
+
+def _flat(tree: dict, prefix: str = '') -> dict:
+    out = {}
+    for k, v in tree.items():
+        key = f'{prefix}{k}'
+        if isinstance(v, dict):
+            out.update(_flat(v, key + '.'))
+        else:
+            out[key] = v
+    return out
+
+
+def _texts(lang: str) -> dict:
+    """Flat key -> list of texts, plural forms folded into their base key, ``admin.desc`` left out."""
+    out: dict = {}
+    for k, v in _flat(_load(lang)).items():
+        if k.startswith('admin.desc.'):
+            continue
+        out.setdefault(PLURAL.sub('', k), []).append(v)
+    return out
+
+
+def test_there_are_translations():
+    assert {'pl', 'ru'} <= set(TRANSLATED)
+
+
+@pytest.mark.parametrize('lang', TRANSLATED)
+def test_locale_has_the_keys_of_english(lang):
+    en, other = _texts('en'), _texts(lang)
+    missing = sorted(set(en) - set(other))
+    extra = sorted(set(other) - set(en))
+    assert not missing, f'{lang}.json lacks {missing[:20]} ({len(missing)})'
+    assert not extra, f'{lang}.json has keys en.json has not: {extra[:20]}'
+
+
+@pytest.mark.parametrize('lang', TRANSLATED)
+def test_locale_keeps_placeholders_and_tags(lang):
+    en, other = _texts('en'), _texts(lang)
+    for key, texts in other.items():
+        want = {m for t in en.get(key, []) for m in PLACEHOLDER.findall(str(t))}
+        for text in texts:
+            got = set(PLACEHOLDER.findall(str(text)))
+            # a plural form may leave the count out ("one message"), nothing else may be lost or invented
+            assert got <= want and want - got <= {('count', '')}, f'{lang}: {key}: {sorted(got)} != {sorted(want)}'
+
+
+@pytest.mark.parametrize('lang', ('en',) + TRANSLATED)
+def test_no_long_dashes(lang):
+    bad = sorted(k for k, v in _flat(_load(lang)).items() if '\u2014' in str(v))
+    assert not bad, f'{lang}.json uses a long dash in {bad}'
 
 
 @pytest.mark.parametrize('lang', TRANSLATED)

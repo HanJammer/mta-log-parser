@@ -221,7 +221,7 @@
   "logSearch": {
     "label": "Search raw log lines",
     "placeholder": "Search log lines…",
-    "hint": "Searches every raw log line — slow on large databases. Narrow the time range first.",
+    "hint": "Searches every raw log line – slow on large databases. Narrow the time range first.",
     "slowToast": "Full-text log search is slow and resource-intensive. Narrow the time range if it takes long.",
     "windowForced": "Log line search needs a start date, so the time range was set to the last 24 hours."
   },
@@ -418,10 +418,10 @@
       "click": "Click a value in the table to filter by it. <kbd>Alt</kbd>+click excludes it instead.",
       "combine": "Different filters are combined with AND. Several statuses or servers are combined with OR.",
       "range": "Pick a quick time range (1h, 24h, 7d, 30d) or set a custom one. “All” searches every stored message and can be slow.",
-      "logs": "The log lines search looks through every raw line. It is slow — narrow the time range first.",
+      "logs": "The log lines search looks through every raw line. It is slow – narrow the time range first.",
       "drawer": "Click a row to see the full message: envelope, recipients and the related log lines. Move between messages with <kbd>↑</kbd> <kbd>↓</kbd> (or <kbd>k</kbd> <kbd>j</kbd>), close with <kbd>Esc</kbd>.",
       "share": "The address bar always mirrors the filters. <b>Share</b> copies a link with an absolute time range, so others see the same messages.",
-      "export": "<b>Export</b> writes the visible columns, in their order, to an Excel file — the current page or all matching messages.",
+      "export": "<b>Export</b> writes the visible columns, in their order, to an Excel file – the current page or all matching messages.",
       "top": "In Statistics, hide addresses from the top lists with the eye icon; the choice is kept in this browser."
     }
   },

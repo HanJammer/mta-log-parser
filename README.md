@@ -87,7 +87,7 @@ from (the release a version appeared in is in brackets; details in [CHANGES.md](
 - Message drawer with all metadata, every recipient's delivery and the raw log lines.
 - Statistics: per server, top senders / recipients / relays, timeline.
 - Excel export of the visible columns (current page or all matching rows) with an optional sheet of all deliveries.
-- Dark and light themes, English / Polish / Russian, times in local time or UTC.
+- Dark and light themes, English / German / French / Polish / Russian / Ukrainian (only the chosen language is downloaded), times in local time or UTC.
 
 **Importing** (2.5)
 

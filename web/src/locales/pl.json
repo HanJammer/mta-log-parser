@@ -161,7 +161,7 @@
     "from": "Od",
     "to": "Do",
     "toHint": "Puste pole oznacza „do teraz”",
-    "noStartWarning": "Bez daty początkowej przeszukiwane są wszystkie zapisane wiadomości — może to trwać długo."
+    "noStartWarning": "Bez daty początkowej przeszukiwane są wszystkie zapisane wiadomości – może to trwać długo."
   },
   "recipients": {
     "title": "Odbiorcy",
@@ -227,7 +227,7 @@
   "logSearch": {
     "label": "Szukaj w liniach logu",
     "placeholder": "Szukaj w liniach logu…",
-    "hint": "Przeszukuje każdą linię logu — przy dużej bazie działa wolno. Najpierw zawęź zakres czasu.",
+    "hint": "Przeszukuje każdą linię logu – przy dużej bazie działa wolno. Najpierw zawęź zakres czasu.",
     "slowToast": "Pełnotekstowe przeszukiwanie logów jest wolne i obciąża serwer. Jeśli trwa długo, zawęź zakres czasu.",
     "windowForced": "Wyszukiwanie w liniach logu wymaga daty początkowej, więc ustawiono zakres „ostatnie 24 godziny”."
   },
@@ -430,10 +430,10 @@
       "click": "Kliknij wartość w tabeli, aby filtrować po niej. <kbd>Alt</kbd>+klik ją wyklucza.",
       "combine": "Różne filtry łączą się przez I. Kilka statusów lub serwerów łączy się przez LUB.",
       "range": "Wybierz szybki zakres (1 h, 24 h, 7 dni, 30 dni) albo ustaw własny. „Całość” przeszukuje wszystkie zapisane wiadomości i może działać wolno.",
-      "logs": "Wyszukiwanie w liniach logu przegląda każdą surową linię. Jest wolne — najpierw zawęź zakres czasu.",
+      "logs": "Wyszukiwanie w liniach logu przegląda każdą surową linię. Jest wolne – najpierw zawęź zakres czasu.",
       "drawer": "Kliknij wiersz, aby zobaczyć całą wiadomość: kopertę, odbiorców i powiązane linie logu. Między wiadomościami przechodzisz <kbd>↑</kbd> <kbd>↓</kbd> (albo <kbd>k</kbd> <kbd>j</kbd>), zamykasz <kbd>Esc</kbd>.",
       "share": "Pasek adresu zawsze odzwierciedla filtry. <b>Udostępnij</b> kopiuje link z bezwzględnym zakresem czasu, więc inni zobaczą te same wiadomości.",
-      "export": "<b>Eksport</b> zapisuje widoczne kolumny, w ich kolejności, do pliku Excel — bieżącą stronę albo wszystkie pasujące wiadomości.",
+      "export": "<b>Eksport</b> zapisuje widoczne kolumny, w ich kolejności, do pliku Excel – bieżącą stronę albo wszystkie pasujące wiadomości.",
       "top": "W statystykach możesz ukryć adresy z list najczęstszych ikoną oka; wybór zostaje w tej przeglądarce."
     }
   },
