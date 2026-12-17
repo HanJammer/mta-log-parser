@@ -71,7 +71,8 @@ from (the release a version appeared in is in brackets; details in [CHANGES.md](
 - **Exchange Online tenants** (2.7): the message trace of any number of Microsoft 365 tenants, read from Microsoft
   Graph, each tenant shown under its own name as the server: sender, recipients with their delivery status, subject,
   Message-ID, size, client address, and for failed recipients the events that explain why. Sign-in with a client secret
-  or a certificate, chosen per tenant; `IMPORT_EXCHANGE_ONLINE=false` turns it off at once. See
+  or a certificate, chosen per tenant, managed in the administration panel (2.9; the tenants file of 2.7 still works);
+  `IMPORT_EXCHANGE_ONLINE=false` turns it off at once. See
   [Exchange Online tenants](#exchange-online-tenants).
 - **Related messages** (2.7; the message flow since 2.8): the message details list the same mail as seen elsewhere -
   other mail servers, proxies, tenants - found by its Message-ID.
@@ -178,7 +179,7 @@ Hover or focus a source or connection for its counts by status and its paths; cl
 graph uses the time range and filters of the message list and refreshes with its auto-refresh setting; zoom with
 Ctrl + wheel or the buttons, drag to pan. The same numbers are listed in a table below it. Filters select log entries,
 so a server or status filter also cuts the paths that leave the selection. One graph reads at most 31 days and
-50 000 entries (the newest are kept); the page says when it shows less. API: `GET /api/flows` (see
+50 000 entries (the newest are kept; settings `FLOWS_MAX_DAYS` and `FLOWS_MAX_DOCS`); the page says when it shows less. API: `GET /api/flows` (see
 [docs/DESIGN-v2.md](docs/DESIGN-v2.md)).
 
 ## Dockerized usage (recommended)
@@ -288,18 +289,37 @@ recipient's status message.
    `openssl req -x509 -newkey rsa:2048 -nodes -days 730 -subj "/CN=mlp-message-trace" -keyout key.pem -out cert.pem`
    (upload `cert.pem`, give MLP both: `cat cert.pem key.pem > company-b.pem`).
 
-**Configuration**: copy `exchange-online/tenants.example.toml` to `exchange-online/tenants.toml` next to
-`docker-compose.yaml` (the directory is mounted read-only at `/app/exchange-online`) and add one `[[tenant]]` per
-tenant: `name` (shown as the server), `tenant_id`, `client_id`, and `client_secret` / `client_secret_file`, or
-`certificate_file` (with `private_key_file` or `certificate_password` / `certificate_password_file` when needed).
-The app runs as uid 1000: `chown -R 1000 exchange-online && chmod -R go-rwx exchange-online` keeps the secrets readable
-for it only. `enabled = false` skips one tenant.
+**Configuration** (2.9): **Administration > Exchange Online** -> **Add tenant**: `name` (shown as the server),
+directory (tenant) ID, application (client) ID, and either the client secret or the certificate file (PEM with its
+private key, or `.pfx` / `.p12` with its password; at most 32 KiB, uploaded from the browser). Secrets and certificates
+are stored in the database encrypted with a key derived from `SECRET_KEY` (a new `SECRET_KEY` means entering them
+again), stored nowhere unencrypted and never shown again: the panel shows only that a secret is set, and for a
+certificate its subject, expiry (with a warning from 30 days before) and its `x5t#S256` thumbprint. Per tenant: enabled, headers
+(below) and details (`failed`, `all`, `none`). The list shows the last import of each tenant (records, saved entries,
+the error if it failed). Changes apply at the next import run; a disabled or deleted tenant is not read any more and
+its imported entries stay. A tenant whose entries are already imported cannot be renamed (add a new one instead), so
+its import state and entries never split between two names. Every change is logged with the administrator's login
+and the names of the changed fields (never secret values).
 
-Check it with `docker compose exec mlp /app/run.sh exotest` (or `exotest <name>`): it signs in to each tenant and
-prints a few records of the last hour (with the reason and a hint if something is missing).
+**Test** next to a tenant signs in with the saved settings and shows the steps: certificate, sign-in, the number of
+trace records of the last hour and, with headers on, the headers of one message - or the error with a hint. The same
+from a shell: `docker compose exec mlp /app/run.sh exotest` (or `exotest <name>`; all tenants of the panel and the
+file, with a few records of the last hour).
 
-- **Turn it off**: `IMPORT_EXCHANGE_ONLINE=false` in `.env` and `docker compose up -d` - nothing is read any more, the
-  tenants file stays. Entries already imported stay too (housekeeping removes them with age).
+**Tenants file (legacy, 2.7 - 2.8)**: tenants can still be defined in `exchange-online/tenants.toml` (copy
+`exchange-online/tenants.example.toml`; the directory next to `docker-compose.yaml` is mounted read-only at
+`/app/exchange-online`, path in `EXCHANGE_ONLINE_CONFIG`): one `[[tenant]]` per tenant with `name`, `tenant_id`,
+`client_id`, and `client_secret` / `client_secret_file`, or `certificate_file` (with `private_key_file` or
+`certificate_password` / `certificate_password_file` when needed); `enabled = false` skips one tenant. The app runs as
+uid 1000: `chown -R 1000 exchange-online && chmod -R go-rwx exchange-online` keeps the secrets readable for it only.
+The panel lists these tenants read-only under **From the tenants file**, with **Import** to copy one (or all) into the
+panel together with its secret or certificate read from the files; the imported tenant keeps its name, so its import
+state and entries carry on. **A name defined in both places is taken from the panel** (names compared ignoring case)
+and the file entry is marked *Replaced by the panel*; after importing, remove the tenant from the file (or the whole
+file) when convenient.
+
+- **Turn it off**: `IMPORT_EXCHANGE_ONLINE=false` (in the settings panel or `.env`) - nothing is read any more, the
+  tenants stay configured. Entries already imported stay too (housekeeping removes them with age).
 - The first read of a tenant goes back `EXCHANGE_ONLINE_INITIAL_DAYS` (default 1, at most 90 - the trace keeps 90
   days). Then each read starts `EXCHANGE_ONLINE_OVERLAP_MINUTES` (default 60) before the end of the previous one,
   because records arrive late and statuses change. Messages that are not final yet (Pending, GettingStatus, details
@@ -347,9 +367,9 @@ Setup in the tenant (on top of the message trace permission), one of:
    `Test-ServicePrincipalAuthorization` shows the result at once. Messages in mailboxes the app may not read stay
    without headers (MLP gives up on a mailbox that refuses access).
 
-Then set `headers = true` in the tenant's `[[tenant]]` table, then `run.sh exotest <name>`: it asks for the headers of
-one delivered message of the last hour and prints a summary (number of headers and hops,
-SPF/DKIM/DMARC/compauth/SCL/BCL) or the error with a hint.
+Then turn on **Read message headers** for the tenant in the panel (`headers = true` in a tenants file entry), then
+press **Test** (or `run.sh exotest <name>`): it asks for the headers of one delivered message of the last hour and
+prints a summary (number of headers and hops, SPF/DKIM/DMARC/compauth/SCL/BCL) or the error with a hint.
 
 How it works: once a message has a final status, MLP asks the mailbox of a recipient it was delivered to inside the
 tenant (incoming and internal mail) or the sender's mailbox (outgoing mail, found in Sent Items - such a copy usually
@@ -382,7 +402,8 @@ value comes from: *default*, *from .env* or *set here*. Search by name or by a w
   panel, a change needs a restart): `SECRET_KEY`, `RETHINK_HOST`, `RETHINK_PORT`, `RETHINK_DB`, `RETHINK_USER`,
   `RETHINK_PASSWORD`, `INSTANCE_PATH`, `PATH_PREFIX`, `MAIL_LOG_PATH`, `LOCK_FILE`, `PARSE_STATE_FILE`,
   `EXCHANGE_ONLINE_CONFIG`, `EXCHANGE_ONLINE_STATE`, `DEBUG`, `HOST`, `PORT`, `PARSE_INTERVAL`, `COMMAND`,
-  `MAIL_LOG_GID`, `RETHINK_EXP_GUI_PORT`. The Exchange Online tenants stay in `exchange-online/tenants.toml`.
+  `MAIL_LOG_GID`, `RETHINK_EXP_GUI_PORT`. The Exchange Online tenants have their own tab (2.9, see
+  [Exchange Online tenants](#exchange-online-tenants)); the tenants file is the legacy way.
 - **Secrets** (the LDAP service password) are write-only: the panel shows whether one is set, never its value. They
   are stored encrypted with a key derived from `SECRET_KEY` (a new `SECRET_KEY` means typing them again). Changing
   `LDAP_CONNECT` or `LDAP_BIND_DN` needs the password again in the same save, so it is never sent to a new server.

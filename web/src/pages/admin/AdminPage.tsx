@@ -1,13 +1,17 @@
-import { useEffect, useLayoutEffect } from 'react';
+import { Suspense, lazy, useEffect, useLayoutEffect } from 'react';
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useSession } from '../../api/hooks';
 import { SettingsTab } from './SettingsTab';
 import { AccessTab } from './AccessTab';
 import { draftCount, draftStore, useDraft } from './draft';
+import { Spinner } from '../../ui/primitives';
 import '../../styles/admin.css';
 
-/** Administration (admins only, loaded on demand): settings panel and users & server access. */
+// rarely opened: its own chunk
+const TenantsTab = lazy(() => import('./TenantsTab'));
+
+/** Administration (admins only, loaded on demand): settings panel, users & server access, Exchange Online tenants. */
 export default function AdminPage() {
   const { t } = useTranslation();
   const login = useSession().data?.login ?? null;
@@ -39,10 +43,27 @@ export default function AdminPage() {
         <NavLink to="/admin/access" className="admin-tab">
           {t('admin.tab.access')}
         </NavLink>
+        <NavLink to="/admin/exchange-online" className="admin-tab">
+          {t('tenants.tab')}
+        </NavLink>
       </nav>
       <Routes>
         <Route index element={<SettingsTab />} />
         <Route path="access" element={<AccessTab />} />
+        <Route
+          path="exchange-online"
+          element={
+            <Suspense
+              fallback={
+                <div className="panel-loading">
+                  <Spinner size={18} label={t('common.loading')} />
+                </div>
+              }
+            >
+              <TenantsTab />
+            </Suspense>
+          }
+        />
         <Route path="*" element={<Navigate to="/admin" replace />} />
       </Routes>
     </div>

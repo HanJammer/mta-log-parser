@@ -1,9 +1,10 @@
 /**
- * Mock of the 2.8 administration API (settings panel, roles, per-server access) for `VITE_MOCK=1`.
+ * Mock of the 2.8 administration API (settings panel, roles, per-server access; the Exchange Online tenants of 2.9 are in `./tenants.ts`) for `VITE_MOCK=1`.
  * Synthetic values only. Log in as `admin` (administrator) or `postmaster` / `operator` (operators;
  * `postmaster` sees only mx01). State lives in memory and resets on reload.
  */
 import type { AccessData, AccessUser, Role, SettingItem, SettingValue } from '../admin';
+import { handleTenants } from './tenants';
 
 type Json = (status: number, body: unknown) => Response;
 
@@ -276,10 +277,12 @@ export function handleAdmin(
   path: string,
   body: Record<string, unknown>,
   ctx: { login: string; ldap: boolean; users: string[]; hosts: string[] },
-): Response | null {
+): Response | Promise<Response> | null {
   if (!path.startsWith('/admin/')) return null;
   const err = (status: number, code: string, message: string, extra: object = {}) => json(status, { error: true, error_code: code, message, ...extra });
   if (mockRole(ctx.login, ctx.ldap) !== 'admin') return err(403, 'FORBIDDEN', 'Administrators only.');
+  const tenants = handleTenants(json, method, path, body, ctx.login);
+  if (tenants) return tenants;
 
   if (path === '/admin/settings') {
     if (method === 'GET') return json(200, describe());

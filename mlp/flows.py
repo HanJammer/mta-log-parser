@@ -3,8 +3,8 @@
 the mail between them as edges, for the *Flows* view (DESIGN-v2.md, "Flows").
 
 The documents chosen by the filters are read through :func:`mlp.queries.apply_filters` as small arrays; threads (the
-documents of one ``message_key``) are put together in Python. The time window is capped (``MAX_DAYS``, ``MAX_DOCS``,
-read newest first) and answers are cached for a few seconds per login and query.
+documents of one ``message_key``) are put together in Python. The time window is capped (settings ``FLOWS_MAX_DAYS``,
+``FLOWS_MAX_DOCS``, read newest first) and answers are cached for a few seconds per login, query and caps.
 """
 import asyncio
 import time
@@ -15,17 +15,14 @@ from typing import Dict, List, Optional, Tuple
 
 from rethinkdb import r
 
+from mlp import settings
 from mlp.core import run
 from mlp.exchange_online import SERVICE as EXO_SERVICE
 from mlp.oauthproxy import SERVICE as PROXY_SERVICE, _ACCOUNT_ERRORS
 from mlp.queries import DATE_FIELDS, Filters, _arr, _s, apply_filters, escape_re2, parse_datetime, split_key
 
-MAX_DAYS = 31
-"""Longest time window read, counted back from its end"""
-MAX_DOCS = 50_000
-"""Documents read at most (newest first)"""
 BISECT_STEPS = 12
-"""Counts at most to find where the newest ``MAX_DOCS`` documents start"""
+"""Counts at most to find where the newest ``FLOWS_MAX_DOCS`` documents start"""
 MAX_HOPS = 20
 """Sources per thread at most (a reused Message-ID can gather many documents)"""
 CACHE_SECONDS = 15
@@ -44,6 +41,11 @@ PROXY_LINE_RE = '^(?:Accepting new connection |--> |<-- |\\[ |(?:SMTP|IMAP|POP) 
 # one row: [message_id, host, service, epoch, status code, has SASL user, delivered locally,
 #           first line looks like a proxy line, id]
 _MID, _HOST, _SVC, _TS, _CODE, _SASL, _LOCAL, _PROXY, _ID = range(9)
+
+
+def caps() -> Tuple[int, int]:
+    """``(days, documents)``: the live values of ``FLOWS_MAX_DAYS`` and ``FLOWS_MAX_DOCS`` (panel settings)."""
+    return max(1, int(settings.flows_max_days)), max(1, int(settings.flows_max_docs))
 
 
 def _local_delivery(relay):
@@ -95,13 +97,15 @@ async def read_rows(table, conn, flt: Filters, indexes, now: datetime):
     """
     ``(rows, from, to, capped)``: the rows of :func:`_row` of the filtered documents of the window, newest first.
 
-    The window ends at the filter's upper bound (default: now) and starts at its lower bound, at most ``MAX_DAYS``
-    earlier. The filters are applied through ``apply_filters`` to that range of the ``timestamp`` index. When more than
-    ``MAX_DOCS`` documents match, the start is moved forward (bisection with counts) to keep the newest of them.
+    The window ends at the filter's upper bound (default: now) and starts at its lower bound, at most
+    ``FLOWS_MAX_DAYS`` earlier. The filters are applied through ``apply_filters`` to that range of the ``timestamp``
+    index. When more than ``FLOWS_MAX_DOCS`` documents match, the start is moved forward (bisection with counts) to keep
+    the newest of them.
     """
+    max_days, max_docs = caps()
     lo, hi = flt.ranges.get('timestamp', [None, None])
     hi = hi or now
-    floor = hi - timedelta(days=MAX_DAYS)
+    floor = hi - timedelta(days=max_days)
     capped = False
     if lo is None or lo < floor:
         # is anything (that the filters let through) older than the floor?
@@ -118,22 +122,22 @@ async def read_rows(table, conn, flt: Filters, indexes, now: datetime):
         return q
 
     first = lo
-    if await run(filtered(lo, hi).count(), conn) > MAX_DOCS:
-        # too many: find the start of the newest MAX_DOCS documents by bisection (counts are cheap, an ordered read of
+    if await run(filtered(lo, hi).count(), conn) > max_docs:
+        # too many: find the start of the newest max_docs documents by bisection (counts are cheap, an ordered read of
         # the index is not)
         capped = True
         a, b = lo, hi
         for _ in range(BISECT_STEPS):
             mid = a + (b - a) / 2
             n = await run(filtered(mid, hi).count(), conn)
-            if n > MAX_DOCS:
+            if n > max_docs:
                 a = mid
             else:
                 b = mid
-                if n >= MAX_DOCS * 0.95:
+                if n >= max_docs * 0.95:
                     break
         first = b
-    rows = await run(filtered(first, hi).limit(MAX_DOCS).map(_row), conn)
+    rows = await run(filtered(first, hi).limit(max_docs).map(_row), conn)
     return rows, first, hi, capped
 
 
@@ -238,7 +242,8 @@ _cache: 'OrderedDict[tuple, Tuple[float, dict]]' = OrderedDict()
 
 
 def cache_key(login: Optional[str], args) -> tuple:
-    """Per login and query; time bounds rounded to ``CACHE_SECONDS`` (the UI resolves "last 24 h" to "now")."""
+    """Per login, query and caps (a changed setting applies at once); time bounds rounded to ``CACHE_SECONDS`` (the UI
+    resolves "last 24 h" to "now")."""
     items = []
     for k, v in args.items(multi=True):
         fname, op = split_key(k)
@@ -248,7 +253,7 @@ def cache_key(login: Optional[str], args) -> tuple:
             except ValueError:
                 pass
         items.append((k, str(v)))
-    return login or '', tuple(sorted(items))
+    return login or '', tuple(sorted(items)), caps()
 
 
 def clear_cache():

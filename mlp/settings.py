@@ -66,7 +66,8 @@ parse_state_file = path.abspath(env('PARSE_STATE_FILE', '') or path.join(instanc
 """JSON file with the read positions and the unfinished messages (``PARSE_REMEMBER_POSITION``)"""
 
 exchange_online_config = env('EXCHANGE_ONLINE_CONFIG', '/app/exchange-online/tenants.toml')
-"""TOML file with the tenants (``[[tenant]]`` tables); no file = no Exchange Online import"""
+"""Legacy TOML file with tenants (``[[tenant]]`` tables, optional): the tenants are managed in the administration panel
+(mlp.exo_tenants); a name in both places is taken from the panel"""
 exchange_online_state = env('EXCHANGE_ONLINE_STATE', '')
 """State file of the Exchange Online import (default ``<INSTANCE_PATH>/exchange_online_state.json``)"""
 
@@ -85,6 +86,10 @@ exclude_from_top_recipients = _v('EXCLUDE_FROM_TOP_RECIPIENTS')
 query_timeout = _v('QUERY_TIMEOUT')
 """Client-side timeout (seconds) of one API query; 0 disables it."""
 rethink_arr_limit = _v('RETHINK_ARR_LIMIT')
+flows_max_days = _v('FLOWS_MAX_DAYS')
+"""Flows view: the longest time window read (days)"""
+flows_max_docs = _v('FLOWS_MAX_DOCS')
+"""Flows view: documents read at most (newest first)"""
 
 # --- access (2.8) ---------------------------------------------------------------------------------------------------
 admin_only_servers = _v('ADMIN_ONLY_SERVERS')
