@@ -6,6 +6,16 @@ up to 1.8.5, the version the fork started from. The fork's 2.x line (React UI, J
 independent of upstream's own 2.x releases: both lines grew separately from 1.8.5, their data models differ, and
 the version numbers are not comparable.
 
+## 2.11.0 – 2026-12-17
+
+### New
+- **Sign in with Microsoft Entra ID** (OpenID Connect, authorization code flow with PKCE) for the users of one tenant: a "Sign in with Microsoft" button on the login page. Roles from an admin group and an operator group (object ID or display name, nested groups count), read through Microsoft Graph with application permissions (`User.Read.All`, `GroupMember.Read.All`) and checked again every `ROLE_RECHECK_MINUTES` for sessions and API / MCP tokens, like LDAP. Disabled or deleted users lose access at the next check. Settings group *Microsoft Entra ID* (`ENTRA_*`) with a check in the panel and `run.sh entratest [upn]`. Built from Microsoft's documentation; not yet tried against a real tenant. See README, *Microsoft Entra ID sign-in*.
+- `AUTH_MODE` (auto, local, ldap, entra) chooses the login method; `auto` keeps the behaviour of earlier versions (LDAP when `LDAP_CONNECT` is set). Locked out: `run.sh settings set AUTH_MODE=auto`.
+
+### Changed
+- Entra ID users are identified by their object ID: server lists and API tokens follow the person, the user principal name is only shown. Administration > Users & access adds an Entra ID user by user principal name (looked up in Entra ID) before the first sign-in.
+- With Entra ID, as with LDAP, there is no Accounts page and no password change; the password login answers `PASSWORD_LOGIN_DISABLED` while Entra ID is active, also when `LDAP_CONNECT` is still set.
+
 ## 2.10.1 – 2026-12-17
 
 ### New
