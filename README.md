@@ -43,6 +43,8 @@ React.
 - **Incremental import** (postfix, opt-in) - only new lines are read; rotation, copytruncate and `.gz` files are
   recognised by content.
 - **Reverse DNS** (opt-in) - PTR names for clients logged as `unknown`.
+- **[REST API and MCP server](#rest-api-and-mcp-server-ai-agents)** (opt-in) - read-only `/api/v1` with personal tokens and OpenAPI docs, and `/mcp` for
+  AI agents such as Claude Code: debug mail routing, delivery problems or a spam campaign together with an agent.
 - **6 UI languages** - English, German, French, Polish, Russian, Ukrainian.
 - **Security hardening** - fixes for the problems found in a review of 1.8.5, hashed passwords, CSRF guard, login
   throttling, strict Content-Security-Policy, non-root container (see [Security](#security)).
@@ -87,7 +89,8 @@ extend the Vue UI. Both lines are maintained independently. A summary as of upst
 | Donation prompt | in the UI, hidden with a `DONATE_TOKEN` licence | - (a Ko-fi link in this README) |
 | Docker image | published on Docker Hub | built from this repository |
 | Upgrade | `upgrade.sh` updates itself and merges `.env` with the new `example.env`; can be started from the UI through a restricted Docker socket proxy | `upgrade.sh`: git pull, rebuild, restart |
-| API | endpoints for its own UI | documented JSON API ([docs/DESIGN-v2.md](docs/DESIGN-v2.md)) |
+| API | endpoints for its own UI | documented JSON API ([docs/DESIGN-v2.md](docs/DESIGN-v2.md)); read-only REST API with tokens and OpenAPI 3.1 |
+| AI agents | - | MCP server (Claude Code and other MCP clients), off by default |
 | Tests | - | pytest suites for the parser, importer and API |
 
 ### What this fork adds, by area
@@ -556,6 +559,10 @@ so a removed role, a deleted account or a narrowed server list take effect at on
 never open a web session, and the REST API and `/mcp` never accept the session cookie. Each token may make
 `API_RATE_LIMIT` requests per minute (per worker process). Administrators see and revoke every token on
 **Administration > API & MCP**.
+
+| | |
+|---|---|
+| ![Administration > API & MCP: switches, the Claude Code command, every user's tokens](docs/screenshots/admin-api.png) | ![The API documentation page with "try it"](docs/screenshots/api-docs.png) |
 
 **REST API.** `GET <base>/api/v1/...` with `Authorization: Bearer <token>`: messages (the filters of the message list),
 one message with its log lines, the thread of a mail across servers, summary, timeline, top senders/recipients/relays,

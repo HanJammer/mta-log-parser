@@ -6,7 +6,19 @@ up to 1.8.5, the version the fork started from. The fork's 2.x line (React UI, J
 independent of upstream's own 2.x releases: both lines grew separately from 1.8.5, their data models differ, and
 the version numbers are not comparable.
 
-<!-- 2.10.0 -->
+## 2.10.0 – 2026-12-18
+
+### New
+- REST API `/api/v1`, read-only, with API tokens: messages with every filter of the list, a message with its log lines, the route of a mail across servers, proxies and tenants, summary, timeline, top senders / recipients / relays, per server, delivery problems, possible spam campaigns, flows. OpenAPI 3.1 at `/api/v1/openapi.json` and an API documentation page in the UI with "try it". Off by default (`API_ENABLED`).
+- MCP server `/mcp` (streamable HTTP; protocol 2026-07-28 and the 2025 versions) for AI agents such as Claude Code: 10 read-only tools (message search, message and route, delivery problems, top talkers, traffic, spam campaigns, flows, servers, who am I) and 3 prompts (debug delivery to a domain, investigate a spam campaign, explain a bounce). Off by default (`MCP_ENABLED`); `MCP_INCLUDE_LOG_LINES` keeps raw log lines away from the agent, `MCP_ALLOWED_ORIGINS` for browser-based clients.
+- Personal API tokens (user menu > API tokens): REST API and/or MCP, expiry (`API_TOKEN_MAX_DAYS`), optionally only some of the user's servers; shown once, only a hash is stored; the owner's role and servers are checked again on every request; rate limit per token (`API_RATE_LIMIT`); operators may create tokens unless `API_OPERATORS_MAY_CREATE_TOKENS` is off.
+- Administration > API & MCP: state of both switches, the addresses, a ready `claude mcp add` command, every user's tokens with revoke.
+- `TRUSTED_PROXIES`: behind a reverse proxy the client's address is taken from `X-Forwarded-For` of the listed proxies only, so the login throttling counts every client on its own.
+- Traefik example (`docker-compose.traefik.example.yaml`) next to the nginx one.
+
+### Changed
+- README: compared with upstream's current release (2.1.0), highlights and new screenshots; CHANGES.md reorganised (no strike-through, the fork's releases first).
+
 
 ## 2.9.0 – 2026-12-17
 

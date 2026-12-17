@@ -15,6 +15,7 @@ from quart import Blueprint, current_app, g, jsonify, request
 from werkzeug.datastructures import MultiDict
 
 from mlp import api, config_store, flows, settings, stats, tokens
+from mlp.security import client_ip
 from mlp.queries import (BOOL_FIELDS, DATE_FIELDS, DATE_OPS, NO_SERVERS, ORDER_FIELDS, TEXT_FIELDS, FilterError,
                          Filters, parse_filters, set_host_scope, split_key)
 
@@ -498,7 +499,8 @@ async def resolve_token(scope: str):
         return None, _err('UNAUTHORIZED', 'An API token is required: Authorization: Bearer <token>.', 401,
                           {'WWW-Authenticate': REALM})
     try:
-        principal = await tokens.authenticate(value, scope, request.remote_addr or '')
+        ip = client_ip(request.remote_addr, request.headers.get('X-Forwarded-For'))
+        principal = await tokens.authenticate(value, scope, ip)
     except tokens.TokenError as e:
         return None, token_error(e)
     wait = tokens.rate_limiter.hit(principal.token['id'], int(settings.api_rate_limit or 0))
