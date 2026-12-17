@@ -672,6 +672,10 @@ def fetch_headers(client: 'GraphClient', key: str, head: dict, records: List[dic
             level = logging.WARNING if result.header_errors == 1 else logging.DEBUG
             log.log(level, 'Exchange Online "%s": no headers of a message from a mailbox: %s%s', client.tenant.name,
                     e, header_hint(e))
+            if e.status == 403 and not result.headers_found:
+                # nothing read in this run yet: most likely the permission is missing for the whole tenant, not this
+                # mailbox out of the app's scope - the message keeps its tries for when the consent is granted
+                return hd
             if e.status in MAILBOX_GONE:
                 bad.append(mailbox)
                 hd['bad'] = bad

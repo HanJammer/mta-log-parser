@@ -275,6 +275,12 @@ async def test_forbidden_gives_a_hint_and_stops_asking_in_this_run(exo_settings,
     saver = Saver()
     (res,) = await run(graph, saver, now=NOW + timedelta(minutes=6))
     assert saver.docs == [] and res.unchanged == 6
+    # nothing was given up: once the consent is granted, the same messages get their headers
+    graph.mailbox_status = {}
+    graph.mailboxes = {'bob@example.net': {r['messageId']: HEADERS for r in rows}}
+    saver = Saver()
+    (res,) = await run(graph, saver, now=NOW + timedelta(minutes=12))
+    assert res.headers_found == 6 and all(d.get('auth') for d in saver.docs)
 
 
 
