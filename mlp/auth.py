@@ -438,15 +438,57 @@ def _all_values(attrs: dict, name: str) -> List[str]:
     return []
 
 
+GLOBAL_CATALOG_PORTS = (3268, 3269)
+_gc_warned: set = set()
+
+
+def _is_global_catalog(url: str) -> bool:
+    m = re.search(r':(\d+)/?$', (url or '').strip())
+    return bool(m) and int(m.group(1)) in GLOBAL_CATALOG_PORTS
+
+
+def _group_scope(attrs: dict) -> Optional[str]:
+    """Active Directory group scope from groupType (None for other directories)."""
+    try:
+        gt = int(_all_values(attrs, 'groupType')[0])
+    except (IndexError, ValueError):
+        return None
+    return 'universal' if gt & 0x8 else 'global' if gt & 0x2 else 'domain local' if gt & 0x4 else None
+
+
+def _check_group_scope(dn: str, scope: Optional[str], url: str, out=None):
+    """
+    A Global Catalog (port 3268/3269) holds the members of universal groups only, for every domain but its own: the
+    members of a global or domain local group of another domain are missing there and nobody is found in it.
+    """
+    if not scope or scope == 'universal' or not _is_global_catalog(url):
+        return
+    hint = (f'{url} is a Global Catalog: for a {scope} group of another domain it has no members, so nobody is found '
+            f'in it. Make the group universal, or use a domain controller of that domain on port 636 (ldaps) / 389.')
+    if out:
+        out(f'  WARN  {hint}')
+    elif (url, dn) not in _gc_warned:
+        _gc_warned.add((url, dn))
+        log.warning('LDAP: group %r - %s', dn, hint)
+
+
 def _resolve_group_dn(ldap, conn, name: str, url: str, out=None) -> Optional[str]:
     """The DN of a configured group: as given when it is a DN, else the one group named so."""
     name = (name or '').strip()
     if '=' in name:
+        if out:         # ldaptest: read its scope too (the login path does not spend a query on it)
+            try:
+                res = conn.search_s(name, getattr(ldap, 'SCOPE_BASE', 0), '(objectClass=*)', ['groupType'])
+                scope = _group_scope(res[0][1]) if res else None
+            except ldap.LDAPError:
+                scope = None
+            out(f'  ok    group {name!r}' + (f' ({scope} group)' if scope else ''))
+            _check_group_scope(name, scope, url, out)
         return name
     base = settings.ldap_group_searchbase or settings.ldap_searchbase
     flt = f'(&{_GROUP_CLASSES}(cn={ldap.filter.escape_filter_chars(name)}))'
     try:
-        result = conn.search_s(base, ldap.SCOPE_SUBTREE, flt, ['cn'])
+        result = conn.search_s(base, ldap.SCOPE_SUBTREE, flt, ['cn', 'groupType'])
     except ldap.LDAPError as e:
         _log_ldap_failure(ldap, e, f'group search for {name!r}', url, extra=f' (base {base!r})')
         raise AuthError('LDAP_ERROR', 'LDAP server error.', 502)
@@ -458,8 +500,10 @@ def _resolve_group_dn(ldap, conn, name: str, url: str, out=None) -> Optional[str
         if out:
             out(f'  FAIL  {msg}')
         return None
+    scope = _group_scope(next(a for dn, a in result if dn == dns[0]) or {})
     if out:
-        out(f'  ok    group {name!r} = {dns[0]}')
+        out(f'  ok    group {name!r} = {dns[0]}' + (f' ({scope} group)' if scope else ''))
+    _check_group_scope(dns[0], scope, url, out)
     return dns[0]
 
 

@@ -6,7 +6,12 @@ up to 1.8.5, the version the fork started from. The fork's 2.x line (React UI, J
 independent of upstream's own 2.x releases: both lines grew separately from 1.8.5, their data models differ, and
 the version numbers are not comparable.
 
-## 2.10.0 – 2026-12-18
+## 2.10.1 – 2026-12-17
+
+### Fixed
+- LDAP roles through a Global Catalog (port 3268 / 3269): it has no members of global or domain local groups of other domains, so the users of such a role group got no role. `ldaptest` (and the LDAP check in the panel) now shows the type of each group and warns about this; the application log warns once per group. Fix it in the directory: make the group universal, or use a domain controller of its domain.
+
+## 2.10.0 – 2026-12-17
 
 ### New
 - REST API `/api/v1`, read-only, with API tokens: messages with every filter of the list, a message with its log lines, the route of a mail across servers, proxies and tenants, summary, timeline, top senders / recipients / relays, per server, delivery problems, possible spam campaigns, flows. OpenAPI 3.1 at `/api/v1/openapi.json` and an API documentation page in the UI with "try it". Off by default (`API_ENABLED`).

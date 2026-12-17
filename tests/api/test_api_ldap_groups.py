@@ -98,8 +98,12 @@ class FakeLdap(types.ModuleType):
                     return [(base, {})] if in_chain(base, _unescape(m.group(1))) else []
                 if criteria.startswith('(&(|(objectClass=group)'):
                     cn = _unescape(re.search(r'\(cn=([^)]*)\)\)$', criteria).group(1)).lower()
-                    return [(dn, {'cn': [g['cn'].encode()]}) for dn, g in mod.groups.items()
-                            if g['cn'].lower() == cn and dn.lower().endswith(base.lower())]
+                    return [(dn, {'cn': [g['cn'].encode()], **({'groupType': [str(g['type']).encode()]}
+                                                                    if 'type' in g else {})})
+                            for dn, g in mod.groups.items() if g['cn'].lower() == cn and dn.lower().endswith(base.lower())]
+                if criteria == '(objectClass=*)' and base in mod.groups:     # read the group entry itself
+                    g = mod.groups[base]
+                    return [(base, {'groupType': [str(g['type']).encode()]} if 'type' in g else {})]
                 if base in mod.groups:      # member search on the group
                     dns = [_unescape(x) for x in re.findall(r'\((?:member|uniqueMember)=([^)]*)\)', criteria)]
                     return [(base, {})] if any(d in mod.groups[base]['member'] for d in dns) else []
@@ -268,3 +272,37 @@ async def test_ldap_check_endpoint_times_out(client, db, ldap_groups, monkeypatc
     body = await res.get_json()
     assert res.status_code == 200 and body['ok'] is False
     assert 'do not answer in time' in body['lines'][-1]
+
+
+UNIVERSAL_SECURITY, GLOBAL_SECURITY = -2147483640, -2147483646      # groupType of Active Directory
+
+
+@pytest.mark.parametrize('operator_group', ['mlp_operators', OPERATORS])      # by name and by DN
+async def test_ldaptest_warns_about_global_groups_on_a_global_catalog(db, ldap_groups, monkeypatch, caplog,
+                                                                       operator_group):
+    """A Global Catalog of another domain has no members of global groups: ldaptest says so (seen in the field)."""
+    ldap_groups.groups[ADMINS]['type'] = UNIVERSAL_SECURITY
+    ldap_groups.groups[OPERATORS]['type'] = GLOBAL_SECURITY
+    monkeypatch.setattr(settings, 'ldap_operator_group', operator_group)
+    monkeypatch.setattr(settings, 'ldap_connect', 'ldaps://gc.example.com:3269')
+    out = []
+    auth.ldap_diagnose('otto', '', out=out.append)
+    text = '\n'.join(out)
+    assert '(universal group)' in text and '(global group)' in text
+    warns = [x for x in out if 'WARN' in x]
+    assert len(warns) == 1 and 'Global Catalog' in warns[0] and 'universal' in warns[0]
+    # a domain controller (port 636): the same groups give no warning
+    monkeypatch.setattr(settings, 'ldap_connect', 'ldaps://dc1.example.com:636')
+    out.clear()
+    auth.ldap_diagnose('otto', '', out=out.append)
+    assert not any('WARN' in x for x in out)
+
+
+async def test_login_logs_the_global_catalog_warning_once(client, db, ldap_groups, monkeypatch, caplog):
+    ldap_groups.groups[OPERATORS]['type'] = GLOBAL_SECURITY
+    monkeypatch.setattr(settings, 'ldap_operator_group', 'mlp_operators')
+    monkeypatch.setattr(settings, 'ldap_connect', 'ldaps://gc.example.com:3268')
+    monkeypatch.setattr(auth, '_gc_warned', set())
+    await _login_role(client, 'bob')
+    await _login_role(client, 'bob')
+    assert caplog.text.count('is a Global Catalog') == 1

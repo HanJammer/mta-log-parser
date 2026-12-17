@@ -652,6 +652,10 @@ Settings**); see [example.env](example.env). Prefer `ldaps://`. Roles from LDAP 
   another domain). Use a domain controller of the domain that holds the search base, or - in an Active Directory
   forest - the Global Catalog (`ldaps://<dc>:3269`). Referrals are not followed, so the service password is never
   sent to a server named in a reply.
+- **Roles through a Global Catalog:** a Global Catalog (port 3268 / 3269) keeps the members of **universal** groups
+  only, for every domain but its own. A global or domain local group of another domain is found there, but nobody is
+  in it, so its users get no role. Make the role groups universal, or use a domain controller of their domain (port
+  636 / 389). `ldaptest` shows the type of each group and warns about this.
 - For `ldaps://` with an internal CA, add the CA certificate to the image (see the commented lines in
   `build/Dockerfile`).
 
