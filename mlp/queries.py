@@ -15,6 +15,7 @@ Legacy ``equal=false`` turns every plain ``<field>=<text>`` filter into ``__not`
 """
 import json
 import re
+from contextvars import ContextVar
 from dataclasses import dataclass, field as dc_field
 from datetime import datetime, timezone
 from functools import reduce
@@ -187,6 +188,67 @@ def text_predicate(fname: str, op: str, value: str) -> Optional[Callable]:
     return lambda row: candidates(fname, row).contains(lambda s: s.match(pattern))
 
 
+# --- servers the current user may see (2.8) ------------------------------------------------------------
+
+@dataclass(frozen=True)
+class HostScope:
+    """
+    Servers (``host`` values) the current request may read. ``allowed`` None = every server, else exactly these;
+    ``denied`` is taken away from either (admin-only servers for an operator). Documents without a host have the host
+    ``''``: visible with "every server" only (unless ``''`` is listed explicitly).
+    """
+    allowed: Optional[frozenset] = None
+    denied: frozenset = frozenset()
+
+    @property
+    def unrestricted(self) -> bool:
+        return self.allowed is None and not self.denied
+
+    def hosts(self) -> Optional[List[str]]:
+        """The allowed hosts as a sorted list, or None when not limited to a list."""
+        return None if self.allowed is None else sorted(self.allowed - self.denied)
+
+    def allows(self, host) -> bool:
+        host = host if isinstance(host, str) else ''
+        if host in self.denied:
+            return False
+        return self.allowed is None or host in self.allowed
+
+    def predicate(self) -> Optional[Callable]:
+        """``lambda row: <bool ReQL>``, or None when nothing is restricted."""
+        hosts = self.hosts()
+        if hosts is not None:
+            if not hosts:
+                return lambda row: r.expr(False)
+            return lambda row: r.expr(hosts).contains(_s(row['host']))
+        if self.denied:
+            denied = sorted(self.denied)
+            return lambda row: r.expr(denied).contains(_s(row['host'])).not_()
+        return None
+
+
+UNRESTRICTED = HostScope()
+NO_SERVERS = HostScope(allowed=frozenset())
+
+#: Scope of the current web request. The web app sets :data:`NO_SERVERS` at the start of every request and the
+#: user's scope once the session is resolved (mlp.views); the importer and the CLI never set it (unrestricted).
+_HOST_SCOPE: ContextVar[Optional[HostScope]] = ContextVar('mlp_host_scope', default=None)
+
+
+def set_host_scope(scope: Optional[HostScope]):
+    return _HOST_SCOPE.set(scope)
+
+
+def host_scope() -> HostScope:
+    return _HOST_SCOPE.get() or UNRESTRICTED
+
+
+def host_scope_predicate() -> Optional[Callable]:
+    """Row predicate of the current request's server restriction (None = unrestricted). Use it in every query of
+    ``sent_mail`` that is not built with :class:`Filters` / :func:`apply_filters`."""
+    return host_scope().predicate()
+
+
 # --- parsing the query string --------------------------------------------------------------------
 
 @dataclass
@@ -199,11 +261,18 @@ class Filters:
 
     @property
     def empty(self) -> bool:
-        return not self.predicates and not self.ranges
+        """No filter and no server restriction of the current request (shortcuts over the whole table are safe)."""
+        return not self.predicates and not self.ranges and host_scope_predicate() is None
 
     def row_predicate(self, skip_range: Optional[str] = None) -> Optional[Callable]:
-        """Combine everything (except the range on ``skip_range``) into one ``lambda row: bool``."""
+        """
+        Combine everything (except the range on ``skip_range``) into one ``lambda row: bool``, always including the
+        server restriction of the current request.
+        """
         preds = list(self.predicates)
+        scope = host_scope_predicate()
+        if scope is not None:
+            preds.append(scope)
         for f, (lo, hi) in self.ranges.items():
             if f == skip_range:
                 continue

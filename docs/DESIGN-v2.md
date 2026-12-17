@@ -211,14 +211,14 @@ All timestamps in responses are ISO 8601 strings with offset (`2026-10-26T06:28:
 
 | method & path | body / query | answer |
 |---|---|---|
-| GET `/api/session` | — | `{authenticated, login, auth_mode: "local"\|"ldap", needs_setup, version, config: {mta, mail_domain, default_limit, max_limit, housekeeping_days, datetime_format, gui_max_log_period, exclude_from_top_senders: [], exclude_from_top_recipients: [], exclude_columns: []}}` (`exclude_columns` = `EXCLUDE_GUI_COLUMNS`, column ids the SPA does not offer, 2.5). Works without login (then `login: null`, `config` limited to `version`, `auth_mode`, `needs_setup`, `mail_domain`). |
-| POST `/api/login` | `{login, password}` | `200 {login}` / `401`. With LDAP, `login` in the answer and the session is the account's value of the first `LDAP_USERNAME_ATTR` (e.g. the sAMAccountName also when the userPrincipalName was typed). LDAP failures: `LDAP_BIND_ERROR` 500 (service account), `LDAP_CONFIG_ERROR` 500 (invalid `LDAP_SEARCHFILTER`), `LDAP_ERROR` 502, `LDAP_UNREACHABLE` 503 (no server of `LDAP_CONNECT` answered), `LDAP_UNAVAILABLE` 500 (python-ldap missing) - generic messages only, the details go to the server log. |
+| GET `/api/session` | — | `{authenticated, login, auth_mode: "local"\|"ldap", needs_setup, version, role: "admin"\|"operator"\|null, servers: null\|[host, …], config: {mta, mail_domain, default_limit, max_limit, housekeeping_days, datetime_format, gui_max_log_period, exclude_from_top_senders: [], exclude_from_top_recipients: [], exclude_columns: []}}` (`exclude_columns` = `EXCLUDE_GUI_COLUMNS`, column ids the SPA does not offer, 2.5). `role` and `servers` (2.8, see *Administration*): `servers` = the servers the user may see, `null` = all. Works without login (then `login: null`, `role: null`, `config` limited to `version`, `auth_mode`, `needs_setup`, `mail_domain`). |
+| POST `/api/login` | `{login, password}` | `200 {login, role}` / `401`. With LDAP, `login` in the answer and the session is the account's value of the first `LDAP_USERNAME_ATTR` (e.g. the sAMAccountName also when the userPrincipalName was typed). `403 NO_ROLE` (2.8): LDAP groups are configured and the account is in none of them (and `LDAP_DEFAULT_ROLE=none`). LDAP failures: `LDAP_BIND_ERROR` 500 (service account), `LDAP_CONFIG_ERROR` 500 (invalid `LDAP_SEARCHFILTER`), `LDAP_ERROR` 502, `LDAP_UNREACHABLE` 503 (no server of `LDAP_CONNECT` answered), `LDAP_UNAVAILABLE` 500 (python-ldap missing) - generic messages only, the details go to the server log. |
 | POST `/api/logout` | — | `204` |
-| POST `/api/setup` | `{login, password}` | creates the first account; `409` if any account exists. Logs the new user in. |
-| GET `/api/users` | — | `[{login}]` (local auth only; never passwords) |
-| POST `/api/users` | `{login, password}` | `201`; `409` if exists |
-| PUT `/api/users/<login>` | `{password}` | `200` |
-| DELETE `/api/users/<login>` | — | `204`; deleting the last account is refused (`409`) |
+| POST `/api/setup` | `{login, password}` | creates the first account (role `admin`); `409` if any account exists. Logs the new user in. |
+| GET `/api/users` | — | `[{login, role}]` (local auth only, admin only; never passwords) |
+| POST `/api/users` | `{login, password, role?}` | admin only; `role` default `operator`; `201`; `409` if exists |
+| PUT `/api/users/<login>` | `{password?, role?}` | `200`. An admin may change any account; an operator only the own password (`403 FORBIDDEN` otherwise). Demoting the last admin: `409 LAST_ADMIN`. |
+| DELETE `/api/users/<login>` | — | admin only; `204`; deleting the last account or the last admin is refused (`409 LAST_ACCOUNT` / `LAST_ADMIN`) |
 
 Passwords are stored hashed (`werkzeug.security`); legacy plaintext rows are upgraded on successful login.
 Login: min 3 chars, `[A-Za-z0-9._@-]`; password min 8 chars.
@@ -252,7 +252,9 @@ log or tenant: `{error: false, result: [{id, host, service, queue_id, timestamp,
 …]}` ordered by time, at most 50; `[]` when the document has no Message-ID; `404` if the document is missing.
 
 GET `/api/facets` — values for filter pickers: `{hosts: ["mx08", …], statuses: [...], services: [...]}`
-(distinct over the stored data; cheap enough via index on `host`).
+(distinct over the stored data; cheap enough via index on `host`). For a user restricted to some servers (2.8)
+`hosts` and `services` cover only those servers (compound index `host_service` = `[host, service]`) and `statuses` is
+the fixed list of status codes.
 
 ### Stats (existing, keep query parameters; must also accept the new filters)
 
@@ -285,8 +287,9 @@ GET `/api/process_check` → `{processing: bool}` (unchanged, no login needed).
   top-level.
 - Error codes: `UNAUTHORIZED` 401, `INVALID_CREDENTIALS` 401, `TOO_MANY_ATTEMPTS` 429 (+`Retry-After`),
   `CSRF_FAILED` 403, `INVALID_FILTER`/`INVALID_DATE`/`INVALID_ORDER`/`INVALID_PARAMETER`/`INVALID_BODY`/
-  `INVALID_ACCOUNT`/`LOCAL_AUTH_ONLY`/`INVALID_STATS_MODE`/`RESULT_TOO_LARGE` 400, `NOT_FOUND` 404,
-  `USER_EXISTS`/`ALREADY_SET_UP`/`LAST_ACCOUNT` 409, `QUERY_TIMEOUT` 504, `DB_UNAVAILABLE` 503,
+  `INVALID_ACCOUNT`/`LOCAL_AUTH_ONLY`/`INVALID_STATS_MODE`/`RESULT_TOO_LARGE`/`INVALID_SETTINGS` 400,
+  `FORBIDDEN`/`NO_ROLE` 403, `NOT_FOUND` 404,
+  `USER_EXISTS`/`ALREADY_SET_UP`/`LAST_ACCOUNT`/`LAST_ADMIN` 409, `QUERY_TIMEOUT` 504, `DB_UNAVAILABLE` 503,
   `LDAP_BIND_ERROR`/`LDAP_CONFIG_ERROR`/`LDAP_UNAVAILABLE` 500, `LDAP_ERROR` 502, `LDAP_UNREACHABLE` 503.
 - Every response has `Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self'
   'unsafe-inline'; script-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; …` — the SPA
@@ -295,6 +298,92 @@ GET `/api/process_check` → `{processing: bool}` (unchanged, no login needed).
   and `<meta name="mlp-prefix">` injected before `</head>` (`Cache-Control: no-cache`); files under
   `PATH_PREFIX/static/app/assets/` get `max-age=31536000, immutable`.
 
+## Administration (2.8): settings panel, roles, per-server access
+
+### Settings store (`mlp/settings_registry.py`, `mlp/config_store.py`)
+
+Every setting is described once in the registry: env key, `settings` attribute, type (`str`, `int`, `float`, `bool`,
+`list`, `enum`), default, group, description, `secret`, `bootstrap`, `applies` (`now` = the web app at once, `import`
+= the next import run, `restart` = after a restart), range / choices and an extra check. `mlp/settings.py` computes its
+module attributes through the registry, so the env and the panel share one parser (lists are comma separated in env,
+JSON arrays in the panel).
+
+- **Bootstrap-only** (env only, shown read-only in the panel; the app needs them before it can read the database, or
+  they are deployment layout that a panel value would not change): `RETHINK_HOST`, `RETHINK_PORT`, `RETHINK_DB`,
+  `RETHINK_USER`, `RETHINK_PASSWORD`, `SECRET_KEY`, `INSTANCE_PATH`, `PATH_PREFIX`, `DEBUG`, every file system path
+  (`MAIL_LOG_PATH`, `LOCK_FILE`, `PARSE_STATE_FILE`, `EXCHANGE_ONLINE_CONFIG`, `EXCHANGE_ONLINE_STATE`; an editable path
+  together with the editable parser patterns would let an admin import `.env` and read secrets), and the variables
+  only `run.sh` / docker compose read (`HOST`, `PORT`, `GU_WORKERS`, `PARSE_INTERVAL`, `COMMAND`, `MAIL_LOG_GID`,
+  `RETHINK_EXP_GUI_PORT`; shown as "shell" values, never used by Python).
+- Everything else is editable. Precedence: **panel value > env > default**. Existing installations keep working: env
+  values apply until a panel value overrides them; resetting a key in the panel goes back to env / default.
+- Table `app_settings`: one row per overridden key `{id: KEY, value: <typed JSON>, updated_at, updated_by}`; secrets
+  `{id, enc: <Fernet token>, …}` instead of `value`; row `{id: "__revision__", rev: <int>}` is incremented on every
+  change. Secrets are encrypted with Fernet, the key derived with HKDF-SHA256 (info `mlp-settings-v1`) from the app's
+  secret key (`SECRET_KEY` or the generated `instance/secret_key`); a value that cannot be decrypted (secret key
+  changed) is ignored with a warning (env / default apply) and shown as "set again".
+- Live values: the web app checks `__revision__` at most every 2 s per worker (one primary-key read) and applies the
+  keys that changed; the worker that saved applies them at once. The import reads the table at the start of every run
+  (`main()`), then re-installs the parser patterns. Only keys whose panel value appeared, changed or disappeared are
+  re-applied (the other attributes are not touched).
+- Validation per type (range, choices, list items, regex compiles, `LDAP_SEARCHFILTER` has two `%s`, LDAP URLs, IP
+  networks, DNS server addresses, time zone names, `MAIL_LOG_FILENAME` entries neither absolute nor containing `..`).
+  Changing `LDAP_CONNECT` or `LDAP_BIND_DN` while a panel/env bind password exists needs `LDAP_BIND_DN_PWD` in the
+  same save (else `400 INVALID_SETTINGS`): a stolen admin session cannot redirect the stored password to another host.
+- Audit: every change logs `Setting KEY changed by <login> (panel)` / `reset by <login>` - never a value of a secret
+  (non-secret values are logged).
+- Rescue: `manage.py settings list` / `manage.py settings reset KEY…|--all` (`run.sh settings …`) for a lock-out (bad
+  `LDAP_CONNECT`, wrong admin group).
+- Structured sections (later: the Exchange Online tenants with their secrets) become another registry group with a
+  `kind: "table"` entry and their own endpoint; the store, encryption and audit are shared.
+
+### Roles
+
+- `admin`: everything, including the panel (settings, users and access). `operator`: all data endpoints (list,
+  details, related, facets, stats, export); no settings, no user management (own password only, local auth).
+- A user without a role is denied (`403 NO_ROLE` at login; an existing session ends at the next re-check).
+- Local accounts: role in table `user_access` (below); an account without a row is `admin` (accounts of 2.7 and
+  older keep full rights). The first account (setup) is `admin`; new accounts default to `operator`. The last admin
+  cannot be demoted or deleted (`409 LAST_ADMIN`). The role is read on every request.
+- LDAP: `LDAP_ADMIN_GROUP` / `LDAP_OPERATOR_GROUP` (a group DN, or a group name resolved to exactly one DN by a
+  search for `cn=<name>` under `LDAP_GROUP_SEARCHBASE`, default `LDAP_SEARCHBASE`; DNs are compared, never names).
+  `LDAP_GROUP_MEMBERSHIP`: `memberof` (the user's `memberOf` values; AD, OpenLDAP memberof overlay), `nested` (AD:
+  a base search on the user with `(memberOf:1.2.840.113556.1.4.1941:=<group DN>)`, includes nested groups), `member`
+  (base search on the group: `member` / `uniqueMember` = user DN or `memberUid` = login; OpenLDAP groupOfNames,
+  posixGroup). Admin group first. Not in a group: `LDAP_DEFAULT_ROLE` (`none` = denied, default; `operator`).
+  **No group configured: every LDAP user who can log in is `admin` (as before 2.8).** Groups are read with the
+  service account after the user bind. The role is re-checked every `ROLE_RECHECK_MINUTES` (default 15) and at once
+  when the group settings changed: user gone or no role -> session ends; LDAP unreachable -> the role stays, the next
+  check one minute later (the session expiry still applies).
+
+### Per-server access (`mlp/access.py`)
+
+- Table `user_access`: `{id: "<auth mode>:<login>", mode, login, role, servers, last_login, updated_at, updated_by}`
+  (LDAP logins lower case; rows may exist before the first login). `role`: local accounts only (LDAP: the role seen at
+  the last login, informational). `servers`: `null` = all servers, or a list of host names.
+- `ADMIN_ONLY_SERVERS` (setting, list): servers only admins see. `DEFAULT_SERVER_ACCESS` (`all` default / `none`):
+  operators without a row.
+- Effective access: admin = all servers. Operator = (row's list, or all, or per default) minus `ADMIN_ONLY_SERVERS`.
+  Documents without a `host` are visible only with "all servers".
+- Enforcement, server side: every request starts with "no servers" (a context variable in `mlp.queries`), replaced
+  after the session is resolved. `Filters.row_predicate`, `Filters.empty` and so `apply_filters` add the host
+  restriction (list, stats, export, anything built on them); `/api/emails/<id>` and `/api/related/<id>` answer 404 for
+  a document of a hidden server and leave hidden servers out of related; facets as above; `/api/process_check` holds
+  no server data. New endpoints that read `sent_mail` without `Filters` must use `queries.host_scope_predicate()` or
+  `access.host_visible(host)`. The importer and the CLI run unrestricted.
+
+### Admin API (admin only; `403 FORBIDDEN` for operators)
+
+| method & path | body | answer |
+|---|---|---|
+| GET `/api/admin/settings` | — | `{groups: [id…], settings: [{key, group, type, value, default, env, source: "default"\|"env"\|"panel", secret, is_set, bootstrap, shell, applies, description, choices, min, max, optional, restart_pending, updated_at, updated_by, error}]}`; secrets have `value: null` and `is_set`; `restart_pending` when an `applies: restart` value differs from the one the process started with. |
+| PUT `/api/admin/settings` | `{values: {KEY: value}, reset: [KEY]}` | all validated first, then saved together; `200` = the GET answer; `400 INVALID_SETTINGS` with `errors: {KEY: message}`. Bootstrap keys -> error. A secret value `""` or `null` in `values` = unset (like reset). |
+| GET `/api/admin/access` | — | `{auth_mode, ldap_groups, users: [{login, mode, role, account, default, servers, last_login, updated_at, updated_by}], servers: [{host, admin_only, seen}], admin_only: [...], default_access}`. `users`: local accounts (local mode) plus every login with its own entry in `user_access`; `account`: a local account exists; `default: true` = no own server list (`DEFAULT_SERVER_ACCESS` applies, `servers: null`), otherwise `servers: null` = every server; LDAP `role` = the role of the last login (`admin` for everyone when no groups are configured). `ldap_groups`: LDAP mode only, group names configured. `servers` = every host in the data (`seen: true`) plus `ADMIN_ONLY_SERVERS` entries without data yet. |
+| PUT `/api/admin/access/<login>` | `{servers: null\|[...]}` | upsert for the current auth mode (an LDAP login before its first login, too); `200 {login, servers}` |
+| DELETE `/api/admin/access/<login>` | — | `204`; back to `DEFAULT_SERVER_ACCESS` |
+| PUT `/api/admin/servers` | `{admin_only: [...], default_access?}` | stores `ADMIN_ONLY_SERVERS` / `DEFAULT_SERVER_ACCESS` (settings store, audited); `200` = GET access |
+| POST `/api/admin/ldap-test` | `{login}` | `{ok, lines: [...]}` - the steps of `manage.py ldaptest` without the user bind, plus groups and the resulting role |
+
 ## Web UI
 
 Single-page app (React 19 + Vite + TypeScript) in `web/`, built into `mlp/static/app/` (the build
@@ -302,8 +391,12 @@ output is committed so a plain Python install works without Node). Quart serves 
 `PATH_PREFIX/` and the client routes; the app reads `PATH_PREFIX` from a `<meta>` tag injected by Quart.
 
 Screens: login / first-account setup; emails table; message detail (drawer); stats; accounts (local
-auth only); settings (language, page size, theme light/dark/auto, density, auto-refresh, timezone
-display); help/tips.
+auth only; operators see only their own password change); settings (language, page size, theme
+light/dark/auto, density, auto-refresh, timezone display); help/tips; Administration (2.8, admins only,
+lazy-loaded route `/admin`): tab "Settings" (groups, search, value source default / `.env` / panel, reset,
+write-only secrets, validation errors per field, apply-when notes, unsaved-changes bar, LDAP check of a
+login under the LDAP groups) and tab "Users & access" (role per local account, server list per user incl.
+LDAP logins before their first login, admin-only servers, default access).
 
 Emails table requirements:
 - Columns (all can be shown/hidden and reordered; choice persisted in `localStorage`):
@@ -339,4 +432,6 @@ Emails table requirements:
 - No raw HTML rendering of log data, subjects or user names in the UI (no `dangerouslySetInnerHTML`).
 - User-supplied filter text is escaped before RethinkDB `match()`.
 - Basic login throttling (per IP + login, in-memory).
+- (2.8) Authorization on the server for every endpoint: admin endpoints check the role, data endpoints the host
+  scope; secrets of the settings store are write-only (never returned or logged) and encrypted at rest.
 - Docker: RethinkDB admin port bound to `127.0.0.1` by default.

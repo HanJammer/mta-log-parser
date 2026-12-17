@@ -60,6 +60,8 @@ async def db():
     """Clean tables with the fixture documents loaded. Yields ``(db, conn)``."""
     d, conn, _ = await core.get_rethink()
     await d.table('auth').delete().run(conn)
+    await d.table('user_access').delete().run(conn)
+    await d.table('app_settings').delete().run(conn)
     await d.table('sent_mail').delete().run(conn)
     await d.table('sent_mail').insert(FIXTURE_DOCS).run(conn)
     yield d, conn

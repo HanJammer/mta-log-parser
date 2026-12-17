@@ -12,7 +12,7 @@ import hashlib
 import hmac
 import logging
 import re
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -308,19 +308,27 @@ def _user_bind_name(login: str, user_dn: str, attrs: dict) -> str:
     return user_dn
 
 
-def _ldap_authenticate_sync(login: str, password: str) -> Optional[str]:
+def _search_attrs() -> List[str]:
+    attrs = ldap_username_attrs()
+    if 'userPrincipalName' not in attrs:
+        attrs = attrs + ['userPrincipalName']
+    if ldap_groups_configured() and settings.ldap_group_membership == 'memberof':
+        attrs = attrs + ['memberOf']
+    return attrs
+
+
+def _ldap_authenticate_sync(login: str, password: str) -> Optional[Tuple[str, Optional[str]]]:
     """
-    Blocking LDAP check. Returns the account name to use for the session (the value of the first
-    LDAP_USERNAME_ATTR, e.g. the sAMAccountName also when the user typed the userPrincipalName), or None for
-    bad credentials / unknown user. Raises AuthError when LDAP itself fails.
+    Blocking LDAP check. Returns ``(account name, role)`` - the name to use for the session (the value of the first
+    LDAP_USERNAME_ATTR, e.g. the sAMAccountName also when the user typed the userPrincipalName) and the role from the
+    LDAP groups (``None`` = no access) - or None for bad credentials / unknown user. Raises AuthError when LDAP itself
+    fails.
     """
     ldap = _import_ldap()
     servers = ldap_servers()
     unreachable = _unreachable_errors(ldap)
     criteria = ldap_filter(login, ldap.filter.escape_filter_chars)
-    attrs = ldap_username_attrs()
-    if 'userPrincipalName' not in attrs:
-        attrs = attrs + ['userPrincipalName']
+    attrs = _search_attrs()
 
     for i, url in enumerate(servers):
         failover = ' (trying the next server)' if i + 1 < len(servers) else ''
@@ -374,18 +382,198 @@ def _ldap_authenticate_sync(login: str, password: str) -> Optional[str]:
             raise AuthError('LDAP_ERROR', 'LDAP server error.', 502)
         finally:
             _unbind(uconn)
-        return _first_value(user_attrs, ldap_username_attrs()[0]) or login
+        name = _first_value(user_attrs, ldap_username_attrs()[0]) or login
+        return name, _role_on_server(ldap, url, user_dn, user_attrs, name)
 
     log.error('LDAP: none of the LDAP_CONNECT servers could be reached (%s).', ', '.join(servers) or 'none configured')
     raise AuthError('LDAP_UNREACHABLE', 'The LDAP server is not reachable.', 503)
 
 
-async def authenticate_ldap(login: str, password: str) -> Optional[str]:
-    """The account name for the session, or None. See :func:`_ldap_authenticate_sync`."""
+async def authenticate_ldap_user(login: str, password: str) -> Optional[Tuple[str, Optional[str]]]:
+    """``(account name, role)`` for the session, or None. See :func:`_ldap_authenticate_sync`."""
     # An empty password would make simple_bind_s an anonymous (unauthenticated) bind that "succeeds".
     if not password or not login or not LOGIN_RE.match(login):
         return None
     return await asyncio.to_thread(_ldap_authenticate_sync, login, password)
+
+
+async def authenticate_ldap(login: str, password: str) -> Optional[str]:
+    """The account name for the session, or None (the role is not looked at)."""
+    res = await authenticate_ldap_user(login, password)
+    return res[0] if res else None
+
+
+# --- LDAP groups -> roles (2.8) ---------------------------------------------------------------------
+#
+# LDAP_ADMIN_GROUP / LDAP_OPERATOR_GROUP: a DN, or a name resolved to exactly one group DN (cn=<name> under
+# LDAP_GROUP_SEARCHBASE, default LDAP_SEARCHBASE). DNs are compared, never names: a group with the same name in another
+# OU does not count. Membership (LDAP_GROUP_MEMBERSHIP): memberof = the user's memberOf values; nested = Active
+# Directory's LDAP_MATCHING_RULE_IN_CHAIN on the user entry (nested groups too); member = the group entry lists the user
+# (member / uniqueMember = DN, memberUid = login). Read with the service account, referrals never followed.
+
+MATCHING_RULE_IN_CHAIN = '1.2.840.113556.1.4.1941'
+_GROUP_CLASSES = '(|(objectClass=group)(objectClass=groupOfNames)(objectClass=groupOfUniqueNames)(objectClass=posixGroup))'
+
+
+def ldap_groups_configured() -> bool:
+    """No group configured = every LDAP user who can log in is an admin (as before 2.8)."""
+    return bool((settings.ldap_admin_group or '').strip() or (settings.ldap_operator_group or '').strip())
+
+
+def ldap_group_fingerprint() -> str:
+    """Changes whenever a setting that decides LDAP roles changes (sessions then re-check at once)."""
+    parts = (settings.ldap_connect, settings.ldap_searchbase, settings.ldap_admin_group, settings.ldap_operator_group,
+             settings.ldap_group_membership, settings.ldap_group_searchbase, settings.ldap_default_role)
+    return hashlib.sha256('\x1f'.join(str(p or '') for p in parts).encode('utf-8')).hexdigest()[:12]
+
+
+def _norm_dn(dn: str) -> str:
+    return re.sub(r'\s*([,=+])\s*', r'\1', (dn or '').strip()).lower()
+
+
+def _all_values(attrs: dict, name: str) -> List[str]:
+    for k, v in (attrs or {}).items():
+        if k.lower() == name.lower():
+            return [x.decode('utf-8', 'replace') if isinstance(x, bytes) else str(x) for x in (v or [])]
+    return []
+
+
+def _resolve_group_dn(ldap, conn, name: str, url: str, out=None) -> Optional[str]:
+    """The DN of a configured group: as given when it is a DN, else the one group named so."""
+    name = (name or '').strip()
+    if '=' in name:
+        return name
+    base = settings.ldap_group_searchbase or settings.ldap_searchbase
+    flt = f'(&{_GROUP_CLASSES}(cn={ldap.filter.escape_filter_chars(name)}))'
+    try:
+        result = conn.search_s(base, ldap.SCOPE_SUBTREE, flt, ['cn'])
+    except ldap.LDAPError as e:
+        _log_ldap_failure(ldap, e, f'group search for {name!r}', url, extra=f' (base {base!r})')
+        raise AuthError('LDAP_ERROR', 'LDAP server error.', 502)
+    dns = [dn for dn, _ in (result or []) if dn]
+    if len(dns) != 1:
+        msg = (f'group {name!r} not found under {base!r}' if not dns else
+               f'group name {name!r} matches {len(dns)} groups under {base!r} - configure its DN instead')
+        log.error('LDAP: %s.', msg)
+        if out:
+            out(f'  FAIL  {msg}')
+        return None
+    if out:
+        out(f'  ok    group {name!r} = {dns[0]}')
+    return dns[0]
+
+
+def _is_member(ldap, conn, group_dn: str, user_dn: str, user_attrs: dict, name: str, url: str) -> bool:
+    mode = settings.ldap_group_membership
+    esc = ldap.filter.escape_filter_chars
+    scope_base = getattr(ldap, 'SCOPE_BASE', 0)
+    if mode == 'memberof':
+        wanted = _norm_dn(group_dn)
+        return any(_norm_dn(v) == wanted for v in _all_values(user_attrs, 'memberOf'))
+    try:
+        if mode == 'nested':
+            res = conn.search_s(user_dn, scope_base, f'(memberOf:{MATCHING_RULE_IN_CHAIN}:={esc(group_dn)})', ['1.1'])
+        else:
+            res = conn.search_s(group_dn, scope_base,
+                                f'(|(member={esc(user_dn)})(uniqueMember={esc(user_dn)})(memberUid={esc(name)}))',
+                                ['1.1'])
+    except ldap.LDAPError as e:
+        if isinstance(e, getattr(ldap, 'NO_SUCH_OBJECT', ())):
+            log.error('LDAP: group %r does not exist on %s.', group_dn, url)
+            return False
+        _log_ldap_failure(ldap, e, f'membership check ({mode}) of {user_dn!r} in {group_dn!r}', url)
+        raise AuthError('LDAP_ERROR', 'LDAP server error.', 502)
+    return any(dn for dn, _ in (res or []))
+
+
+def _role_with_conn(ldap, conn, url: str, user_dn: str, user_attrs: dict, name: str, out=None) -> Optional[str]:
+    """Role from the groups, on a connection bound as the service account."""
+    for role, group in (('admin', settings.ldap_admin_group), ('operator', settings.ldap_operator_group)):
+        if not (group or '').strip():
+            continue
+        gdn = _resolve_group_dn(ldap, conn, group, url, out)
+        if gdn and _is_member(ldap, conn, gdn, user_dn, user_attrs, name, url):
+            if out:
+                out(f'  ok    member of the {role} group ({settings.ldap_group_membership})')
+            return role
+        if out and gdn:
+            out(f'  info  not a member of the {role} group ({settings.ldap_group_membership})')
+    role = 'operator' if settings.ldap_default_role == 'operator' else None
+    if out:
+        out(f'  info  in no group: LDAP_DEFAULT_ROLE={settings.ldap_default_role}')
+    return role
+
+
+def _service_connection(ldap, url: str):
+    conn = _ldap_connection(ldap, url)
+    try:
+        conn.simple_bind_s(settings.ldap_bind_dn, settings.ldap_bind_dn_pwd)
+    except Exception:
+        _unbind(conn)
+        raise
+    return conn
+
+
+def _role_on_server(ldap, url: str, user_dn: str, user_attrs: dict, name: str) -> Optional[str]:
+    """Role of a user who just bound on ``url``: ``admin`` when no group is configured."""
+    if not ldap_groups_configured():
+        return 'admin'
+    try:
+        conn = _service_connection(ldap, url)
+    except ldap.LDAPError as e:
+        _log_ldap_failure(ldap, e, 'service bind (groups)', url)
+        raise AuthError('LDAP_ERROR', 'LDAP server error.', 502)
+    try:
+        return _role_with_conn(ldap, conn, url, user_dn, user_attrs, name)
+    finally:
+        _unbind(conn)
+
+
+def _ldap_lookup_role_sync(login: str) -> Tuple[bool, Optional[str]]:
+    """
+    Periodic re-check without the user's password: ``(found, role)`` read with the service account. Raises AuthError
+    when no server answers or LDAP fails (the caller keeps the current role for a while).
+    """
+    ldap = _import_ldap()
+    servers = ldap_servers()
+    unreachable = _unreachable_errors(ldap)
+    criteria = ldap_filter(login, ldap.filter.escape_filter_chars)
+    for i, url in enumerate(servers):
+        try:
+            conn = _service_connection(ldap, url)
+        except ValueError as e:
+            log.error('LDAP: %s', e)
+            continue
+        except unreachable as e:
+            _log_ldap_failure(ldap, e, 'service bind (role check)', url, logging.WARNING)
+            continue
+        except ldap.LDAPError as e:
+            _log_ldap_failure(ldap, e, 'service bind (role check)', url)
+            raise AuthError('LDAP_ERROR', 'LDAP server error.', 502)
+        try:
+            try:
+                result = conn.search_s(settings.ldap_searchbase, ldap.SCOPE_SUBTREE, criteria, _search_attrs())
+            except unreachable as e:
+                _log_ldap_failure(ldap, e, 'search (role check)', url, logging.WARNING)
+                continue
+            except ldap.LDAPError as e:
+                _log_ldap_failure(ldap, e, 'search (role check)', url)
+                raise AuthError('LDAP_ERROR', 'LDAP server error.', 502)
+            entries = [(dn, a) for dn, a in (result or []) if dn]
+            if len(entries) != 1:
+                log.info('LDAP role check: %d entries for %r on %s - ending the session.', len(entries), login, url)
+                return False, None
+            user_dn, user_attrs = entries[0]
+            return True, _role_with_conn(ldap, conn, url, user_dn, user_attrs, login)
+        finally:
+            _unbind(conn)
+    raise AuthError('LDAP_UNREACHABLE', 'The LDAP server is not reachable.', 503)
+
+
+async def ldap_lookup_role(login: str) -> Tuple[bool, Optional[str]]:
+    if not ldap_groups_configured():
+        return True, 'admin'
+    return await asyncio.to_thread(_ldap_lookup_role_sync, login)
 
 
 # --- LDAP diagnostics (manage.py ldaptest) ----------------------------------------------------
@@ -415,6 +603,12 @@ def ldap_diagnose(login: str, password: str = '', out=print) -> bool:
     out(f'Filter: {criteria}')
     out(f'LDAP_USERNAME_DOMAIN_PART: {settings.ldap_username_domain_part or "-- empty --"}, '
         f'LDAP_VERSION: {settings.ldap_version}, LDAP_TIMEOUT: {settings.ldap_timeout}s')
+    if ldap_groups_configured():
+        out(f'Groups: admin {settings.ldap_admin_group or "-- none --"}, operator '
+            f'{settings.ldap_operator_group or "-- none --"}, membership {settings.ldap_group_membership}, default '
+            f'role {settings.ldap_default_role}')
+    else:
+        out('Groups: none configured - every user who can log in is an admin')
     if not LOGIN_RE.match(login or ''):
         out('FAIL  the login page accepts only 3-64 characters: letters, digits, ".", "_", "@" and "-".')
         return False
@@ -443,20 +637,31 @@ def ldap_diagnose(login: str, password: str = '', out=print) -> bool:
                 fail(e, 'service bind', url)
                 continue
             try:
-                result = conn.search_s(settings.ldap_searchbase, ldap.SCOPE_SUBTREE, criteria,
-                                       attrs + (['userPrincipalName'] if 'userPrincipalName' not in attrs else []))
+                result = conn.search_s(settings.ldap_searchbase, ldap.SCOPE_SUBTREE, criteria, _search_attrs())
             except ldap.LDAPError as e:
                 fail(e, 'search', url)
                 continue
+            entries = [(dn, a) for dn, a in (result or []) if dn]
+            role_lines = []
+            if len(entries) == 1 and ldap_groups_configured():
+                try:
+                    role = _role_with_conn(ldap, conn, url, entries[0][0], entries[0][1],
+                                           _first_value(entries[0][1], attrs[0]) or login, role_lines.append)
+                    role_lines.append(f'  ok    role: {role or "none (login refused)"}')
+                except AuthError:
+                    role_lines.append('  FAIL  group lookup failed (details in the server log)')
+            elif len(entries) == 1:
+                role_lines.append('  ok    role: admin (no groups configured)')
         finally:
             _unbind(conn)
-        entries = [(dn, a) for dn, a in (result or []) if dn]
         refs = [r for dn, r in (result or []) if not dn]
         out(f'  ok    search: {len(entries)} entr{"y" if len(entries) == 1 else "ies"}'
             + (f', {len(refs)} search reference(s) not followed' if refs else ''))
         for dn, a in entries[:5]:
             shown = ', '.join(f'{k}={_first_value(a, k)}' for k in a)
             out(f'        {dn}' + (f'  [{shown}]' if shown else ''))
+        for ln in role_lines:
+            out(ln)
         if len(entries) != 1:
             out('  FAIL  exactly one entry must match the login' if entries else
                 '  FAIL  the login was not found: check LDAP_SEARCHBASE, LDAP_USERNAME_ATTR and LDAP_SEARCHFILTER')
