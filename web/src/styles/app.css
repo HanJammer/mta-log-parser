@@ -2037,5 +2037,242 @@ body.is-resizing {
 @media (prefers-reduced-motion: reduce) {
   .thread-chevron {
     transition: none;
+
+/* ---------- flows ---------- */
+.panel-flows,
+.panel-flows-table {
+  grid-column: span 12;
+}
+.flows-live {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px 12px;
+  font-size: var(--fs-sm);
+}
+.flows-capped {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  padding: 6px 10px;
+  border-radius: var(--r-md);
+  background: var(--st-deferred-bg);
+  color: var(--st-deferred);
+  font-size: var(--fs-sm);
+}
+.flowgraph {
+  position: relative;
+}
+.flowgraph-tools {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-bottom: 6px;
+  font-size: var(--fs-sm);
+}
+.flowgraph-hint {
+  margin-right: auto;
+}
+.flowgraph-zoom {
+  min-width: 44px;
+  color: var(--ink-2);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.flowgraph-canvas {
+  overflow: auto;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-md);
+  background-color: var(--surface-2);
+  /* a sorting-office floor: faint dot grid under the graph */
+  background-image: radial-gradient(var(--line) 1px, transparent 1.2px);
+  background-size: 18px 18px;
+}
+.flowgraph-canvas:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.flowgraph-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  min-height: 260px;
+  max-height: 72vh;
+}
+.flowgraph-bg {
+  fill: transparent;
+  cursor: grab;
+  touch-action: none;
+}
+.flowgraph-bg:active {
+  cursor: grabbing;
+}
+.flow-edge,
+.flow-node {
+  cursor: pointer;
+  outline: none;
+  transition: opacity 0.2s ease;
+}
+.flow-edge.is-dim {
+  opacity: 0.12;
+}
+.flow-node.is-dim {
+  opacity: 0.35;
+}
+.flow-edge-line,
+.flow-edge-halo,
+.flow-edge-hit {
+  fill: none;
+}
+/* live refresh: widths and colours glide to the new numbers; the layout itself stays put */
+.flow-edge-line {
+  stroke-linecap: butt;
+  transition:
+    stroke-width 0.6s ease,
+    stroke 0.6s ease;
+}
+.flow-edge.is-back .flow-edge-line {
+  stroke-opacity: 0.7;
+}
+.flow-edge-halo {
+  stroke: var(--accent);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+.flow-edge:hover .flow-edge-halo,
+.flow-edge:focus-visible .flow-edge-halo,
+.flow-edge.is-lit .flow-edge-halo {
+  opacity: 0.22;
+}
+.flow-edge:focus-visible .flow-edge-halo {
+  opacity: 0.45;
+}
+.flow-edge-hit {
+  stroke: transparent;
+}
+.flow-edge-label {
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+.flow-edge-label.is-dim {
+  opacity: 0.12;
+}
+.flow-edge-label rect {
+  fill: var(--surface);
+  stroke: var(--st-bounced-mark);
+  stroke-width: 1.2;
+}
+.flow-edge-label text {
+  fill: var(--st-bounced);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.flow-node-box {
+  fill: var(--surface);
+  stroke: var(--line);
+  stroke-width: 1;
+  transition: stroke 0.15s ease;
+}
+.flow-node:hover .flow-node-box,
+.flow-node.is-active .flow-node-box {
+  stroke: var(--accent);
+}
+.flow-node:focus-visible .flow-node-box {
+  stroke: var(--accent);
+  stroke-width: 2.5;
+}
+.flow-node.kind-origin .flow-node-box,
+.flow-node.kind-destination .flow-node-box {
+  fill: var(--surface-2);
+}
+.flow-node-icon {
+  color: var(--ink-2);
+}
+.flow-node.kind-proxy .flow-node-icon,
+.flow-node.kind-tenant .flow-node-icon {
+  color: var(--accent);
+}
+.flow-node-title {
+  fill: var(--ink);
+  font-size: 13.5px;
+  font-weight: 650;
+}
+.flow-node-sub {
+  fill: var(--ink-3);
+  font-size: 11.5px;
+}
+.flow-node-count {
+  fill: var(--ink-2);
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.flow-node-track {
+  fill: var(--surface-3);
+}
+.flow-node-seg {
+  transition:
+    x 0.6s ease,
+    width 0.6s ease;
+}
+.flow-tip {
+  transform: translate(-50%, calc(-100% - 10px));
+}
+.flow-tip.is-below {
+  transform: translate(-50%, 10px);
+}
+.flow-tip-sub {
+  margin: -2px 0 4px;
+  font-size: var(--fs-xs);
+}
+.flow-tip-services,
+.flow-tip-hint {
+  margin-top: 4px;
+  font-size: var(--fs-xs);
+}
+.flows-legend {
+  margin-top: 12px;
+}
+.flows-legend li {
+  align-items: center;
+}
+.flows-legend-pill {
+  padding: 0 6px;
+  border: 1.2px solid var(--st-bounced-mark);
+  border-radius: 10px;
+  color: var(--st-bounced);
+  font-size: 11px;
+  font-weight: 700;
+}
+.flows-legend-stripe {
+  width: 34px;
+  height: 6px;
+  border-radius: 2px;
+  background: var(--stripe);
+}
+.flows-note {
+  max-width: 80ch;
+  margin: 8px 0 0;
+  font-size: var(--fs-sm);
+}
+.flows-table-scroll {
+  overflow-x: auto;
+}
+.flows-share {
+  display: inline-block;
+  min-width: 52px;
+  padding-right: 6px;
+  border-right: 4px solid;
+}
+@media (max-width: 760px) {
+  .flowgraph-hint {
+    display: none;
+  }
+  .flows-live {
+    justify-content: flex-start;
   }
 }

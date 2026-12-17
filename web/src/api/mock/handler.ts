@@ -165,6 +165,95 @@ function topBy(list: Email[], key: (e: Email) => string[], exclude: string[] = [
 }
 
 const MAIN = ['sent', 'deferred', 'bounced', 'reject'] as const;
+
+const PROXY_LINE = /^(?:Accepting new connection |--> |<-- |\[ |(?:SMTP|IMAP|POP) \(|Caught exception|Please visit the following URL)/;
+const KIND_RANK: Record<string, number> = { server: 0, proxy: 1, tenant: 2 };
+const REFUSALS = new Set(['reject', 'quarantined']);
+const CLIENT_SERVICES = new Set(['submission', 'submissions', 'smtps', 'pickup', 'sendmail']);
+
+/** GET /api/flows over the mock documents: the rules of mlp/flows.py (DESIGN-v2.md, "Flows"), without the caps. */
+function flows(list: Email[]) {
+  const proxyName = (s: string) => s.replace(/\/(imap|pop)$/, '');
+  const proxies = new Set(
+    list.filter((e) => e.service !== 'exchange-online' && (PROXY_LINE.test(e.lines?.[0]?.message ?? '') || (e.service ?? '').startsWith('oauth2-proxy'))).map((e) => `${e.host}|${proxyName(e.service ?? '')}`),
+  );
+  type N = { id: string; kind: string; host: string; service: string; count: number; statuses: Record<string, number>; services: Record<string, number> };
+  const nodes = new Map<string, N>();
+  const edges = new Map<string, { source: string; target: string; count: number; statuses: Record<string, number> }>();
+  const bump = (o: Record<string, number>, k: string, n = 1) => (o[k] = (o[k] ?? 0) + n);
+  const nodeOf = (e: Email): [string, string, string] => {
+    const host = e.host ?? '';
+    const svc = e.service ?? '';
+    if (svc === 'exchange-online') return [`tenant:${host}`, 'tenant', svc];
+    if (proxies.has(`${host}|${proxyName(svc)}`)) return [`proxy:${host}/${proxyName(svc)}`, 'proxy', proxyName(svc)];
+    return [`server:${host}`, 'server', ''];
+  };
+  const edge = (a: string, b: string, code: string) => {
+    const k = `${a}>${b}`;
+    const x = edges.get(k) ?? { source: a, target: b, count: 0, statuses: {} };
+    x.count += 1;
+    bump(x.statuses, code || 'unknown');
+    edges.set(k, x);
+  };
+  const dest = (e: Email) => {
+    const host = e.relay?.host ?? '';
+    const ip = e.relay?.ip ?? '';
+    const port = String(e.relay?.port ?? '');
+    if (port === '24' || /^(private\/|public\/|\/|unix:)/.test(ip) || host === 'local' || host === 'virtual') return 'out:local';
+    if (host && host !== 'none' && !ip && !host.includes('.') && !host.includes(':')) return 'out:local';
+    return 'out:remote';
+  };
+  const threads = new Map<string, Array<{ e: Email; nid: string; rank: number }>>();
+  const singles: Array<Array<{ e: Email; nid: string; rank: number }>> = [];
+  for (const e of list) {
+    const [nid, kind, service] = nodeOf(e);
+    const n = nodes.get(nid) ?? { id: nid, kind, host: e.host ?? '', service, count: 0, statuses: {}, services: {} };
+    n.count += 1;
+    bump(n.statuses, e.status?.code || 'unknown');
+    if (e.service) bump(n.services, e.service);
+    nodes.set(nid, n);
+    const hop = { e, nid, rank: KIND_RANK[kind] };
+    const key = (e.message_id ?? '').replace(/^</, '').replace(/>$/, '').toLowerCase();
+    if (key) threads.set(key, [...(threads.get(key) ?? []), hop]);
+    else singles.push([hop]);
+  }
+  let multi = 0;
+  for (const docs of [...threads.values(), ...singles]) {
+    docs.sort((a, b) => (a.e.timestamp ?? '').localeCompare(b.e.timestamp ?? '') || a.rank - b.rank || a.e.id.localeCompare(b.e.id));
+    const hops: Array<{ nid: string; first: Email; last: Email }> = [];
+    for (const d of docs) {
+      const h = hops[hops.length - 1];
+      if (h && h.nid === d.nid) h.last = d.e;
+      else hops.push({ nid: d.nid, first: d.e, last: d.e });
+    }
+    if (hops.length > 1) multi += 1;
+    const code = (e: Email) => e.status?.code ?? 'unknown';
+    const first = hops[0].first;
+    edge(first.sasl_username || CLIENT_SERVICES.has(first.service ?? '') ? 'in:clients' : 'in:other', hops[0].nid, REFUSALS.has(code(first)) ? code(first) : 'sent');
+    for (let i = 1; i < hops.length; i++) edge(hops[i - 1].nid, hops[i].nid, REFUSALS.has(code(hops[i].first)) ? code(hops[i].first) : code(hops[i - 1].last));
+    const last = hops[hops.length - 1].last;
+    if (!REFUSALS.has(code(last))) edge(hops[hops.length - 1].nid, dest(last), code(last));
+  }
+  for (const x of edges.values()) {
+    for (const end of [x.source, x.target]) {
+      if (!/^(in|out):/.test(end)) continue;
+      const n = nodes.get(end) ?? { id: end, kind: end.startsWith('in:') ? 'origin' : 'destination', host: '', service: '', count: 0, statuses: {}, services: {} };
+      n.count += x.count;
+      for (const [k, v] of Object.entries(x.statuses)) bump(n.statuses, k, v);
+      nodes.set(end, n);
+    }
+  }
+  const times = list.map((e) => e.timestamp ?? '').filter(Boolean).sort();
+  return {
+    error: false,
+    capped: false,
+    docs: list.length,
+    threads: multi,
+    range: { from: times[0] ?? null, to: new Date().toISOString().replace('Z', '+00:00') },
+    nodes: [...nodes.values()].sort((a, b) => a.id.localeCompare(b.id)),
+    edges: [...edges.values()].sort((a, b) => a.source.localeCompare(b.source) || a.target.localeCompare(b.target)),
+  };
+}
 const SORT_FIELDS = ['id', 'queue_id', 'host', 'timestamp', 'first_attempt', 'last_attempt', 'mail_from', 'mail_to', 'subject', 'size', 'service'];
 
 export async function handle(method: string, path: string, query: Query | undefined, body: unknown): Promise<Response> {
@@ -273,6 +362,10 @@ export async function handle(method: string, path: string, query: Query | undefi
     const total_pages = Math.max(1, Math.ceil(sorted.length / limit));
     const result = sorted.slice((page - 1) * limit, page * limit).map(stripLines);
     return json(200, { error: false, result, count: sorted.length, remaining: Math.max(0, sorted.length - page * limit), page, total_pages });
+  }
+  if (path === '/flows') {
+    const filtered = applyFilters(all, q);
+    return filtered instanceof Response ? filtered : json(200, flows(filtered));
   }
   if (path === '/stats') {
     if (q.statuses) {

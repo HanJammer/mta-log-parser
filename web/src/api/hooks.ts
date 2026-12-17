@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type Query } from './client';
-import type { Email, EmailList, Facets, HostStats, Session, TimelinePoint, TopRecipient, TopRelay, TopSender, User, RelatedList } from './types';
+import type { Email, EmailList, Facets, FlowGraph, HostStats, Session, TimelinePoint, TopRecipient, TopRelay, TopSender, User, RelatedList } from './types';
 import { toApiFilterQuery, type Filters, type ListState } from '../lib/filters';
 
 export const keys = {
@@ -102,6 +102,18 @@ export const useByHost = (f: Filters) => useStat<HostStats[]>('by_host', f, { by
 /** `tz` (`+02:00`) puts bucket boundaries on local hours/days. */
 export const useTimeline = (f: Filters, bucket: 'hour' | 'day', tz: string) =>
   useStat<TimelinePoint[]>(`timeline_${bucket}_${tz}`, f, { timeline: 1, bucket, tz });
+
+/** Flows graph; refreshed with the list's auto-refresh interval. */
+export function useFlows(filters: Filters, refreshSec: number) {
+  return useQuery({
+    queryKey: ['flows', filters] as const,
+    // no AbortSignal (see useEmails)
+    queryFn: () => api.get<FlowGraph>('/flows', toApiFilterQuery(filters)),
+    placeholderData: keepPreviousData,
+    refetchInterval: refreshSec > 0 ? refreshSec * 1000 : false,
+    retry: false,
+  });
+}
 
 /** Overall counter for one status code (not filtered). */
 export function useStatusCount(code: string) {

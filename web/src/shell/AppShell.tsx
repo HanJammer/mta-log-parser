@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { BarChart3, CircleHelp, Inbox, LogOut, Settings2, ShieldCheck, UserRound, Users } from 'lucide-react';
+import { BarChart3, CircleHelp, Inbox, LogOut, Settings2, ShieldCheck, UserRound, Users, Waypoints } from 'lucide-react';
 import { api } from '../api/client';
 import { keys, useProcessing, useSession } from '../api/hooks';
 import type { Session } from '../api/types';
@@ -45,6 +45,10 @@ export function AppShell() {
             <NavLink to={{ pathname: '/stats', search: linkSearch }} className="nav-link">
               <BarChart3 size={15} aria-hidden="true" />
               <span>{t('nav.stats')}</span>
+            </NavLink>
+            <NavLink to={{ pathname: '/flows', search: linkSearch }} className="nav-link">
+              <Waypoints size={15} aria-hidden="true" />
+              <span>{t('nav.flows')}</span>
             </NavLink>
             {ldap ? (
               <span className="nav-link is-disabled" title={t('nav.ldapTitle')}>

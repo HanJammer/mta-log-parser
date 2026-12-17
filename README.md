@@ -167,6 +167,19 @@ The importer keeps `thread_size` and `thread_first` up to date on every save. Af
 runs compute them for the existing data in the background of the import (up to 5 minutes per run, logged as
 `Threads: ...`); until then older entries may still show up twice in the grouped list.
 
+## Mail flows
+
+**Flows** (next to Statistics) draws the log sources - mail servers, email-oauth2-proxy instances and Exchange Online
+tenants - as a graph, linked by the mail they share (the same Message-ID seen by several sources), from where mail
+enters (clients, other senders) to where it leaves (local mailboxes, onward delivery). Line width = messages, colour =
+share not delivered (green, amber, vermilion; dashed from 25 % and dotted from 50 %, with the percentage on the line).
+Hover or focus a source or connection for its counts by status and its paths; click it to open its messages. The
+graph uses the time range and filters of the message list and refreshes with its auto-refresh setting; zoom with
+Ctrl + wheel or the buttons, drag to pan. The same numbers are listed in a table below it. Filters select log entries,
+so a server or status filter also cuts the paths that leave the selection. One graph reads at most 31 days and
+50 000 entries (the newest are kept); the page says when it shows less. API: `GET /api/flows` (see
+[docs/DESIGN-v2.md](docs/DESIGN-v2.md)).
+
 ## Dockerized usage (recommended)
 
 **Requirements:** Docker with the compose plugin.

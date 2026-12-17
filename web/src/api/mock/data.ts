@@ -288,6 +288,47 @@ export function mockEmails(): Email[] {
       // the tenant sees the mail a few seconds after the relay handed it over
       const later = (v: string | null | undefined, s: number) => (v ? iso(new Date(v).getTime() + s * 1000) : v);
       const lag = 2 + (i % 5) * 1.7;
+      // outgoing copies go through the tenant's email-oauth2-proxy on mx02 (one container per tenant), some fail there
+      const viaProxy = !!e.sasl_username || e.service === 'submission' || i % 3 === 0;
+      const t0 = new Date(e.timestamp ?? 0).getTime();
+      if (viaProxy) {
+        const proxyCode = i % 13 === 7 ? 'bounced' : i % 17 === 4 ? 'deferred' : 'sent';
+        const pq = `P${(i * 2654435761 >>> 0).toString(16).toUpperCase().padStart(10, '0')}`;
+        const reply =
+          proxyCode === 'sent'
+            ? `250 2.0.0 OK ${e.message_id} [Hostname=AM0PR01MB0000.eurprd01.prod.example.net]`
+            : proxyCode === 'bounced'
+              ? '550 5.7.708 Service unavailable. Access denied, traffic not accepted from this IP'
+              : '451 4.7.500 Server busy. Please try again later';
+        list.push({
+          id: `mx02:${pq}`,
+          queue_id: pq,
+          host: 'mx02',
+          service: tenant === 'company-a' ? 'proxy-a' : 'proxy-b',
+          timestamp: iso(t0 + 1000),
+          first_attempt: iso(t0 + 1000),
+          last_attempt: iso(t0 + 1800),
+          mail_from: e.mail_from,
+          mail_to: e.mail_to,
+          recipients: (e.recipients ?? []).map((r) => ({ to: r.to, status: { code: proxyCode, message: reply }, relay: { host: 'smtp.example.net', ip: '', port: '587' }, timestamp: iso(t0 + 1800) })),
+          subject: e.subject,
+          size: e.size,
+          message_id: e.message_id,
+          status: { code: proxyCode, message: reply },
+          multiple: e.multiple,
+          relay: { host: 'smtp.example.net', ip: '', port: '587' },
+          client: { host: 'unknown', ip: e.host === 'mx01' ? '192.0.2.21' : '127.0.0.1' },
+          sasl_method: 'plain',
+          sasl_username: `relay@${tenant}.example.com`,
+          dsn: reply.slice(4, 9),
+          delay: 0.8,
+          lines: [
+            { timestamp: iso(t0 + 1000), queue_id: pq, message: `Accepting new connection from [::ffff:192.0.2.21]:${40000 + i} to SMTP server at [::]:587 proxying smtp.example.net:587` },
+            { timestamp: iso(t0 + 1800), queue_id: pq, message: `<-- b'${reply}'` },
+          ],
+        } as Email);
+        if (proxyCode !== 'sent') return;
+      }
       list.push(withMockHeaders({
         ...e,
         timestamp: later(e.timestamp, lag),
