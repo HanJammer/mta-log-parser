@@ -12,6 +12,19 @@ Unreleased VER.
 - provide variables in .env for user defined parser regexps override
 - parse log file from the new lines since last parsing
 
+Ver. 2.9.0
+- ~~NEW: Administration > Settings: every setting in a web panel (grouped, searchable, where each value comes from - default, .env or the panel - and when it applies, validation, reset), stored in RethinkDB and applied without a restart; .env needs only the bootstrap values (secret key, database, paths); secrets encrypted and write-only; every change in the log with the admin's login; `run.sh settings list|reset` as a way back; descriptions in English, Polish and Russian~~
+- ~~NEW: roles administrator / operator: local accounts of earlier versions are administrators; LDAP roles from groups set in the panel (memberOf, nested AD groups or a group search), checked again every `ROLE_RECHECK_MINUTES` and at once after a change; without groups every LDAP user stays administrator; operators see the data only and change their own password from the user menu~~
+- ~~NEW: per-server access: every server or a list per user (LDAP logins also before their first login), servers for administrators only, default access; enforced by the server on every list, detail, related message, facet, statistic and flow graph; grouped messages count only the entries the user may see~~
+- ~~NEW: Administration > Exchange Online: tenants managed in the panel - client secret or certificate upload (PEM/PFX) kept encrypted and write-only, certificate subject, expiry (warning 30 days ahead) and x5t#S256 thumbprint, the last import result per tenant, a Test button (the `exotest` check); `tenants.toml` still works, its tenants are listed read-only and can be copied into the panel with one click (a tenant in both places is taken from the panel); a tenant with imported entries cannot be renamed, so its import state and entries never split~~
+- ~~NEW: Flows view: the log sources (mail servers, email-oauth2-proxy instances, Exchange Online tenants) as a live graph of the mail between them (same Message-ID): line width = messages, colour and dashes = share not delivered, paths and counts on hover, a click opens the messages, zoom and pan, keyboard and screen reader support, a table of the same numbers; refreshes with the list's auto-refresh; at most `FLOWS_MAX_DAYS` (31) days and the newest `FLOWS_MAX_DOCS` (50 000) entries, flagged when cut~~
+- ~~NEW: API: `/api/flows`, `/api/admin/settings`, `/api/admin/access`, `/api/admin/servers`, `/api/admin/ldap-test`, `/api/admin/exchange-online`; `/api/login` and `/api/session` return the role (a user without a role gets `403 NO_ROLE`)~~
+
+Ver. 2.8.0
+- ~~NEW: Exchange Online: message headers per tenant, off by default (`headers = true`, Mail.ReadBasic.All, may be limited to chosen mailboxes with RBAC for Applications): SPF, DKIM, DMARC and spam verdict as a column (off by default) and in the message details, and the hops of the message (Received) as a table with the delay of each hop; tried a few times per message, a missing permission is reported once per run~~
+- ~~NEW: "Group messages": every mail once in the list (its first entry), with "+N" to unfold its entries on other servers, proxies and tenants (also `?unique=1` in the API)~~
+- ~~NEW: message flow in the message details: the way of the mail from the client through servers, proxies and tenants to the recipients, with the delay and status of each step (replaces the related messages list)~~
+
 Ver. 2.7.1
 - ~~BUG: Exchange Online: a message to several recipients from outside the tenant was split into one entry per recipient (Exchange gives each its own trace id) - one entry per message now (same Message-ID and sender), with all its recipients also when their records come in different reads; the entries of 2.7.0 are replaced on the first run~~
 - ~~BUG: Exchange Online: Quarantined was shown as Rejected - new status `quarantined` (Quarantine; counted with rejected in the statistics)~~
