@@ -301,6 +301,14 @@ async def test_disabled_and_deleted_users_have_no_role(app, ms, db):
     assert not (await session_of(c))['authenticated']
 
 
+async def test_another_tab_does_not_end_a_pending_sign_in(app, ms, db):
+    c = app.test_client()
+    location = await start(c)
+    assert not (await session_of(c))['authenticated']        # e.g. another MLP tab loading meanwhile
+    res = await c.get('/api/auth/entra/callback?' + ms.issue_code(location, ANNA))
+    assert res.headers['Location'] == '/'
+
+
 async def test_the_flow_survives_another_worker(app, ms, db):
     """Nothing of a pending sign-in lives in the process: clear every cache between start and callback."""
     c = app.test_client()
@@ -660,7 +668,17 @@ async def test_admin_access_by_upn(app, ms, db):
     o = app.test_client()
     assert await sign_in(o, ms, OTTO) == '/'
     assert (await session_of(o))['servers'] == ['mx08']
-    # by oid
+    # by oid (what the UI sends for a listed user): the UPN shown stays
+    res = await c.put(f'/api/admin/access/{OTTO}', json={'servers': None}, headers=CSRF)
+    assert res.status_code == 200
+    assert (await access.get_row('entra', OTTO))['login'] == 'otto@example.com'
+    users = {u['key']: u for u in (await (await c.get('/api/admin/access')).get_json())['users']}
+    assert users[OTTO]['login'] == 'otto@example.com' and users[OTTO]['servers'] is None
+    # an oid nobody has used yet: listed by its oid until the first sign-in
+    new = '00000000-0000-0000-0000-000000000150'
+    assert (await c.put(f'/api/admin/access/{new}', json={'servers': []}, headers=CSRF)).status_code == 200
+    users = {u['key']: u for u in (await (await c.get('/api/admin/access')).get_json())['users']}
+    assert users[new]['login'] == new
     res = await c.delete(f'/api/admin/access/{OTTO}', headers={**CSRF, 'Content-Type': 'application/json'})
     assert res.status_code == 204, await res.get_data(as_text=True)
     ms.down = True

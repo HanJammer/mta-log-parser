@@ -132,6 +132,8 @@ body.is-resizing {
   color: var(--ink-2);
   text-decoration: none;
   font-weight: 560;
+}
+.nav-link.is-disabled {
   white-space: nowrap;
 }
 .nav-link:hover {

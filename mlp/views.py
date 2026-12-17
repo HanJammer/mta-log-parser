@@ -150,8 +150,12 @@ async def current_login() -> Optional[str]:
             if role is not None:
                 result = session.get('login') or key
                 servers = access.row_servers(await access.get_row('entra', key))
-    if result is None and session:
+    if result is None and session and set(session) != {'entra_pending'}:
+        # an invalid session ends; a Microsoft sign-in in progress (another tab) stays
+        pending = session.get('entra_pending')
         session.clear()
+        if pending:
+            session['entra_pending'] = pending
     g.mlp_login = result
     g.mlp_key = key if result is not None else None
     g.mlp_role = role if result is not None else None

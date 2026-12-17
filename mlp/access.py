@@ -105,9 +105,13 @@ def validate_servers(value) -> Optional[List[str]]:
 async def upsert(mode: str, login: str, fields: Dict[str, Any], by: Optional[str] = None, display: Optional[str] = None):
     """``login`` = the identity key (Entra ID: the oid; ``display`` is then the UPN shown as the login)."""
     tbl, conn = await _table()
-    row = {'id': access_id(mode, login), 'mode': mode, 'login': display or login, **fields}
+    row = {'id': access_id(mode, login), 'mode': mode, **fields}
     if mode == 'entra':
         row['oid'] = login.lower()
+        if display:                 # addressed by oid only: keep the UPN already stored
+            row['login'] = display
+    else:
+        row['login'] = login
     if by is not None:
         row.update(updated_at=r.now(), updated_by=by)
     await run(tbl.insert(row, conflict='update'), conn)

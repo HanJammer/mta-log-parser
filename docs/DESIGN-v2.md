@@ -548,7 +548,7 @@ Tenants are managed in the panel (tab *Exchange Online*); `.env` keeps only what
 | GET `/api/admin/settings` | — | `{groups: [id…], settings: [{key, group, type, value, default, env, source: "default"\|"env"\|"panel", secret, is_set, bootstrap, shell, applies, description, choices, min, max, optional, restart_pending, updated_at, updated_by, error}]}`; secrets have `value: null` and `is_set`; `restart_pending` when an `applies: restart` value differs from the one the process started with. |
 | PUT `/api/admin/settings` | `{values: {KEY: value}, reset: [KEY]}` | all validated first, then saved together; `200` = the GET answer; `400 INVALID_SETTINGS` with `errors: {KEY: message}`. Bootstrap keys -> error. A secret value `""` or `null` in `values` = unset (like reset). |
 | GET `/api/admin/access` | — | `{auth_mode, ldap_groups, users: [{login, key, mode, role, account, default, servers, last_login, updated_at, updated_by}], servers: [{host, admin_only, seen}], admin_only: [...], default_access}`. `users`: local accounts (local mode) plus every login with its own entry in `user_access`; `account`: a local account exists; `default: true` = no own server list (`DEFAULT_SERVER_ACCESS` applies, `servers: null`), otherwise `servers: null` = every server; LDAP / Entra `role` = the role of the last login (LDAP: `admin` for everyone when no groups are configured); `key` = the value to use in the URLs below (the login; the `oid` for Entra users, 2.11). `ldap_groups`: LDAP mode only, group names configured. `servers` = every host in the data (`seen: true`) plus `ADMIN_ONLY_SERVERS` entries without data yet. |
-| PUT `/api/admin/access/<login>` | `{servers: null\|[...]}` | upsert for the current auth mode (an LDAP login before its first login, too; Entra: a UPN is resolved to its `oid` through Graph, `404` / `503 ENTRA_UNREACHABLE`); `200 {login, servers}` |
+| PUT `/api/admin/access/<login>` | `{servers: null\|[...]}` | upsert for the current auth mode (an LDAP login before its first login, too; Entra: a UPN is resolved to its `oid` through Graph, `404` / `503 ENTRA_UNREACHABLE`); `200 {login, servers}` (Entra: `{login, key, servers}`, `login` = the UPN) |
 | DELETE `/api/admin/access/<login>` | — | `204`; back to `DEFAULT_SERVER_ACCESS` |
 | PUT `/api/admin/servers` | `{admin_only: [...], default_access?}` | stores `ADMIN_ONLY_SERVERS` / `DEFAULT_SERVER_ACCESS` (settings store, audited); `200` = GET access |
 | POST `/api/admin/ldap-test` | `{login}` | `{ok, lines: [...]}` - the steps of `manage.py ldaptest` without the user bind, plus groups and the resulting role |
@@ -600,7 +600,8 @@ and revoke tokens at any time.
 - Every request re-evaluates the owner: the token's auth mode must be the current one; a local owner must still
   exist (its role is read from `user_access`); an LDAP owner's role comes from a server-side role cache with the
   session rules (re-checked every `ROLE_RECHECK_MINUTES` and at once when the group settings change; LDAP
-  unreachable: a known role stays and the next check is a minute later, no known role -> `503 LDAP_UNREACHABLE`).
+  unreachable: a known role stays and the next check is a minute later, no known role -> `503 LDAP_UNREACHABLE`;
+  2.11: Entra ID owners the same, by oid, `503 ENTRA_UNREACHABLE`).
   No role, a deleted owner, an expired, revoked or unknown token -> `401 INVALID_TOKEN` (one generic message; the
   reason goes to the log with the token prefix and owner, never the token).
 - Revoking deletes the row (audited: `API token <prefix> (<name>) of <owner> revoked by <login>`). Deleting a local

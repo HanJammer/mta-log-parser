@@ -40,8 +40,9 @@ async def tokens_create():
         return api.error('TOKENS_NOT_ALLOWED', 'Operators may not create API tokens here.', 403)
     body = await _json_body()
     try:
-        value, entry = await tokens.create(auth.auth_mode(), g.mlp_key, body, host_scope(), g.mlp_login,
-                                           display=g.mlp_login)
+        mode = auth.auth_mode()
+        value, entry = await tokens.create(mode, g.mlp_key, body, host_scope(), g.mlp_login,
+                                           display=g.mlp_login if mode == 'entra' else None)
     except tokens.InvalidInput as e:
         return api.error('INVALID_TOKEN', 'Some values are not valid.', 400, extra={'errors': e.errors})
     except OverflowError as e:
