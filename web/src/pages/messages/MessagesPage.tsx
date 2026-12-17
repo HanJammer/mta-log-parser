@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Filter, Inbox, RotateCcw, TriangleAlert } from 'lucide-react';
+import { Filter, Inbox, ListTree, RotateCcw, TriangleAlert } from 'lucide-react';
 import { useEmails, useSession } from '../../api/hooks';
 import { visibleColumns, type CellCtx } from '../../lib/columns';
 import { emptyFilters, withTextFilter, withoutTextFilter, type Op, type TextField } from '../../lib/filters';
@@ -68,6 +68,13 @@ export function MessagesPage() {
     el?.scrollIntoView({ block: 'nearest' });
   }, [state.msg]);
 
+  // one entry per mail: remembered as a preference, mirrored in the URL (`unique`) only when it differs from it
+  const toggleThreads = useCallback(() => {
+    const next = !state.threads;
+    setPrefs({ threads: next });
+    update({ threads: next, page: 1 });
+  }, [state.threads, update]);
+
   const count = q.data?.count ?? 0;
   const filterRowCount = state.filters.text.length;
 
@@ -84,6 +91,9 @@ export function MessagesPage() {
         <div className="filterbar-row2">
           <ActiveFilters filters={state.filters} setFilters={setFilters} hint />
           <div className="filterbar-actions">
+            <Button icon={<ListTree size={16} />} pressed={!!state.threads} onClick={toggleThreads} title={t('thread.toggleHint')}>
+              <span className="hide-sm">{t('thread.toggle')}</span>
+            </Button>
             <Button
               icon={<Filter size={16} />}
               pressed={prefs.showFilterRow}
@@ -128,6 +138,7 @@ export function MessagesPage() {
               onColumnFilter={onColumnFilter}
               showFilterRow={prefs.showFilterRow}
               busy={q.isFetching && q.isPlaceholderData}
+              threads={!!state.threads}
             />
             {rows.length === 0 && (
               <Empty icon={<Inbox size={28} />} title={t('table.empty')}>

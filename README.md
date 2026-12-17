@@ -149,6 +149,24 @@ filter in the API (`/api/emails?<field>=text`, `<field>__not=text`, `<field>__eq
 | More than one recipient | `multiple` | `multiple__eq=true` |
 | Raw log lines | `log_lines` | full-text, needs a time range |
 
+### One mail, several sources: grouping and the message flow
+
+The same mail often shows up more than once: a Postfix relay, then an email-oauth2-proxy, then an Exchange Online
+tenant, and every one of them is an entry in the list. Entries with the same Message-ID form a *thread*.
+
+- **Group by mail** (button above the list, off by default, remembered in the browser): the list shows each mail once,
+  by its earliest entry, and counts mails instead of entries. A `+N` button in front of a row unfolds the other entries
+  of that mail below it, with the same columns (keyboard: `→` / `←` on a focused row). Filters apply to the entry that
+  is shown, so `Server = tenant-a` with grouping on lists only the mails whose first entry is in that tenant. In the
+  API: `/api/emails?unique=1` (also `/api/stats?...&unique=1`).
+- **Message flow** (message details): the route of the mail through all sources in time order - the client, each
+  server, proxy or tenant with its time, status and the delay since the previous step, then the recipients - and the
+  same steps as a small table. Hover a step to find it in the list, click it to open it.
+
+The importer keeps `thread_size` and `thread_first` up to date on every save. After the upgrade to 2.8 the first import
+runs compute them for the existing data in the background of the import (up to 5 minutes per run, logged as
+`Threads: ...`); until then older entries may still show up twice in the grouped list.
+
 ## Dockerized usage (recommended)
 
 **Requirements:** Docker with the compose plugin.
@@ -281,7 +299,7 @@ prints a few records of the last hour (with the reason and a hint if something i
   records with the same Message-ID and sender are one entry (2.7.1; 2.7.0 made one entry per trace id - its entries
   are replaced on the first run of 2.7.1). The same mail sent through a
   Postfix relay or email-oauth2-proxy and seen in a tenant is listed once per source: the message details show the
-  others under **Related messages** (same Message-ID).
+  others under **Message flow** (same Message-ID; see [grouping and the message flow](#one-mail-several-sources-grouping-and-the-message-flow)).
 - Only the global Microsoft 365 cloud (graph.microsoft.com).
 
 ## Upgrading

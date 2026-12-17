@@ -57,20 +57,26 @@ the related messages API and the threads; `thread_timestamp` (2.8, sparse): `tim
 
 ### Threads (2.8, `mlp/threads.py`)
 
-- Every save (`save_documents`: mail logs, incremental import, Exchange Online) and every delete (housekeeping, milter
-  hand-off stubs, the Exchange Online 2.7.0 -> 2.7.1 migration) recomputes `thread_size`/`thread_first` of the message
-  keys it touched: the keys of the saved documents, the keys those documents had before (read before the insert, a
-  changed Message-ID) and the keys of the deleted ones. A whole thread is read through the `message_key` index and only
-  documents whose values change are written.
-- A document without a Message-ID is saved with `thread_size` 1, `thread_first` true. A document with one is saved
-  without both fields (the insert drops stored values), so it sits in `thread_pending` until its thread is computed
-  right after the save; an import that dies in between leaves it there.
+- Save (`save_documents`: mail logs, incremental import, Exchange Online): before the insert the stored threads of the
+  message keys the documents have, and had (a changed Message-ID; read by id), are read through the `message_key` index
+  (only `id`, key, `timestamp` and the two fields); the documents are saved with their values (each document is written
+  once, an unchanged one stays unchanged), the other stored entries of those threads whose values change are updated
+  after the insert. A document without a Message-ID is its own thread (`thread_size` 1, `thread_first` true). If the
+  threads cannot be read, the documents are saved without the fields (stored values dropped) and computed after the
+  save.
+- Deletes (housekeeping, milter hand-off stubs moved to `handoff_stubs`, the Exchange Online 2.7.0 -> 2.7.1 migration)
+  read the keys of the deleted documents that share a thread and recompute those threads afterwards.
 - Backfill: at the end of each import run the documents in `thread_pending` (all of them after the upgrade to 2.8; else
-  only what an interrupted run left) are computed in batches of 2000, at most 300 s per run (the next run goes on),
-  progress logged. Idempotent; safe to interrupt. Until it is done, uncomputed documents count as the first of their
-  thread (the `unique` list may show duplicates for a while).
-- Concurrency: only the importer writes (one run at a time, `flock` in `run.sh`); the web app only reads. A reader may
-  see a thread mid-update for a moment (two firsts or none); the next save of the thread corrects it.
+  what a failed save left) are computed in batches of 2000, at most 300 s per run (the next run goes on), progress
+  logged. Idempotent; safe to interrupt. Until it is done, uncomputed documents count as the first of their thread (the
+  `unique` list may show duplicates for a while).
+- Concurrency: only the importer writes (one run at a time, `flock` in `run.sh`); the web app only reads and may see a
+  thread mid-update for a moment (two firsts or none). A run that dies between the insert and the updates of the other
+  entries leaves stale values in those; the next run reads the same messages again (the incremental import and
+  Exchange Online advance their position only after a clean save, a full read re-reads everything) and its save
+  corrects them.
+- Access rules: `thread_size` counts the entries of all sources; with per-server access a user may see `+N` for
+  entries they cannot open, and `unique=1` hides a mail whose first entry is on a server they cannot see.
 
 ## Parser / importer
 
@@ -344,6 +350,15 @@ Emails table requirements:
 - Click a cell value → add it as a filter. Sort by clicking a sortable column header.
 - Pagination, page size, auto-refresh, "processing" banner (from `/api/process_check`).
 - Share link: the URL query string mirrors the filters.
+- Group by mail (2.8, toggle in the filter bar, off by default; preference `threads`, in the URL as `unique=1|0` only when
+  it differs from the preference): the list asks for `unique=1`; a row whose `thread_size` > 1 has a `+N` button in a
+  leading column that loads the other entries (`/api/related/<id>`) and shows them nested below it with the same columns
+  (`aria-expanded`; `→` / `←` on a focused row expand / collapse, `←` on a nested row goes to its first entry).
+- Drawer, "Message flow" (2.8; replaces 2.7's "Related messages"): the open entry and `/api/related/<id>` ordered by
+  time as a route - client (of the first entry) -> each entry (host, service, time, status icon + colour) with the time
+  since the previous one on the leg -> recipients (of the last entry, with status icons) and relay - plus a compact
+  table of the same steps. Hover/focus marks the step in the route, the table and the message list behind the drawer;
+  click opens it.
 - Export to Excel (`.xlsx`, SheetJS): current page or all matching rows (up to `MAX_LIMIT`), visible
   columns only, in visible order; multi-recipient rows list recipients and relays joined with `, `.
   Optional second sheet "Recipients" with one row per recipient delivery.

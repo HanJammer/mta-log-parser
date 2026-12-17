@@ -75,6 +75,8 @@ export interface ListState {
   dir: SortDir;
   /** id of the message open in the detail drawer */
   msg?: string;
+  /** one entry per mail (`unique=1`): the others of its thread open inline. Absent = off. */
+  threads?: boolean;
 }
 
 export const DEFAULT_ORDER = 'timestamp';
@@ -119,8 +121,15 @@ function splitList(value: string | null): string[] {
     .filter(Boolean);
 }
 
+/** `unique` in the URL: explicit on/off, else the user's preference. */
+function parseThreads(value: string | null, fallback: boolean): boolean {
+  if (value === '1' || value === 'true') return true;
+  if (value === '0' || value === 'false') return false;
+  return fallback;
+}
+
 /** Reads the list state from the page URL. Unknown parameters are ignored. */
-export function parseSearch(search: URLSearchParams, defaultRange: RangePreset): ListState {
+export function parseSearch(search: URLSearchParams, defaultRange: RangePreset, defaultThreads = false): ListState {
   const filters = emptyFilters(defaultRange);
   for (const [key, raw] of search.entries()) {
     const value = raw.trim();
@@ -169,6 +178,7 @@ export function parseSearch(search: URLSearchParams, defaultRange: RangePreset):
     order: (SORT_FIELDS as readonly string[]).includes(order) ? order : DEFAULT_ORDER,
     dir,
     msg: search.get('msg') ?? undefined,
+    threads: parseThreads(search.get('unique'), defaultThreads),
   };
 }
 
@@ -187,6 +197,8 @@ export interface ToSearchOptions {
   defaultRange: RangePreset;
   /** write relative ranges as absolute timestamps (for share links) */
   absolute?: boolean;
+  /** the user's preference for `threads`: the URL carries `unique` only when the state differs (or `absolute`) */
+  defaultThreads?: boolean;
   now?: number;
 }
 
@@ -203,6 +215,9 @@ export function toSearchParams(state: ListState, opts: ToSearchOptions): URLSear
     if (r.lt) p.set('timestamp__lt', r.lt);
   } else if (range !== opts.defaultRange) {
     p.set('range', range);
+  }
+  if (state.threads !== undefined) {
+    if (opts.absolute ? state.threads : state.threads !== !!opts.defaultThreads) p.set('unique', state.threads ? '1' : '0');
   }
   if (state.order !== DEFAULT_ORDER) p.set('order', state.order);
   if (state.dir !== 'desc') p.set('order_dir', state.dir);

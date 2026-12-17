@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type Query } from './client';
-import type { Email, EmailList, Facets, HostStats, Session, TimelinePoint, TopRecipient, TopRelay, TopSender, User, RelatedEmail } from './types';
+import type { Email, EmailList, Facets, HostStats, Session, TimelinePoint, TopRecipient, TopRelay, TopSender, User, RelatedList } from './types';
 import { toApiFilterQuery, type Filters, type ListState } from '../lib/filters';
 
 export const keys = {
@@ -33,12 +33,13 @@ export function emailsQuery(state: ListState, limit: number, now = Date.now()): 
     limit,
     order: state.order,
     order_dir: state.dir,
+    ...(state.threads ? { unique: 1 } : {}),
   };
 }
 
 export function useEmails(state: ListState, limit: number, refreshSec: number, enabled: boolean) {
   return useQuery({
-    queryKey: keys.emails({ f: state.filters, page: state.page, order: state.order, dir: state.dir, limit }),
+    queryKey: keys.emails({ f: state.filters, page: state.page, order: state.order, dir: state.dir, limit, threads: !!state.threads }),
     // No AbortSignal: cancelling an in-flight request makes the server drop the query mid-way,
     // which can break its shared RethinkDB connection for concurrent requests.
     queryFn: () => api.get<EmailList>('/emails', emailsQuery(state, limit)),
@@ -49,11 +50,13 @@ export function useEmails(state: ListState, limit: number, refreshSec: number, e
   });
 }
 
-export function useRelated(id: string | undefined) {
+/** The other entries of the thread (same Message-ID), oldest first; `total` may exceed the 50 returned. */
+export function useRelated(id: string | undefined, enabled = true) {
   return useQuery({
     queryKey: keys.related(id ?? ''),
-    queryFn: () => api.get<{ result: RelatedEmail[] }>(`/related/${encodeId(id!)}`).then((r) => r.result),
-    enabled: !!id,
+    queryFn: () => api.get<RelatedList>(`/related/${encodeId(id!)}`).then((r) => ({ rows: r.result, total: r.total ?? r.result.length })),
+    enabled: !!id && enabled,
+    staleTime: 30_000,
     retry: false,
   });
 }
