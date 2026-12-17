@@ -1,7 +1,7 @@
 <h1><img align="center" width="64" height="64" src="docs/logo.svg" alt=""> MTA Log Parser with React Web UI</h1>
 
-MTA Log Parser (MLP) reads the logs of SMTP servers (**postfix**; also exim - see
-[this page](https://github.com/drlight17/mta-log-parser/wiki/Exim-and-correct-log-parsing) -, sendmail and
+MTA Log Parser (MLP) reads the logs of SMTP servers (**postfix**; also exim (see
+[this page](https://github.com/drlight17/mta-log-parser/wiki/Exim-and-correct-log-parsing)), sendmail and
 Microsoft Exchange), the logs of [email-oauth2-proxy](https://github.com/simonrob/email-oauth2-proxy) and the message
 trace of Exchange Online tenants. It stores every message as a queryable document in
 [RethinkDB](https://rethinkdb.com/) and lets you trace mail in a web UI: who sent what to whom, through which server,
@@ -40,8 +40,9 @@ React.
 - **[Administration panel](#administration-settings-roles-and-server-access)** - every setting in the browser
   (`.env` only for bootstrap values), administrator and operator roles (local or from LDAP groups), per-server access,
   Exchange Online tenants with encrypted secrets.
-- **Incremental import** - only new lines are read; rotation, copytruncate and `.gz` files are recognised by content.
-- **Reverse DNS** - PTR names for clients logged as `unknown`.
+- **Incremental import** (postfix, opt-in) - only new lines are read; rotation, copytruncate and `.gz` files are
+  recognised by content.
+- **Reverse DNS** (opt-in) - PTR names for clients logged as `unknown`.
 - **6 UI languages** - English, German, French, Polish, Russian, Ukrainian.
 - **Security hardening** - fixes for the problems found in a review of 1.8.5, hashed passwords, CSRF guard, login
   throttling, strict Content-Security-Policy, non-root container (see [Security](#security)).
@@ -50,9 +51,9 @@ React.
 
 | | |
 |---|---|
-| ![Message list in the dark theme with column filters and a per-recipient status in the recipient column](docs/screenshots/messages-dark-filters.png) | ![Message details with the message flow through a mail server, a proxy and a tenant](docs/screenshots/message-drawer.png) |
-| ![Flows: the log sources as a graph of the mail between them](docs/screenshots/flows.png) | ![Statistics in the dark theme: per server, top senders, recipients and relays, timeline](docs/screenshots/stats-dark.png) |
-| ![Administration > Settings: every setting with its value and where it comes from](docs/screenshots/admin-settings.png) | ![Administration > Users & access: roles and the servers each user may see](docs/screenshots/admin-access.png) |
+| ![Message list in the dark theme with filters and per-recipient statuses](docs/screenshots/messages-dark-filters.png) | ![Message details with the message flow](docs/screenshots/message-drawer.png) |
+| ![Flows: the mail between the log sources as a graph](docs/screenshots/flows.png) | ![Statistics, dark theme](docs/screenshots/stats-dark.png) |
+| ![Administration > Settings](docs/screenshots/admin-settings.png) | ![Administration > Users & access](docs/screenshots/admin-access.png) |
 
 ## Compared with upstream 2.1.0
 
@@ -61,7 +62,7 @@ extend the Vue UI. Both lines are maintained independently. A summary as of upst
 [README](https://github.com/drlight17/mta-log-parser) and
 [CHANGES](https://github.com/drlight17/mta-log-parser/blob/master/CHANGES.md) for its side):
 
-| Feature | upstream 2.1.0 | this project |
+| Feature | upstream 2.1.0 | this fork |
 |---|---|---|
 | Web UI | Vue 3 with Fomantic UI | React single-page app on a JSON API |
 | UI languages | English, Russian | English, German, French, Polish, Russian, Ukrainian |
@@ -73,11 +74,11 @@ extend the Vue UI. Both lines are maintained independently. A summary as of upst
 | Grouping by Message-ID, message flow, Flows graph | - | yes |
 | Hidden archive recipients, SRS senders, failed SASL logins, milter hand-off, reverse DNS | - | yes |
 | Import loop inside the container | yes, with a "Parse now" button and parsing status in the UI | yes |
-| Incremental import (`PARSE_REMEMBER_POSITION`) | every MTA, by byte position | postfix only, files recognised by content, messages that span runs completed |
+| Incremental import (`PARSE_REMEMBER_POSITION`) | yes, not limited to postfix; rotated files drained from their remembered offset, inode/content matching, gzip and copytruncate | postfix only; files recognised by content (rotation, copytruncate, `.gz`), messages that span runs completed from their saved lines |
 | Parser patterns from `.env` (`PARSER_*_REGEX`) | yes; a bad pattern stops the parser | yes; a bad pattern is logged and ignored |
-| Text filters | up to 5, AND / OR, each can be switched off | any number, one per column, AND; contains / does not contain / is exactly |
+| Text filters | up to 5, AND / OR, each can be switched off | any number on any column, AND; contains / does not contain / is exactly |
 | Columns | hide from the header menu, reorder by dragging the table headers (drop outside the table to hide) | column chooser: show, hide, reorder by drag or arrow buttons |
-| Excel export | current page or all rows, coloured status rows | visible columns, current page or all rows, optional sheet of all deliveries |
+| Excel export | visible columns in their custom order, current page or all rows, coloured status rows | visible columns, current page or all rows, optional sheet of all deliveries |
 | Statistics | status charts, top senders and recipients | per server, top senders / recipients / relays, timeline |
 | Accounts | local or LDAP, "Remember me" | local or LDAP (several servers, several login attributes, `ldaptest`), session lifetime setting |
 | Roles and per-server access | - | administrator / operator, servers per user |
@@ -89,10 +90,12 @@ extend the Vue UI. Both lines are maintained independently. A summary as of upst
 | API | endpoints for its own UI | documented JSON API ([docs/DESIGN-v2.md](docs/DESIGN-v2.md)) |
 | Tests | - | pytest suites for the parser, importer and API |
 
-### What this project adds, by area
+### What this fork adds, by area
 
-Everything below is new or reworked compared with drlight17/mta-log-parser 1.8.5, the version this project started
-from (the release a version appeared in is in brackets; details in [CHANGES.md](CHANGES.md)).
+Everything below is new or reworked compared with drlight17/mta-log-parser 1.8.5, the version this fork started
+from (the release a version appeared in is in brackets; details in [CHANGES.md](CHANGES.md)). Upstream's own 2.x has
+some of these in its own form too (the import loop, `PARSER_*_REGEX`, `EXCLUDE_GUI_COLUMNS`, NOQUEUE rejects, hashed
+passwords, an incremental import); the table above compares the two.
 
 **Mail servers and log files**
 
@@ -377,7 +380,7 @@ recipient's status message.
    `openssl req -x509 -newkey rsa:2048 -nodes -days 730 -subj "/CN=mlp-message-trace" -keyout key.pem -out cert.pem`
    (upload `cert.pem`, give MLP both: `cat cert.pem key.pem > company-b.pem`).
 
-![Administration > Exchange Online: tenants with their sign-in, certificate expiry and last import](docs/screenshots/admin-exchange-online.png)
+![Administration > Exchange Online: the tenants](docs/screenshots/admin-exchange-online.png)
 
 **Configuration** (2.9): **Administration > Exchange Online** -> **Add tenant**: `name` (shown as the server),
 directory (tenant) ID, application (client) ID, and either the client secret or the certificate file (PEM with its
