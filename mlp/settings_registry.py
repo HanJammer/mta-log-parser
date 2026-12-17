@@ -467,7 +467,8 @@ REGISTRY: List[Setting] = [
     S('HIDDEN_RECIPIENTS', 'messages', 'list', [], 'Recipients added to (nearly) every message, e.g. an archive copy: '
       'addresses or shell patterns (*@archive.example.com). Kept in the details, left out of the list.',
       convert=_lower_list, **_I),
-    S('IGNORE_DOMAINS', 'messages', 'list', ['localhost', '127.0.0.1'], 'Relay hosts that are not a real delivery.',
+    S('IGNORE_DOMAINS', 'messages', 'list', ['localhost', '127.0.0.1'], 'Messages from or to these domains are not imported '
+      '(e.g. localhost).',
       **_I),
     S('DECODE_SRS', 'messages', 'bool', True, 'Show the original sender of SRS-rewritten senders.', **_I),
     S('IMPORT_SASL_FAILURES', 'messages', 'bool', True, 'Import failed SASL logins as rejected entries.', **_I),
