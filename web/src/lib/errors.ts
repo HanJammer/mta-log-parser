@@ -29,6 +29,9 @@ const KNOWN = new Set([
   'LDAP_CONFIG_ERROR',
 ]);
 
+/** 2.8 codes, localized under `admin.errorCode.<CODE>` */
+const ADMIN_CODES = new Set(['FORBIDDEN', 'NO_ROLE', 'LAST_ADMIN', 'INVALID_SETTINGS', 'INVALID_BODY']);
+
 /** Codes whose server message names the offending field or rule, so it is worth showing. */
 const WITH_DETAIL = new Set(['INVALID_FILTER', 'INVALID_DATE', 'INVALID_PARAMETER', 'INVALID_ACCOUNT', 'INVALID_ORDER']);
 
@@ -42,6 +45,7 @@ export function errorText(err: unknown, t: TFunction): string {
     if (err.code === 'TOO_MANY_ATTEMPTS') {
       return err.retryAfter ? t('errors.code.TOO_MANY_ATTEMPTS_WAIT', { n: Math.ceil(err.retryAfter / 60) }) : t('errors.code.TOO_MANY_ATTEMPTS');
     }
+    if (ADMIN_CODES.has(err.code)) return t(`admin.errorCode.${err.code}`) + (err.code === 'INVALID_BODY' && err.message ? ` ${err.message}` : '');
     if (KNOWN.has(err.code)) {
       const base = t(`errors.code.${err.code}`);
       const detail = WITH_DETAIL.has(err.code) && err.message ? ` ${err.message}` : '';

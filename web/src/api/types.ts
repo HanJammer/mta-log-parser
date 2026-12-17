@@ -107,6 +107,10 @@ export interface Session {
   auth_mode: 'local' | 'ldap';
   needs_setup: boolean;
   version: string;
+  /** 2.8: null when not logged in */
+  role?: 'admin' | 'operator' | null;
+  /** 2.8: servers the user may see, null = all of them */
+  servers?: string[] | null;
   config: SessionConfig;
 }
 
@@ -147,4 +151,6 @@ export interface TimelinePoint {
 
 export interface User {
   login: string;
+  /** 2.8 */
+  role?: 'admin' | 'operator';
 }

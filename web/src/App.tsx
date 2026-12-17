@@ -1,8 +1,8 @@
-import { useEffect, type ReactNode } from 'react';
-import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
+import { lazy, Suspense, useEffect, type ReactNode } from 'react';
+import { MutationCache, QueryCache, QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { onUnauthorized, PREFIX } from './api/client';
+import { ApiError, onUnauthorized, PREFIX } from './api/client';
 import { keys, useSession } from './api/hooks';
 import type { Session } from './api/types';
 import { AppShell } from './shell/AppShell';
@@ -13,8 +13,18 @@ import { AccountsPage } from './pages/accounts/AccountsPage';
 import { Toaster } from './ui/toast';
 import { Splash } from './shell/Splash';
 
-const queryClient = new QueryClient({
+// The administration area is loaded only when an admin opens it.
+const AdminPage = lazy(() => import('./pages/admin/AdminPage'));
+
+/** A 403 FORBIDDEN means the role changed (e.g. LDAP groups): reload the session so the UI follows. */
+function onForbidden(err: unknown) {
+  if (err instanceof ApiError && err.code === 'FORBIDDEN') void queryClient.invalidateQueries({ queryKey: keys.session });
+}
+
+const queryClient: QueryClient = new QueryClient({
   defaultOptions: { queries: { refetchOnWindowFocus: false } },
+  queryCache: new QueryCache({ onError: onForbidden }),
+  mutationCache: new MutationCache({ onError: onForbidden }),
 });
 
 /** On a 401 from any data call: mark the session as gone and go to the login screen. */
@@ -50,6 +60,17 @@ function Protected({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+/** Administrators only; others go back to the messages. */
+function AdminOnly({ children }: { children: ReactNode }) {
+  const session = useSession().data;
+  if (session?.role !== 'admin') return <Navigate to="/" replace />;
+  return (
+    <Suspense fallback={<Splash />}>
+      {children}
+    </Suspense>
+  );
+}
+
 function ToasterHost() {
   const { t } = useTranslation();
   return <Toaster closeLabel={t('common.close')} />;
@@ -73,6 +94,14 @@ export function App() {
             <Route index element={<MessagesPage />} />
             <Route path="stats" element={<StatsPage />} />
             <Route path="accounts" element={<AccountsPage />} />
+            <Route
+              path="admin/*"
+              element={
+                <AdminOnly>
+                  <AdminPage />
+                </AdminOnly>
+              }
+            />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>

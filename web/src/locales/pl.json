@@ -404,5 +404,175 @@
   "footer": {
     "main": "MTA Log Parser {{version}} (fork) © 2023–{{year}} drlight i współtwórcy, na licencji <lic>GNU AGPL v3</lic> | <src>Kod źródłowy tego forka</src> | <up>Projekt bazowy</up>",
     "privex": "Na bazie Postfix Log Parser 1.1.2 © 2019 Privex Inc., na licencji <lic>GNU AGPL v3</lic> | <src>Kod źródłowy na GitHubie</src>"
+  },
+  "admin": {
+    "nav": "Administracja",
+    "title": "Administracja",
+    "lead": "Ustawienia tej instalacji, role i serwery widoczne dla każdego użytkownika.",
+    "tabs": "Sekcje administracji",
+    "tab": {
+      "settings": "Ustawienia",
+      "access": "Użytkownicy i dostęp"
+    },
+    "role": {
+      "admin": "Administrator",
+      "operator": "Operator",
+      "adminHint": "Widzi wszystkie serwery, zarządza ustawieniami i użytkownikami.",
+      "operatorHint": "Pracuje na wiadomościach przydzielonych mu serwerów."
+    },
+    "users": {
+      "role": "Rola"
+    },
+    "group": {
+      "general": "Ogólne",
+      "access": "Dostęp do serwerów",
+      "sessions": "Sesje i logowanie",
+      "ldap": "LDAP",
+      "ldap_groups": "Grupy LDAP i role",
+      "import": "Import",
+      "messages": "Wiadomości",
+      "parser": "Wzorce parsera",
+      "oauth2_proxy": "email-oauth2-proxy",
+      "exchange_online": "Exchange Online",
+      "dns": "Odwrotny DNS",
+      "bootstrap": "Środowisko (tylko .env)"
+    },
+    "groupIntro": {
+      "access": "Administratorzy zawsze widzą wszystkie serwery. Listy poszczególnych użytkowników są na karcie Użytkownicy i dostęp.",
+      "ldap": "Działa, gdy ustawiono LDAP_CONNECT; bez niego logowanie odbywa się kontami lokalnymi.",
+      "ldap_groups": "Bez grup każdy użytkownik LDAP jest administratorem, jak w poprzednich wersjach. Z grupami rola jest sprawdzana przy logowaniu i ponownie co ROLE_RECHECK_MINUTES.",
+      "import": "Importer odczytuje je na początku następnego przebiegu.",
+      "parser": "Własne wyrażenie regularne zastępuje wbudowane dla danego pola; puste - zostaje wzorzec wbudowany.",
+      "bootstrap": "Potrzebne, zanim da się odczytać bazę, więc ustawia się je w środowisku (.env) i wymagają restartu. Tu tylko do odczytu."
+    },
+    "source": {
+      "default": "Domyślna",
+      "env": "Z .env",
+      "panel": "Ustawiona tutaj",
+      "bootstrap": "Tylko .env",
+      "shell": "run.sh / compose"
+    },
+    "applies": {
+      "import": "Działa od następnego importu",
+      "restart": "Wymaga restartu",
+      "restartPending": "Czeka na restart"
+    },
+    "settings": {
+      "groups": "Grupy ustawień",
+      "search": "Szukaj ustawień",
+      "noMatch": "Żadne ustawienie nie pasuje",
+      "noMatchHint": "Szukaj po nazwie (np. LDAP_TIMEOUT) albo po słowie z opisu.",
+      "on": "Włączone",
+      "off": "Wyłączone",
+      "empty": "puste",
+      "notSet": "nie ustawiono",
+      "emptyOff": "Puste = wyłączone",
+      "secretSet": "Zapisane - wpisz nową wartość, aby ją zastąpić",
+      "secretUnset": "Nie ustawiono",
+      "secretIsSet": "Ustawione (ukryte)",
+      "changedBy": "zmienił(a) {{who}}, {{when}}",
+      "resetToEnv": "Wróć do wartości z .env ({{value}})",
+      "resetToDefault": "Wróć do domyślnej ({{value}})",
+      "removeSecret": "Usuń zapisaną wartość",
+      "keep": "Zostaw obecną wartość",
+      "undo": "Cofnij",
+      "unsaved": "Nie zapisano",
+      "willReset": "Zostanie przywrócona przy zapisie",
+      "unsavedRegion": "Niezapisane zmiany",
+      "pending_one": "{{count}} niezapisana zmiana",
+      "pending_few": "{{count}} niezapisane zmiany",
+      "pending_many": "{{count}} niezapisanych zmian",
+      "pending_other": "{{count}} niezapisanej zmiany",
+      "invalid_one": "{{count}} wartość do poprawienia",
+      "invalid_few": "{{count}} wartości do poprawienia",
+      "invalid_many": "{{count}} wartości do poprawienia",
+      "invalid_other": "{{count}} wartości do poprawienia",
+      "discard": "Odrzuć",
+      "save": "Zapisz zmiany",
+      "saved_one": "Zapisano {{count}} zmianę",
+      "saved_few": "Zapisano {{count}} zmiany",
+      "saved_many": "Zapisano {{count}} zmian",
+      "saved_other": "Zapisano {{count}} zmiany",
+      "switchTitle": "Zmienić sposób logowania?",
+      "switchToLdap": "Po ustawieniu LDAP_CONNECT logowanie odbywa się kontami LDAP, a konta lokalne przestają działać - także Twoje. Najpierw sprawdź ustawienia LDAP. Jeśli stracisz dostęp, \"run.sh settings reset LDAP_CONNECT\" przywróci konta lokalne.",
+      "switchToLocal": "Bez LDAP_CONNECT logowanie znowu odbywa się kontami lokalnymi, a loginy LDAP przestają działać - także Twój, jeśli zalogowano Cię przez LDAP.",
+      "switchConfirm": "Zapisz i przełącz"
+    },
+    "ldapCheck": {
+      "title": "Sprawdź login LDAP",
+      "lead": "Wyszukuje login według zapisanych ustawień, bez hasła: wpis użytkownika, grupy i wynikającą z nich rolę. Zmienione ustawienia najpierw zapisz.",
+      "login": "Login",
+      "run": "Sprawdź",
+      "running": "Sprawdzanie...",
+      "ok": "Znaleziono",
+      "failed": "Sprawdzenie nie powiodło się"
+    },
+    "access": {
+      "serversTitle": "Serwery",
+      "serversLead": "Serwery oznaczone jako tylko dla administratorów są ukryte przed operatorami, nawet jeśli są na ich liście.",
+      "defaultLabel": "Użytkownicy bez własnej listy widzą",
+      "defaultAll": "Wszystkie serwery",
+      "defaultNone": "Żaden serwer",
+      "noServers": "W danych nie ma jeszcze serwerów.",
+      "noData": "jeszcze bez danych",
+      "adminOnly": "Tylko administratorzy",
+      "usersTitle": "Użytkownicy",
+      "addLdap": "Dodaj login LDAP",
+      "localLead": "Role i serwery kont lokalnych. Konta zakłada się i usuwa na stronie Konta.",
+      "ldapLead": "Role wynikają z grup LDAP przy każdym logowaniu. Tutaj wybierasz serwery, także dla loginu, który jeszcze się nie logował.",
+      "ldapNoGroups": "Nie ustawiono grup LDAP, więc każdy użytkownik LDAP jest administratorem i widzi wszystkie serwery. Grupy ustawisz w Ustawieniach, w sekcji Grupy LDAP i role.",
+      "noUsers": "Brak użytkowników",
+      "noUsersLdap": "Użytkownicy LDAP pojawiają się tu po pierwszym logowaniu - możesz też dodać login.",
+      "servers": "Serwery",
+      "lastLogin": "Ostatnie logowanie",
+      "actions": "Akcje",
+      "never": "nigdy",
+      "edit": "Serwery",
+      "editFor": "Serwery użytkownika {{login}}",
+      "roleOf": "Rola użytkownika {{login}}",
+      "roleChanged": "{{login}} ma teraz rolę: {{role}}",
+      "roleFromGroups": "Z grup LDAP przy ostatnim logowaniu",
+      "roleUnknown": "jeszcze się nie logował(a)",
+      "allAdmin": "Wszystkie serwery (administrator)",
+      "all": "Wszystkie serwery",
+      "none": "Żaden serwer",
+      "byDefaultAll": "Domyślnie: wszystkie serwery",
+      "byDefaultNone": "Domyślnie: żaden serwer",
+      "dialogTitle": "Serwery użytkownika {{login}}",
+      "adminNote": "Administratorzy zawsze widzą wszystkie serwery; ten wybór zacznie działać po zmianie roli na operatora.",
+      "modeDefault": "Dostęp domyślny",
+      "modeAll": "Wszystkie serwery",
+      "modeAllHint": "Poza serwerami tylko dla administratorów.",
+      "modeList": "Tylko te serwery",
+      "otherServer": "Nazwa innego serwera",
+      "add": "Dodaj",
+      "badServer": "Użyj liter, cyfr, kropek, myślników i podkreśleń.",
+      "emptyList": "Nie wybrano serwera: ten użytkownik nie zobaczy żadnych wiadomości.",
+      "ldapLoginHint": "Login, który MLP pokazuje po zalogowaniu (pierwszy LDAP_USERNAME_ATTR); wielkość liter nie ma znaczenia.",
+      "save": "Zapisz",
+      "saved": "Zapisano serwery użytkownika {{login}}"
+    },
+    "errorCode": {
+      "FORBIDDEN": "To mogą zrobić tylko administratorzy.",
+      "NO_ROLE": "Twoje konto nie ma dostępu do tego parsera logów. Poproś administratora o dodanie do właściwej grupy LDAP.",
+      "LAST_ADMIN": "Ostatni administrator nie może stracić roli ani zostać usunięty.",
+      "INVALID_SETTINGS": "Niektóre wartości są niepoprawne.",
+      "INVALID_BODY": "Nie zrozumiano żądania."
+    },
+    "choice": {
+      "DEFAULT_SERVER_ACCESS": {
+        "all": "Wszystkie serwery",
+        "none": "Żaden serwer"
+      },
+      "LDAP_GROUP_MEMBERSHIP": {
+        "memberof": "memberOf użytkownika",
+        "nested": "Grupy zagnieżdżone (Active Directory)",
+        "member": "Wyszukiwanie w grupie (member, uniqueMember, memberUid)"
+      },
+      "LDAP_DEFAULT_ROLE": {
+        "none": "Brak dostępu",
+        "operator": "Operator"
+      }
+    }
   }
 }
