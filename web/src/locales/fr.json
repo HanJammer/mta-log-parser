@@ -645,6 +645,7 @@
       "LOGIN_MAX_FAILURES": "Échecs de connexion autorisés par adresse IP et par identifiant dans la fenêtre de temps (0 = sans limite).",
       "LOGIN_MAX_FAILURES_IP": "Échecs de connexion autorisés par adresse IP, tous identifiants confondus, dans la fenêtre de temps (0 = sans limite).",
       "LOGIN_THROTTLE_WINDOW": "Fenêtre de temps de la limitation des tentatives de connexion (secondes).",
+      "TRUSTED_PROXIES": "Reverse proxys (adresses ou réseaux, p. ex. 172.20.0.0/16 pour un conteneur Traefik ou nginx) dont l’en-tête X-Forwarded-For désigne le client ; la limitation des connexions échouées et les journaux utilisent alors l’adresse du client. Vide = le client est l’adresse de la connexion.",
       "ROLE_RECHECK_MINUTES": "LDAP : intervalle de revérification de l'appartenance aux groupes d'un utilisateur connecté (minutes).",
       "LDAP_CONNECT": "Serveurs LDAP (séparés par des espaces ou des virgules), essayés dans cet ordre lorsque l'un d'eux est injoignable. Vide = comptes locaux. Une modification change immédiatement la méthode de connexion.",
       "LDAP_VERSION": "Version du protocole LDAP.",

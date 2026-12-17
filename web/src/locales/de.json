@@ -636,6 +636,7 @@
       "LOGIN_MAX_FAILURES": "Erlaubte fehlgeschlagene Anmeldungen pro IP-Adresse und Benutzername innerhalb des Zeitfensters (0 = keine Grenze).",
       "LOGIN_MAX_FAILURES_IP": "Erlaubte fehlgeschlagene Anmeldungen pro IP-Adresse, über alle Benutzernamen zusammen, innerhalb des Zeitfensters (0 = keine Grenze).",
       "LOGIN_THROTTLE_WINDOW": "Zeitfenster für die Begrenzung von Anmeldeversuchen (Sekunden).",
+      "TRUSTED_PROXIES": "Reverse-Proxys (Adressen oder Netze, z. B. 172.20.0.0/16 für einen Traefik- oder nginx-Container), deren X-Forwarded-For-Header den Client angibt; die Sperre nach fehlgeschlagenen Anmeldungen und die Logs verwenden dann die Adresse des Clients. Leer = die Adresse der Verbindung ist der Client.",
       "ROLE_RECHECK_MINUTES": "LDAP: wie oft die Gruppenmitgliedschaft eines angemeldeten Benutzers erneut geprüft wird (Minuten).",
       "LDAP_CONNECT": "LDAP-Server (durch Leerzeichen oder Kommas getrennt), in dieser Reihenfolge versucht, wenn einer nicht erreichbar ist. Leer = lokale Konten. Eine Änderung schaltet die Anmeldemethode sofort um.",
       "LDAP_VERSION": "Version des LDAP-Protokolls.",

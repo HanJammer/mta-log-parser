@@ -7,8 +7,9 @@ import os
 import secrets
 import threading
 import time
+import ipaddress
 from collections import defaultdict, deque
-from typing import Deque, Dict, Optional, Tuple
+from typing import Deque, Dict, List, Optional, Tuple
 
 from mlp import settings
 
@@ -90,6 +91,59 @@ def resolve_secret_key(configured: Optional[str] = None, instance_path: Optional
         os.path.join(instance_path, SECRET_KEY_FILE)
     )
     return key
+
+
+_proxy_nets: Tuple[tuple, list] = ((), [])
+
+
+def _trusted_networks() -> list:
+    global _proxy_nets
+    raw = tuple(settings.trusted_proxies or ())
+    if raw != _proxy_nets[0]:
+        nets = []
+        for item in raw:
+            try:
+                nets.append(ipaddress.ip_network(str(item).strip(), strict=False))
+            except ValueError:
+                log.warning('TRUSTED_PROXIES: %r is not an IP network, ignored', item)
+        _proxy_nets = (raw, nets)
+    return _proxy_nets[1]
+
+
+def _ip(value: str):
+    value = (value or '').strip()
+    if value.startswith('[') and ']' in value:          # [2001:db8::1]:443
+        value = value[1:value.index(']')]
+    try:
+        return ipaddress.ip_address(value)
+    except ValueError:
+        return None
+
+
+def client_ip(remote_addr: Optional[str], forwarded_for: Optional[str]) -> str:
+    """
+    The client's address. Without ``TRUSTED_PROXIES`` (or when the connection does not come from one) it is the
+    connecting address and ``X-Forwarded-For`` is ignored, so a client cannot choose its own address. Behind trusted
+    proxies it is the right-most address of ``X-Forwarded-For`` that is not a trusted proxy itself.
+    """
+    addr = remote_addr or ''
+    nets = _trusted_networks()
+    if not nets or not forwarded_for:
+        return addr
+
+    def trusted(ip) -> bool:
+        return ip is not None and any(ip.version == n.version and ip in n for n in nets)
+
+    if not trusted(_ip(addr)):
+        return addr
+    for hop in reversed([h for h in forwarded_for.split(',') if h.strip()]):
+        ip = _ip(hop)
+        if ip is None:
+            return addr                                 # garbage from the proxy chain: keep the last trusted hop
+        addr = str(ip)
+        if not trusted(ip):
+            return addr
+    return addr
 
 
 def csrf_ok(method: str, headers, mimetype: str) -> bool:

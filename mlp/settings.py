@@ -103,6 +103,7 @@ login_max_failures = _v('LOGIN_MAX_FAILURES')
 login_max_failures_ip = _v('LOGIN_MAX_FAILURES_IP')
 login_throttle_window = _v('LOGIN_THROTTLE_WINDOW')
 role_recheck_minutes = _v('ROLE_RECHECK_MINUTES')
+trusted_proxies = _v('TRUSTED_PROXIES')
 
 # --- LDAP -----------------------------------------------------------------------------------------------------------
 ldap_connect = _v('LDAP_CONNECT')

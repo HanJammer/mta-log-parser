@@ -543,8 +543,30 @@ location /logs/ {
     proxy_pass http://127.0.0.1:8487;
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 }
 ```
+
+With `TRUSTED_PROXIES=127.0.0.1` (the proxy's address; also in **Administration > Settings**) MLP takes the
+client's address from `X-Forwarded-For`, so the login throttling counts each client on its own instead of treating
+everyone as the proxy. Only connections from a listed proxy may set it; other clients cannot choose their address.
+Set `SESSION_COOKIE_SECURE=true` when the UI is served over HTTPS.
+
+## Traefik reverse proxy
+
+[docker-compose.traefik.example.yaml](docker-compose.traefik.example.yaml) is an override for a Traefik that runs in
+Docker (docker provider, an external network `traefik`, an HTTPS entrypoint `websecure`):
+
+```sh
+cp docker-compose.traefik.example.yaml docker-compose.traefik.yaml   # adjust host name, entrypoint, resolver
+docker compose -f docker-compose.yaml -f docker-compose.traefik.yaml up -d --build
+```
+
+It removes the published port (only Traefik reaches MLP), routes `Host(`mlp.example.com`)` (or a path of a shared
+host with `PATH_PREFIX`, which Traefik must not strip) to port 8487, and adds an allow-list of internal networks and
+HSTS. In `.env`: `HOST=0.0.0.0`, `SESSION_COOKIE_SECURE=true` and `TRUSTED_PROXIES` = the subnet of the `traefik`
+network (`docker network inspect traefik`). One router serves everything: the UI, its JSON API, and (when switched
+on) the REST API and the MCP endpoint.
 
 ## Development
 

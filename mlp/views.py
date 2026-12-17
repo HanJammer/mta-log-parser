@@ -19,7 +19,7 @@ from mlp import access, api, auth, config_store, settings, stats, threads
 from mlp.core import get_rethink, message_key, run
 from mlp.queries import (NO_SERVERS, THREAD_INDEX, FilterError, Filters, apply_filters, host_scope, host_scope_predicate,
                          parse_filters, parse_order, set_host_scope)
-from mlp.security import csrf_ok
+from mlp.security import client_ip, csrf_ok
 from mlp import flows
 
 log = logging.getLogger(__name__)
@@ -238,7 +238,7 @@ async def api_login():
     if len(login) > 256 or len(password) > auth.PASSWORD_MAX_LEN:
         return api.error('INVALID_CREDENTIALS', 'Invalid login or password.', 401)
 
-    ip = request.remote_addr or ''
+    ip = client_ip(request.remote_addr, request.headers.get('X-Forwarded-For'))
     wait = _throttle().retry_after(ip, login)
     if wait:
         return api.error('TOO_MANY_ATTEMPTS', 'Too many failed logins. Try again later.', 429,
@@ -297,7 +297,8 @@ async def api_setup():
         return api.error('ALREADY_SET_UP', 'An account already exists.', 409)
     await access.set_local_role(body['login'], 'admin', None)
     _start_session(body['login'], await auth.get_user(body['login']))
-    log.info('First account %r created from %s', body['login'], request.remote_addr)
+    log.info('First account %r created from %s', body['login'],
+             client_ip(request.remote_addr, request.headers.get('X-Forwarded-For')))
     return jsonify({'login': body['login']}), 201
 
 

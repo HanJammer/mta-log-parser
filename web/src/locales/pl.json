@@ -654,6 +654,7 @@
       "LOGIN_MAX_FAILURES": "Dozwolona liczba nieudanych logowań z jednego adresu IP na jeden login w oknie czasowym (0 = bez limitu).",
       "LOGIN_MAX_FAILURES_IP": "Dozwolona liczba nieudanych logowań z jednego adresu IP, na wszystkie loginy razem, w oknie czasowym (0 = bez limitu).",
       "LOGIN_THROTTLE_WINDOW": "Okno czasowe ograniczania prób logowania (sekundy).",
+      "TRUSTED_PROXIES": "Reverse proxy (adresy lub sieci, np. 172.20.0.0/16 dla kontenera Traefika lub nginx), których nagłówek X-Forwarded-For wskazuje klienta; limit nieudanych logowań i logi używają wtedy adresu klienta. Puste = klientem jest adres, z którego przyszło połączenie.",
       "ROLE_RECHECK_MINUTES": "LDAP: co ile minut ponownie sprawdzać członkostwo zalogowanego użytkownika w grupach.",
       "LDAP_CONNECT": "Serwery LDAP (oddzielone spacjami lub przecinkami), próbowane po kolei, gdy któryś jest nieosiągalny. Puste = konta lokalne. Zmiana od razu przełącza sposób logowania.",
       "LDAP_VERSION": "Wersja protokołu LDAP.",

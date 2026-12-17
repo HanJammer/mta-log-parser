@@ -155,6 +155,25 @@ async def test_login_throttling(client, user):
     assert (await login(client, 'someone', 'bad-password')).status_code == 401
 
 
+async def test_login_throttling_behind_a_trusted_proxy(client, user, monkeypatch):
+    """Behind a reverse proxy every login comes from the proxy: with TRUSTED_PROXIES the limit is per real client."""
+    monkeypatch.setattr(settings, 'trusted_proxies', ['172.20.0.0/16'])
+
+    async def attempt(password, forwarded_for, proxy='172.20.0.5'):
+        return await client.open('/api/login', method='POST', json={'login': 'admin', 'password': password},
+                                 headers={**CSRF, 'X-Forwarded-For': forwarded_for},
+                                 scope_base={'client': (proxy, 40000)})
+
+    for _ in range(settings.login_max_failures):
+        assert (await attempt('bad-password', '198.51.100.7')).status_code == 401
+    assert (await attempt('password123', '198.51.100.7')).status_code == 429      # that client is throttled
+    assert (await attempt('password123', '198.51.100.8')).status_code == 200      # a colleague behind the same proxy
+    # a connection that is not from the proxy cannot pick an address with the header
+    for _ in range(settings.login_max_failures):
+        assert (await attempt('bad-password', '198.51.100.9', proxy='203.0.113.50')).status_code == 401
+    assert (await attempt('password123', '198.51.100.10', proxy='203.0.113.50')).status_code == 429
+
+
 def test_throttle_window_expires():
     t = security.LoginThrottle(max_failures=2, max_failures_ip=100, window=1)
     t.failure('1.2.3.4', 'x')

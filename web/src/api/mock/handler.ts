@@ -9,6 +9,7 @@
  */
 import type { Query } from '../client';
 import type { Email } from '../types';
+import { version as appVersion } from '../../../package.json';
 import { assignThreads, byTimeThenId, mockEmails } from './data';
 import { handleAdmin, mockRole, mockServers, mockUsers, onMockLogin, sessionServers, setMockRole } from './admin';
 
@@ -273,7 +274,7 @@ export async function handle(method: string, path: string, query: Query | undefi
       login: authed,
       auth_mode: ldap ? 'ldap' : 'local',
       needs_setup: users.length === 0 && !ldap,
-      version: '2.0.0-dev',
+      version: appVersion,
       role: authed ? mockRole(authed, ldap) : null,
       servers: authed ? sessionServers(authed, ldap, allHosts) : null,
     };

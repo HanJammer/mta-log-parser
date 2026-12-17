@@ -415,6 +415,9 @@ REGISTRY: List[Setting] = [
     S('LOGIN_MAX_FAILURES_IP', 'sessions', 'int', 50, 'Failed logins allowed per address within the window '
       '(0 = no limit).', min=0, max=100000),
     S('LOGIN_THROTTLE_WINDOW', 'sessions', 'int', 900, 'Login throttling window (seconds).', min=1, max=86400),
+    S('TRUSTED_PROXIES', 'sessions', 'list', [], 'Reverse proxies (addresses or networks, e.g. 172.20.0.0/16 for a '
+      'Traefik or nginx container) whose X-Forwarded-For header names the client; the login throttling and the logs '
+      'then use the client\'s address. Empty = the connecting address is the client.', panel_check=_check_networks),
     S('ROLE_RECHECK_MINUTES', 'sessions', 'int', 15, 'LDAP: how often the group membership of a logged-in user is '
       'checked again (minutes).', min=1, max=1440),
 
