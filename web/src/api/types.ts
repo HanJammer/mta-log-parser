@@ -148,3 +148,33 @@ export interface TimelinePoint {
 export interface User {
   login: string;
 }
+
+/** GET /api/flows (DESIGN-v2.md, "Flows"): log sources and the mail between them */
+export type FlowNodeKind = 'server' | 'proxy' | 'tenant' | 'origin' | 'destination';
+export interface FlowNode {
+  /** `server:<host>`, `proxy:<host>/<name>`, `tenant:<host>`, `in:clients`, `in:other`, `out:local`, `out:remote` */
+  id: string;
+  kind: FlowNodeKind;
+  host: string;
+  service: string;
+  count: number;
+  statuses: Record<string, number>;
+  services: Record<string, number>;
+}
+export interface FlowEdge {
+  source: string;
+  target: string;
+  /** threads (messages) along this edge */
+  count: number;
+  statuses: Record<string, number>;
+}
+export interface FlowGraph {
+  error: boolean;
+  /** the time window was shortened or the document limit reached */
+  capped: boolean;
+  docs: number;
+  threads: number;
+  range: { from: string | null; to: string };
+  nodes: FlowNode[];
+  edges: FlowEdge[];
+}

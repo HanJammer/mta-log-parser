@@ -6,6 +6,7 @@
     "label": "Main navigation",
     "messages": "Messages",
     "stats": "Statistics",
+    "flows": "Flows",
     "accounts": "Accounts",
     "ldapTitle": "Accounts are managed by LDAP"
   },
@@ -392,5 +393,66 @@
   "footer": {
     "main": "MTA Log Parser {{version}} (fork) © 2023–{{year}} drlight and contributors, licensed under <lic>GNU AGPL v3</lic> | <src>Source code of this fork</src> | <up>Upstream project</up>",
     "privex": "Based on Postfix Log Parser 1.1.2 © 2019 Privex Inc., under the <lic>GNU AGPL v3</lic> | <src>Source on GitHub</src>"
+  },
+  "flows": {
+    "title": "Mail flows between log sources",
+    "lead": "Servers, proxies and Exchange Online tenants, linked by the messages they share (same Message-ID).",
+    "summary_one": "{{n}} log entry from {{sources}} sources; {{threads}} messages seen by more than one source",
+    "summary_other": "{{n}} log entries from {{sources}} sources; {{threads}} messages seen by more than one source",
+    "updated": "Updated {{time}}",
+    "autoRefresh": "Auto-refresh: {{value}}",
+    "refresh": "Refresh",
+    "capped": "Too much data for one graph: showing the newest {{n}} log entries, from {{from}}. Narrow the time range or the filters to see all of it.",
+    "emptyTitle": "No log entries in this time range",
+    "emptyBody": "Pick a longer time range or remove some filters.",
+    "note": "Filters choose log entries: a server or status filter also cuts the paths of messages where they leave the selection. Click a source or a connection to open its messages.",
+    "tableTitle": "Connections",
+    "from": "From",
+    "to": "To",
+    "messages": "Messages",
+    "entries": "Log entries",
+    "failed": "Not delivered",
+    "failedShare": "{{pct}} not delivered",
+    "openEdge": "Open the messages of {{name}}",
+    "clickHint": "Click to open the messages",
+    "openHint": "Opens the messages.",
+    "pinHint": "Press to highlight its paths.",
+    "zoomHint": "Drag to pan, Ctrl + wheel to zoom",
+    "zoomIn": "Zoom in",
+    "zoomOut": "Zoom out",
+    "fit": "Fit the whole graph",
+    "canvasAria": "Mail flows graph. Plus and minus zoom, arrow keys pan, 0 resets the view.",
+    "nodeAria_one": "{{name}}, {{kind}}: {{n}} entry ({{list}}).",
+    "nodeAria_other": "{{name}}, {{kind}}: {{n}} entries ({{list}}).",
+    "edgeAria_one": "{{name}}: {{n}} message, {{failed}} not delivered ({{list}}).",
+    "edgeAria_other": "{{name}}: {{n}} messages, {{failed}} not delivered ({{list}}).",
+    "edgeName": "{{from}} to {{to}}",
+    "noHost": "(no server name)",
+    "kind": {
+      "server": "Mail server",
+      "proxy": "OAuth2 proxy",
+      "proxyOn": "OAuth2 proxy on {{host}}",
+      "tenant": "Exchange Online"
+    },
+    "pseudo": {
+      "in_clients": "Clients",
+      "in_clients_sub": "logged in or local",
+      "in_other": "Other senders",
+      "in_other_sub": "servers, internet",
+      "out_local": "Local mailboxes",
+      "out_local_sub": "LMTP, local delivery",
+      "out_remote": "Onward delivery",
+      "out_remote_sub": "remote servers, cloud"
+    },
+    "legend": {
+      "title": "Legend",
+      "width": "Line width: messages",
+      "ok": "All delivered",
+      "some": "Some not delivered",
+      "many": "25 % or more not delivered",
+      "most": "50 % or more not delivered",
+      "label": "Share not delivered (from 5 %)",
+      "pseudo": "Where mail enters or leaves the logged systems"
+    }
   }
 }

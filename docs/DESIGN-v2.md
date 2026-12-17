@@ -263,6 +263,43 @@ GET `/api/facets` — values for filter pickers: `{hosts: ["mx08", …], statuse
 - **new** GET `/api/stats?by_host=1&…filters` → `[{host, count, sent, deferred, bounced, reject}]` (`reject` counts `quarantined` too)
 - **new** GET `/api/stats?timeline=1&bucket=hour|day&…filters` → `[{t, sent, deferred, bounced, reject, other}]` (`reject` counts `quarantined` too)
 
+### Flows (2.8, `mlp/flows.py`)
+
+GET `/api/flows?…filters` — graph of the log sources and the mail between them, for the *Flows* view. Accepts the
+`/api/emails` filters; they select **documents** (through `apply_filters`, so access rules apply), and threads are
+built only from the selected documents: a `host__eq` or `status.code__eq` filter cuts threads where they leave the
+selection. Answer:
+
+```
+{error: false, capped, docs, threads, range: {from, to},
+ nodes: [{id, kind, host, service, count, statuses: {<code>: n}, services: {<service>: n}}],
+ edges: [{source, target, count, statuses: {<code>: n}}]}
+```
+
+- Sources (`kind`): `tenant` (`service` `exchange-online`, id `tenant:<host>`), `proxy` (email-oauth2-proxy,
+  id `proxy:<host>/<name>`; `service` = the proxy name with `/imap`, `/pop` stripped), `server` (everything else, one
+  node per `host` whatever the service, id `server:<host>`; `services` counts its documents by service). A
+  (host, service) pair is a proxy when the first stored line of one of its documents is a proxy line (`Accepting new
+  connection`, `-->`, `<--`, `[ `, `SMTP|IMAP|POP (`, an account error) or its service starts with `oauth2-proxy`
+  (a heuristic: documents carry no source marker). Source node `count`/`statuses`: its documents by status code.
+- Pseudo-nodes (`kind` `origin` / `destination`): `in:clients` (the first source's document has a SASL user, or
+  service `submission`, `submissions`, `smtps`, `pickup`, `sendmail`), `in:other` (any other sender: servers,
+  internet, tenants' own users); `out:local` (the last source's representative relay is a local delivery: port 24,
+  `private/…`, `public/…` or a socket path, relay `local`/`virtual`, or a transport name without a dot), `out:remote`
+  (everything else). Their `count`/`statuses` are the sums of their edges.
+- Threads: documents with the same `message_key` ordered by `timestamp` (ties: server, proxy, tenant, then id);
+  consecutive documents of the same source are one hop (no self-loops); at most 20 hops per thread. A document
+  without a Message-ID is a thread of its own. Each thread adds `in:* -> first`, `hop -> next hop`, and
+  `last -> out:*` (not when the last hop refused the message: `reject`/`quarantined`). Edge `count` = threads;
+  edge `statuses` = one status per thread: a refusal (`reject`, `quarantined`) of the hop the edge leads to, else
+  the delivery status of the hop it leaves (`sent` for edges out of `in:*`).
+- Cap: the time window is that of the filters (`timestamp__gt`/`__lt`; without a lower bound the oldest document)
+  but at most `FLOWS_MAX_DAYS` (31) before its end (default: now); it is read from the newest end in slices and
+  reading stops after `FLOWS_MAX_DOCS` (200 000) documents. `capped: true` when the window was shortened or the
+  limit reached; `range` is the window actually read (ISO 8601 UTC, `from` null when nothing was read).
+- Answers are cached for 15 s per login and query (time bounds rounded to 15 s; at most 32 entries).
+- `threads` = threads with more than one source; `docs` = documents read.
+
 GET `/api/process_check` → `{processing: bool}` (unchanged, no login needed).
 
 ### Implementation notes (backend, binding for clients)

@@ -18,6 +18,7 @@ from mlp import api, auth, settings, stats
 from mlp.core import get_rethink, message_key, run
 from mlp.queries import FilterError, apply_filters, parse_filters, parse_order
 from mlp.security import csrf_ok
+from mlp import flows
 
 log = logging.getLogger(__name__)
 
@@ -411,6 +412,17 @@ async def api_stats():
             return jsonify(await fn(table, conn, flt, indexes, args))
     return api.error('INVALID_STATS_MODE', 'Use one of: statuses, top_senders, top_recipients, top_relays, '
                                            'by_host, timeline.', 400)
+
+
+@bp.route('/api/flows', methods=['GET'])
+@login_required
+async def api_flows():
+    """Log sources and the mail between them (nodes and edges) for the filtered documents."""
+    args = request.args
+    flt = parse_filters(args)
+    table, conn, indexes = await _emails_table()
+    key = flows.cache_key(await current_login(), args)
+    return jsonify(await flows.flows(table, conn, flt, indexes, key))
 
 
 @bp.route('/api/process_check', methods=['GET'])

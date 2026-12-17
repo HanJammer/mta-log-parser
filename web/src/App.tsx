@@ -9,6 +9,7 @@ import { AppShell } from './shell/AppShell';
 import { LoginPage, SetupPage } from './pages/auth/AuthPages';
 import { MessagesPage } from './pages/messages/MessagesPage';
 import { StatsPage } from './pages/stats/StatsPage';
+import { FlowsPage } from './pages/flows/FlowsPage';
 import { AccountsPage } from './pages/accounts/AccountsPage';
 import { Toaster } from './ui/toast';
 import { Splash } from './shell/Splash';
@@ -72,6 +73,7 @@ export function App() {
           >
             <Route index element={<MessagesPage />} />
             <Route path="stats" element={<StatsPage />} />
+            <Route path="flows" element={<FlowsPage />} />
             <Route path="accounts" element={<AccountsPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
