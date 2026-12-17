@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronUp, Copy, Link2, Lock, LockOpen, WrapText, X } from 'lucide-react';
-import { useEmail, useRelated } from '../../api/hooks';
+import { useEmail } from '../../api/hooks';
 import type { Email } from '../../api/types';
 import { copyText } from '../../lib/clipboard';
 import { formatClient, formatDelay, formatRelay, formatSize, formatTime, recipientsOf, tzLabel } from '../../lib/format';
@@ -13,6 +13,7 @@ import { Drawer } from '../../ui/overlays';
 import { StatusBadge, StatusIcon, statusKey } from '../../ui/StatusBadge';
 import { toast } from '../../ui/toast';
 import { AuthSection, HopsSection } from './AuthSections';
+import { MessageFlow } from './MessageFlow';
 
 interface Props {
   id: string | undefined;
@@ -105,60 +106,6 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function Related({ id, onOpen }: { id: string; onOpen?: (id: string) => void }) {
-  const { t } = useTranslation();
-  const { timeZone } = usePrefs();
-  const q = useRelated(id);
-  const rows = q.data ?? [];
-  if (!rows.length) return null;
-  return (
-    <section className="dsection">
-      <h3 title={t('detail.relatedHint')}>
-        {t('detail.related')} <span className="count">{rows.length}</span>
-      </h3>
-      <div className="rtable-wrap">
-        <table className="rtable related">
-          <thead>
-            <tr>
-              <th>{t('col.time')}</th>
-              <th>{t('col.host')}</th>
-              <th>{t('col.service')}</th>
-              <th>{t('col.queue_id')}</th>
-              <th>{t('col.status')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr
-                key={r.id}
-                className={onOpen ? 'is-link' : undefined}
-                tabIndex={onOpen ? 0 : undefined}
-                title={onOpen ? t('detail.relatedOpen') : undefined}
-                onClick={onOpen ? () => onOpen(r.id) : undefined}
-                onKeyDown={
-                  onOpen
-                    ? (ev) => {
-                        if (ev.key === 'Enter') onOpen(r.id);
-                      }
-                    : undefined
-                }
-              >
-                <td className="mono small">{r.timestamp ? formatTime(r.timestamp, timeZone) : ''}</td>
-                <td className="mono small">{r.host}</td>
-                <td className="mono small">{r.service}</td>
-                <td className="mono small">{r.queue_id}</td>
-                <td title={r.status?.message ?? undefined}>
-                  <StatusBadge code={r.status?.code} compact title={r.status?.message ?? undefined} />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </section>
-  );
-}
-
 function Detail({ e, onOpen }: { e: Email; onOpen?: (id: string) => void }) {
   const { t } = useTranslation();
   const { timeZone } = usePrefs();
@@ -188,6 +135,8 @@ function Detail({ e, onOpen }: { e: Email; onOpen?: (id: string) => void }) {
           </div>
         )}
       </section>
+
+      <MessageFlow e={e} onOpen={onOpen} />
 
       <div className="dgrid">
         <Group title={t('detail.envelope')}>
@@ -338,8 +287,6 @@ function Detail({ e, onOpen }: { e: Email; onOpen?: (id: string) => void }) {
       </section>
 
       <HopsSection hops={e.hops} />
-
-      <Related id={e.id} onOpen={onOpen} />
 
       <section className="dsection">
         <div className="dsection-head">

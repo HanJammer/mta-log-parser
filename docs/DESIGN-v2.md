@@ -48,9 +48,36 @@ Existing fields stay (old UI-independent consumers and stats code rely on them).
 | `lines` | list of `{timestamp, queue_id, message}` | raw log lines; **not** returned by the list API any more (see below). |
 | `auth` | dict | **new** (2.8, Exchange Online tenants with `headers = true`; absent otherwise). Authentication and spam verdicts from the message headers (`mlp/headers.py`), only the keys found: `source` (`authentication-results` = the topmost such header, added by the receiving organisation; `arc-authentication-results` = fallback, highest `i=`), `spf`, `spf_domain` (smtp.mailfrom), `dkim` (`pass` when any signature passes, else the first result), `dkim_domains` [str], `dkim_signatures` [`{result, domain, selector}`], `dmarc`, `dmarc_action`, `dmarc_from` (header.from), `compauth`, `compauth_reason`, `received_spf` (first word of `Received-SPF`), `scl` (-1..9, `X-MS-Exchange-Organization-SCL`, else the `SCL` of `X-Forefront-Antispam-Report`), `bcl` (0..9, `X-Microsoft-Antispam`), `sfv`, `cip`, `country`, `ptr`, `helo`, `direction` (`SFV`, `CIP`, `CTRY`, `PTR`, `H`, `DIR` of `X-Forefront-Antispam-Report`), `auth_as` (`X-MS-Exchange-Organization-AuthAs`). Results in lower case as written (`pass`, `fail`, `softfail`, `neutral`, `none`, `temperror`, `permerror`, `bestguesspass`, ...). |
 | `hops` | list | **new** (2.8, as `auth`). The delivery path from the `Received` headers in delivery order (the last header is hop 1): `{hop, from, from_ip?, by, with, tls?, time, delay}` - `from` submitting host, `by` receiving host (lower case), `with` protocol/type (`ESMTPS`, `Microsoft SMTP Server`, `HTTPS`), `tls` the TLS version named in the header's comment (`TLS1_2`), `time` ISO 8601 in UTC or `null`, `delay` seconds since the previous hop with a time (`null` for the first or without a time; clock skew gives 0, never a negative). At most 50. **Not** returned by the list API. |
+| `thread_size` | int | **new** (2.8). Number of documents with the same `message_key` (the same mail seen by several servers, proxies or tenants: its *thread*); 1 for a document without a Message-ID. Maintained by the importer (see *Threads*); missing until computed. |
+| `thread_first` | bool | **new** (2.8). The document opens its thread: the earliest `timestamp` of the thread, ties by `id`. Missing = true (not computed yet). |
 
-Indexes: existing ones + `host`; `message_key` (2.7): the `message_id` without `<>`, lower case (Postfix logs it without
-brackets, email-oauth2-proxy and Exchange Online with them), used by the related messages API.
+Indexes: existing ones + `host`; `message_key` (2.7): the `message_id` without `<>`, lower case (ASCII letters only,
+like RethinkDB's `downcase`; Postfix logs it without brackets, email-oauth2-proxy and Exchange Online with them), used by
+the related messages API and the threads; `thread_timestamp` (2.8, sparse): `timestamp` of the documents with
+`thread_first` true or missing (the `unique` list); `thread_pending` (2.8, sparse): `id` of the documents without
+`thread_size` (still to be computed).
+
+### Threads (2.8, `mlp/threads.py`)
+
+- Save (`save_documents`: mail logs, incremental import, Exchange Online): before the insert the stored threads of the
+  message keys the documents have, and had (a changed Message-ID; read by id), are read through the `message_key` index
+  (only `id`, key, `timestamp` and the two fields); the documents are saved with their values (each document is written
+  once, an unchanged one stays unchanged), the other stored entries of those threads whose values change are updated
+  after the insert (if that fails, the threads of the saved keys are recomputed from the database). A document without a Message-ID is its own thread (`thread_size` 1, `thread_first` true). If the
+  threads cannot be read, the documents are saved without the fields (stored values dropped) and computed after the
+  save.
+- Deletes (housekeeping, milter hand-off stubs moved to `handoff_stubs`, the Exchange Online 2.7.0 -> 2.7.1 migration)
+  read the keys of the deleted documents that share a thread and recompute those threads afterwards.
+- Backfill: at the end of each import run the documents in `thread_pending` (all of them after the upgrade to 2.8; else
+  what a failed save left) are computed in batches of 2000, at most 300 s per run (the next run goes on), progress
+  logged. Idempotent; safe to interrupt. Until it is done, uncomputed documents count as the first of their thread (the
+  `unique` list may show duplicates for a while).
+- Concurrency: only the importer writes (one run at a time, `flock` in `run.sh`); the web app only reads and may see a
+  thread mid-update for a moment (two firsts or none). A run killed between the insert and the updates of the other
+  entries (or a database failure during both the updates and the recomputation, which is logged) leaves stale values
+  in those entries until a document of that mail is saved again; the documents themselves are always consistent.
+- Access rules: `thread_size` counts the entries of all sources; with per-server access a user may see `+N` for
+  entries they cannot open, and `unique=1` hides a mail whose first entry is on a server they cannot see.
 
 ## Parser / importer
 
@@ -274,15 +301,23 @@ GET `/api/emails` — list, paginated. Query parameters:
 - `status.code` additionally accepts a comma-separated list (`status.code__eq=sent,deferred`) = OR.
 - `host__eq` accepts a comma-separated list = OR.
 - Legacy: `equal=false` negates the old-style single filter; keep working.
+- `unique=1|true` (2.8; `0|false` = off, the default): one entry per mail - only documents that open their thread
+  (`thread_first` true or missing). The other filters apply to that entry (a filter on `host=mx09` shows the mails whose
+  *first* entry is on mx09). `count`/`total_pages` count threads. Through the sparse index `thread_timestamp` when the
+  time range (if any) is on `timestamp`; with `order=timestamp` the page is read through it as well. Also accepted by
+  `/api/stats` (counts mails instead of entries). Other values -> `400 INVALID_FILTER`.
 
 Answer: `{error: false, result: [...], count, remaining, page, total_pages}`; documents **without
-`lines`** and without `hops` (2.8; `auth` stays, for the authentication column).
+`lines`** and without `hops` (2.8; `auth` stays, for the authentication column; with `thread_size`, `thread_first` once computed).
 
 GET `/api/emails/<id>` — one document with `lines`. `404` if missing.
 
-GET `/api/related/<id>` (2.7) — other documents with the same Message-ID (index `message_key`), from any server, mail
-log or tenant: `{error: false, result: [{id, host, service, queue_id, timestamp, mail_from, mail_to, subject, status},
-…]}` ordered by time, at most 50; `[]` when the document has no Message-ID; `404` if the document is missing.
+GET `/api/related/<id>` (2.7; 2.8: whole documents) — the other documents of the thread (same Message-ID, index
+`message_key`), from any server, mail log or tenant: `{error: false, result: [<document without lines>, …], total}`
+ordered by `timestamp`, then `id`, at most 50 (`total` = all of them; the documents carry everything the message list
+has: `client`, `relay`, `recipients` with status, `first_attempt`/`last_attempt`, `thread_size`, …, for the thread
+rows of the list and the message flow of the drawer); `[]` when the document has no Message-ID; `404` if the document
+is missing. Filtered through `apply_filters` (no filters of its own), so central access rules apply.
 
 GET `/api/facets` — values for filter pickers: `{hosts: ["mx08", …], statuses: [...], services: [...]}`
 (distinct over the stored data; cheap enough via index on `host`).
@@ -347,6 +382,15 @@ Emails table requirements:
 - Click a cell value → add it as a filter. Sort by clicking a sortable column header.
 - Pagination, page size, auto-refresh, "processing" banner (from `/api/process_check`).
 - Share link: the URL query string mirrors the filters.
+- Group by mail (2.8, toggle in the filter bar, off by default; preference `threads`, in the URL as `unique=1|0` only when
+  it differs from the preference): the list asks for `unique=1`; a row whose `thread_size` > 1 has a `+N` button in a
+  leading column that loads the other entries (`/api/related/<id>`) and shows them nested below it with the same columns
+  (`aria-expanded`; `→` / `←` on a focused row expand / collapse, `←` on a nested row goes to its first entry).
+- Drawer, "Message flow" (2.8; replaces 2.7's "Related messages"): the open entry and `/api/related/<id>` ordered by
+  time as a route - client (of the first entry) -> each entry (host, service, time, status icon + colour) with the time
+  since the previous one on the leg -> recipients (of the last entry, with status icons) and relay - plus a compact
+  table of the same steps. Hover/focus marks the step in the route, the table and the message list behind the drawer;
+  click opens it.
 - Export to Excel (`.xlsx`, SheetJS): current page or all matching rows (up to `MAX_LIMIT`), visible
   columns only, in visible order; multi-recipient rows list recipients and relays joined with `, `.
   Optional second sheet "Recipients" with one row per recipient delivery.

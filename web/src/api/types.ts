@@ -128,11 +128,22 @@ export interface Email {
   auth?: MailAuth | null;
   /** delivery path from the Received headers; not in the list answer */
   hops?: Hop[] | null;
+  /** entries of this mail (same Message-ID) in all sources; 1 without a Message-ID; absent = not computed yet */
+  thread_size?: number | null;
+  /** this entry opens its thread (the earliest); absent = not computed yet (counts as first) */
+  thread_first?: boolean | null;
   lines?: LogLine[];
 }
 
-/** Another entry of the same mail (same Message-ID): another server, proxy or Exchange Online tenant */
-export type RelatedEmail = Pick<Email, 'id' | 'host' | 'service' | 'queue_id' | 'timestamp' | 'mail_from' | 'mail_to' | 'subject' | 'status'>;
+/** Another entry of the same mail (same Message-ID): another server, proxy or Exchange Online tenant (without lines) */
+export type RelatedEmail = Email;
+
+/** GET /api/related/<id>: the other entries of the thread, oldest first (at most 50 of `total`) */
+export interface RelatedList {
+  error: boolean;
+  result: RelatedEmail[];
+  total?: number;
+}
 
 export interface EmailList {
   error: boolean;

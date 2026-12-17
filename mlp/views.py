@@ -16,7 +16,7 @@ from rethinkdb import r
 
 from mlp import api, auth, settings, stats
 from mlp.core import get_rethink, message_key, run
-from mlp.queries import FilterError, apply_filters, parse_filters, parse_order
+from mlp.queries import THREAD_INDEX, FilterError, Filters, apply_filters, parse_filters, parse_order
 from mlp.security import csrf_ok
 
 log = logging.getLogger(__name__)
@@ -292,6 +292,14 @@ def _int_arg(name: str, default: int) -> int:
 
 def _ordered_page_query(table, flt, indexes, order: str, order_dir: str):
     """Filtered query in the requested order; ordering goes through the field's index."""
+    if order == 'timestamp' and flt.unique and THREAD_INDEX in indexes:
+        # one entry per mail in time order: the sparse index holds exactly those entries
+        lo, hi = flt.ranges.get('timestamp', (None, None))
+        idx = r.desc(THREAD_INDEX) if order_dir == 'desc' else THREAD_INDEX
+        q = table.between(r.minval if lo is None else lo, r.maxval if hi is None else hi, index=THREAD_INDEX,
+                          left_bound='closed', right_bound='closed').order_by(index=idx)
+        pred = flt.row_predicate(skip_range='timestamp', skip_unique=True)
+        return q.filter(pred) if pred is not None else q
     if order in indexes:
         idx = r.desc(order) if order_dir == 'desc' else order
         if order in flt.ranges:
@@ -355,27 +363,32 @@ async def api_email(email_id):
     return jsonify(doc)
 
 
-RELATED_FIELDS = ('id', 'host', 'service', 'queue_id', 'timestamp', 'mail_from', 'mail_to', 'subject', 'status')
 RELATED_LIMIT = 50
 
 
 @bp.route('/api/related/<path:email_id>', methods=['GET'])
 @login_required
 async def api_related(email_id):
-    """Other messages with the same Message-ID: the same mail seen by another server, proxy or tenant."""
-    db, conn, _ = await get_rethink()
+    """
+    The other entries of the thread (same Message-ID): the same mail seen by another server, proxy or tenant. Whole
+    documents without ``lines`` (thread rows of the list, message flow of the drawer), ordered by time, then id.
+    """
+    table, conn, indexes = await _emails_table()
     if len(email_id) > 512:
         return api.error('NOT_FOUND', 'No message with this id.', 404)
-    table = db.table(EMAILS_TABLE)
     doc = await run(table.get(email_id).pluck('id', 'message_id').default(None), conn)
     if doc is None:
         return api.error('NOT_FOUND', 'No message with this id.', 404)
     key = message_key(doc.get('message_id'))
     if not key:
-        return jsonify({'error': False, 'result': []})
-    rows = await run(table.get_all(key, index='message_key').filter(r.row['id'].ne(email_id))
-                     .pluck(*RELATED_FIELDS).order_by('timestamp').limit(RELATED_LIMIT), conn)
-    return jsonify({'error': False, 'result': rows})
+        return jsonify({'error': False, 'result': [], 'total': 0})
+    # no filters of its own, but whatever apply_filters adds centrally (access rules) applies here too
+    q, _ = apply_filters(table.get_all(key, index='message_key'), Filters(), indexes)
+    q = q.filter(r.row['id'].ne(email_id))
+    total = await run(q.count(), conn)
+    rows = await run(q.without('lines').order_by(lambda d: d['timestamp'].default(None), 'id')
+                     .limit(RELATED_LIMIT), conn)
+    return jsonify({'error': False, 'result': rows, 'total': total})
 
 
 @bp.route('/api/facets', methods=['GET'])

@@ -7,7 +7,7 @@
  */
 import type { Query } from '../client';
 import type { Email } from '../types';
-import { mockEmails } from './data';
+import { byTimeThenId, mockEmails } from './data';
 
 const ls = {
   get: (k: string) => {
@@ -111,10 +111,14 @@ const ALLOWED = new Set([
   'relay', 'relay.host', 'relay.ip', 'client', 'client.host', 'client.ip', 'sasl_username', 'sasl_method',
   'service', 'dsn', 'dkim.domain', 'size', 'log_lines', 'multiple',
 ]);
-const CONTROL = new Set(['page', 'limit', 'order', 'order_dir', 'statuses', 'top_senders', 'top_recipients', 'top_relays', 'by_host', 'timeline', 'bucket', 'tz']);
+const CONTROL = new Set(['unique', 'page', 'limit', 'order', 'order_dir', 'statuses', 'top_senders', 'top_recipients', 'top_relays', 'by_host', 'timeline', 'bucket', 'tz']);
 
 function applyFilters(list: Email[], q: Query): Email[] | Response {
   let out = list;
+  const unique = String(q.unique ?? '').toLowerCase();
+  if (unique && !['0', '1', 'true', 'false'].includes(unique)) return err(400, 'INVALID_FILTER', "unique accepts only '1', '0', 'true' or 'false'.");
+  // one entry per mail: the first of its thread (not computed yet counts as first)
+  if (unique === '1' || unique === 'true') out = out.filter((e) => e.thread_first !== false);
   for (const [key, raw] of Object.entries(q)) {
     if (raw === undefined || raw === null || raw === '' || CONTROL.has(key)) continue;
     const value = String(raw);
@@ -242,8 +246,8 @@ export async function handle(method: string, path: string, query: Query | undefi
     if (!e) return err(404, 'NOT_FOUND', `Message ${id} not found`);
     const key = (m?: string | null) => (m ?? '').replace(/^<|>$/g, '').toLowerCase();
     const k = key(e.message_id);
-    const result = k ? all.filter((x) => x.id !== id && key(x.message_id) === k) : [];
-    return json(200, { error: false, result });
+    const others = k ? all.filter((x) => x.id !== id && key(x.message_id) === k).sort(byTimeThenId) : [];
+    return json(200, { error: false, result: others.slice(0, 50).map(stripLines), total: others.length });
   }
   const em = /^\/emails\/(.+)$/.exec(path);
   if (em) {
