@@ -2,7 +2,8 @@
  * In-browser fake backend for `VITE_MOCK=1`. Implements the DESIGN-v2.md contract closely enough to
  * develop and screenshot the UI without Quart/RethinkDB.
  *
- * Toggles (localStorage, then reload): `mlp.mock.setup=1` (no accounts yet), `mlp.mock.ldap=1`,
+ * Toggles (localStorage, then reload): `mlp.mock.setup=1` (no accounts yet), `mlp.mock.ldap=1`, `mlp.mock.entra=1`
+ * (Microsoft Entra ID sign-in, 2.11: the Microsoft button signs in as `admin@example.com`),
  * `mlp.mock.processing=1` (parser running banner), `mlp.mock.slow=1` (2 s latency).
  * Roles (2.8): log in as `admin` (administrator) or `postmaster` / any other login (operator);
  * `postmaster` sees only mx01. The admin API is mocked in `./admin.ts`.
@@ -11,7 +12,7 @@ import type { Query } from '../client';
 import type { Email } from '../types';
 import { version as appVersion } from '../../../package.json';
 import { assignThreads, byTimeThenId, mockEmails } from './data';
-import { handleAdmin, mockRole, mockServers, mockUsers, onMockLogin, sessionServers, setMockRole } from './admin';
+import { handleAdmin, mockEntra, mockRole, mockServers, mockUsers, onMockLogin, sessionServers, setMockRole } from './admin';
 import { handleTokens, mockSpec, sessionApi, switches, tokenPrincipal } from './apiv1';
 
 const ls = {
@@ -46,6 +47,7 @@ function applyMockHash() {
     if (k === 'login') ls.set('mlp.mock.auth', v || 'admin');
     if (k === 'setup') ls.set('mlp.mock.setup', '1');
     if (k === 'ldap') ls.set('mlp.mock.ldap', '1');
+    if (k === 'entra') ls.set('mlp.mock.entra', '1');
     if (k === 'processing') ls.set('mlp.mock.processing', '1');
     if (k === 'lang') ls.set('mlp.lang', v);
     if (k === 'dark' || k === 'light') prefs.theme = k;
@@ -398,7 +400,9 @@ export async function handle(method: string, path: string, query: Query | undefi
   const q = query ?? {};
   const b = (body ?? {}) as Record<string, string>;
   const authed = ls.get('mlp.mock.auth');
-  const ldap = ls.get('mlp.mock.ldap') === '1';
+  const entra = mockEntra();
+  // a directory decides the roles (LDAP or Microsoft Entra ID)
+  const ldap = ls.get('mlp.mock.ldap') === '1' || entra;
 
   const allHosts = [...new Set(mockEmails().map((e) => e.host ?? ''))].filter(Boolean).sort();
   // the REST API: bearer tokens only, never the session
@@ -407,7 +411,7 @@ export async function handle(method: string, path: string, query: Query | undefi
     const base = {
       authenticated: !!authed,
       login: authed,
-      auth_mode: ldap ? 'ldap' : 'local',
+      auth_mode: entra ? 'entra' : ldap ? 'ldap' : 'local',
       needs_setup: users.length === 0 && !ldap,
       version: appVersion,
       role: authed ? mockRole(authed, ldap) : null,
@@ -430,7 +434,15 @@ export async function handle(method: string, path: string, query: Query | undefi
       },
     });
   }
+  if (path === '/auth/entra/start' && method === 'POST') {
+    // mock only: the real endpoint is a GET navigation that redirects to Microsoft and back
+    if (!entra) return err(404, 'NOT_FOUND', 'Unknown API endpoint.');
+    ls.set('mlp.mock.auth', 'admin@example.com');
+    onMockLogin('admin@example.com', true);
+    return json(200, { login: 'admin@example.com' });
+  }
   if (path === '/login' && method === 'POST') {
+    if (entra) return err(400, 'PASSWORD_LOGIN_DISABLED', 'Sign in with Microsoft.');
     if (!b.login || !b.password || b.password === 'wrong') return err(401, 'INVALID_CREDENTIALS', 'Wrong login or password');
     ls.set('mlp.mock.auth', b.login);
     onMockLogin(b.login, ldap);
@@ -460,7 +472,7 @@ export async function handle(method: string, path: string, query: Query | undefi
   if (admin) return admin;
 
   if (path === '/users') {
-    if (ldap) return err(400, 'LOCAL_AUTH_ONLY', 'Accounts are managed by LDAP.');
+    if (ldap) return err(400, 'LOCAL_AUTH_ONLY', 'Accounts are managed in the directory (LDAP or Microsoft Entra ID).');
     if (!isAdmin) return forbidden();
     if (method === 'GET') return json(200, mockUsers(users));
     if (users.includes(b.login)) return err(409, 'USER_EXISTS', 'An account with this login already exists.');

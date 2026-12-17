@@ -2,6 +2,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
 import { keys as baseKeys } from './hooks';
+import type { AuthMode } from './types';
 
 export type Role = 'admin' | 'operator';
 export type SettingType = 'str' | 'int' | 'float' | 'bool' | 'list' | 'enum';
@@ -48,7 +49,9 @@ export interface SettingsSave {
 
 export interface AccessUser {
   login: string;
-  mode: 'local' | 'ldap';
+  /** what the URLs take: the login, the object ID for Microsoft Entra ID users (2.11) */
+  key?: string;
+  mode: AuthMode;
   role: Role | null;
   /** a local account exists */
   account: boolean;
@@ -69,7 +72,7 @@ export interface AccessServer {
 }
 
 export interface AccessData {
-  auth_mode: 'local' | 'ldap';
+  auth_mode: AuthMode;
   ldap_groups: boolean | null;
   users: AccessUser[];
   servers: AccessServer[];
@@ -140,4 +143,9 @@ export function useAccessMutations() {
 
 export function useLdapCheck() {
   return useMutation({ mutationFn: (login: string) => api.post<LdapCheck>('/admin/ldap-test', { login }) });
+}
+
+/** Microsoft Entra ID check (2.11): endpoints, keys, Graph permissions, groups and optionally one user's role. */
+export function useEntraCheck() {
+  return useMutation({ mutationFn: (upn: string) => api.post<LdapCheck>('/admin/entra-test', { upn }) });
 }

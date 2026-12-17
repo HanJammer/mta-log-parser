@@ -120,6 +120,12 @@ def _ip(value: str):
         return None
 
 
+def is_trusted_proxy(remote_addr: Optional[str]) -> bool:
+    """The connection comes from one of ``TRUSTED_PROXIES`` (its ``X-Forwarded-*`` headers may be believed)."""
+    ip = _ip(remote_addr or '')
+    return ip is not None and any(ip.version == n.version and ip in n for n in _trusted_networks())
+
+
 def client_ip(remote_addr: Optional[str], forwarded_for: Optional[str]) -> str:
     """
     The client's address. Without ``TRUSTED_PROXIES`` (or when the connection does not come from one) it is the

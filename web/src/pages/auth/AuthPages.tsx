@@ -3,12 +3,12 @@ import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { AlertCircle, KeyRound, LogIn, UserPlus } from 'lucide-react';
-import { api, ApiError } from '../../api/client';
+import { api, ApiError, API_BASE } from '../../api/client';
 import { keys, useSession } from '../../api/hooks';
 import { LANGUAGES, setLang, type Lang } from '../../i18n';
 import { BrandMark } from '../../shell/Brand';
 import { Splash } from '../../shell/Splash';
-import { errorText } from '../../lib/errors';
+import { errorText, signInErrorText } from '../../lib/errors';
 import { Button, Field, Input, Select } from '../../ui/primitives';
 import { validateLogin, validatePassword } from './validation';
 
@@ -54,8 +54,53 @@ function FormError({ message }: { message: string | null }) {
 
 /** Only same-app paths are accepted as a post-login target. */
 function safeNext(next: string | null): string {
-  if (!next || !next.startsWith('/') || next.startsWith('//')) return '/';
+  if (!next || !next.startsWith('/') || next.startsWith('//') || next.includes('\\')) return '/';
   return next;
+}
+
+/** Microsoft's logo (four squares), drawn here: no external image. */
+function MicrosoftLogo() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 21 21" aria-hidden="true" focusable="false">
+      <rect x="1" y="1" width="9" height="9" fill="#f25022" />
+      <rect x="11" y="1" width="9" height="9" fill="#7fba00" />
+      <rect x="1" y="11" width="9" height="9" fill="#00a4ef" />
+      <rect x="11" y="11" width="9" height="9" fill="#ffb900" />
+    </svg>
+  );
+}
+
+/**
+ * Microsoft Entra ID (2.11): a plain navigation to the server, which redirects to Microsoft and back. The error of a
+ * failed sign-in comes back as a code in `?error=` and is shown as a fixed text.
+ */
+function EntraLogin({ next, error, domain }: { next: string; error: string | null; domain?: string }) {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const [busy, setBusy] = useState(false);
+  const start = async () => {
+    setBusy(true);
+    if (import.meta.env.VITE_MOCK === '1') {
+      // the mock has no Microsoft to go to: sign in as a fixed Entra ID user
+      await api.post('/auth/entra/start', { next });
+      await qc.invalidateQueries({ queryKey: keys.session });
+      navigate(next, { replace: true });
+      return;
+    }
+    window.location.assign(`${API_BASE}/auth/entra/start?next=${encodeURIComponent(next)}`);
+  };
+  return (
+    <AuthLayout title={t('auth.loginEntra')} domain={domain}>
+      <div className="auth-form">
+        <p className="auth-lead">{t('auth.entraLead')}</p>
+        <FormError message={error ? signInErrorText(error, t) : null} />
+        <Button variant="primary" icon={<MicrosoftLogo />} disabled={busy} className="auth-submit" onClick={() => void start()} autoFocus>
+          {t('auth.entraButton')}
+        </Button>
+      </div>
+    </AuthLayout>
+  );
 }
 
 export function LoginPage() {
@@ -73,6 +118,9 @@ export function LoginPage() {
   if (session.data?.needs_setup) return <Navigate to="/setup" replace />;
   if (session.data?.authenticated) return <Navigate to={safeNext(params.get('next'))} replace />;
   const ldap = session.data?.auth_mode === 'ldap';
+  if (session.data?.auth_mode === 'entra') {
+    return <EntraLogin next={safeNext(params.get('next'))} error={params.get('error')} domain={session.data?.config?.mail_domain} />;
+  }
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();

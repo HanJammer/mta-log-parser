@@ -8,6 +8,7 @@ import { cx, Empty, Input, Spinner } from '../../ui/primitives';
 import { useDraft, type Draft } from './draft';
 import { SettingField } from './SettingField';
 import { LdapCheck } from './LdapCheck';
+import { EntraCheck } from './EntraCheck';
 import { SaveBar } from './SaveBar';
 
 function matches(item: SettingItem, needle: string, translated: string): boolean {
@@ -105,6 +106,7 @@ export function SettingsTab() {
               ))}
             </div>
             {g.id === 'ldap_groups' && <LdapCheck />}
+            {g.id === 'entra' && <EntraCheck />}
           </section>
         ))}
         <SaveBar settings={settings.data.settings} />

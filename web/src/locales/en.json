@@ -8,7 +8,8 @@
     "stats": "Statistics",
     "flows": "Flows",
     "accounts": "Accounts",
-    "ldapTitle": "Accounts are managed by LDAP"
+    "ldapTitle": "Accounts are managed by LDAP",
+    "entraTitle": "Accounts are managed in Microsoft Entra ID"
   },
   "processing": {
     "banner": "The parser is running. Updated data will appear when it finishes.",
@@ -37,7 +38,7 @@
       "INVALID_ORDER": "This column cannot be sorted.",
       "INVALID_PARAMETER": "Invalid parameter.",
       "INVALID_ACCOUNT": "Invalid login or password.",
-      "LOCAL_AUTH_ONLY": "Accounts are managed by LDAP.",
+      "LOCAL_AUTH_ONLY": "Accounts are managed in the directory (LDAP or Microsoft Entra ID).",
       "RESULT_TOO_LARGE": "The result is too large. Narrow the filters.",
       "TIME_WINDOW_REQUIRED": "Log line search needs a start date. Pick a time range.",
       "NOT_FOUND": "Not found.",
@@ -50,12 +51,26 @@
       "LDAP_UNREACHABLE": "The LDAP server cannot be reached. The administrator will find the details in the application log.",
       "LDAP_BIND_ERROR": "LDAP is misconfigured (service account). The administrator will find the details in the application log.",
       "LDAP_UNAVAILABLE": "LDAP support is not installed on the server.",
-      "LDAP_CONFIG_ERROR": "LDAP is misconfigured. The administrator will find the details in the application log."
+      "LDAP_CONFIG_ERROR": "LDAP is misconfigured. The administrator will find the details in the application log.",
+      "PASSWORD_LOGIN_DISABLED": "Password login is off: sign in with Microsoft.",
+      "ENTRA_UNREACHABLE": "Microsoft Entra ID cannot be reached. Try again in a moment; the administrator will find the details in the application log.",
+      "ENTRA_DENIED": "The sign-in was cancelled or refused at Microsoft.",
+      "ENTRA_ERROR": "The sign-in with Microsoft failed. Try again; the administrator will find the details in the application log.",
+      "ENTRA_STATE_INVALID": "This sign-in is not valid any more (already used, or started in another browser). Start again.",
+      "ENTRA_STATE_EXPIRED": "The sign-in took too long. Start again.",
+      "ENTRA_TOKEN_INVALID": "Microsoft's answer could not be verified. Try again; the administrator will find the details in the application log.",
+      "ENTRA_WRONG_TENANT": "This Microsoft account belongs to another organization. Sign in with your work account.",
+      "ENTRA_CONFIG_ERROR": "Sign-in with Microsoft is not set up completely. Ask an administrator (run.sh entratest).",
+      "ENTRA_BUSY": "Too many sign-ins are in progress. Wait a minute and try again.",
+      "ENTRA_NO_ROLE": "Your Microsoft account has no access to this log parser (in no MLP group, or disabled). Ask an administrator."
     }
   },
   "auth": {
     "loginTitle": "Log in to continue",
     "loginLdap": "Log in with your LDAP account",
+    "loginEntra": "Sign in with your Microsoft account",
+    "entraLead": "You will be sent to Microsoft to sign in and then come back here.",
+    "entraButton": "Sign in with Microsoft",
     "login": "Login",
     "password": "Password",
     "loginButton": "Log in",
@@ -599,6 +614,7 @@
       "sessions": "Sessions and login",
       "ldap": "LDAP",
       "ldap_groups": "LDAP groups and roles",
+      "entra": "Microsoft Entra ID",
       "import": "Import",
       "messages": "Messages",
       "parser": "Parser patterns",
@@ -610,8 +626,9 @@
     },
     "groupIntro": {
       "access": "Administrators always see every server. The lists of single users are on the Users & access tab.",
-      "ldap": "Used when LDAP_CONNECT is set; without it people log in with local accounts.",
+      "ldap": "Used when AUTH_MODE is ldap, or auto with LDAP_CONNECT set; otherwise people log in with local accounts or Microsoft Entra ID.",
       "ldap_groups": "Without groups every LDAP user is an administrator, as in earlier versions. With groups the role is checked at login and again every ROLE_RECHECK_MINUTES.",
+      "entra": "Sign-in with Microsoft (OpenID Connect) for one tenant. Roles come from the two groups, read through Microsoft Graph (application permissions User.Read.All and GroupMember.Read.All with admin consent) and checked again every ROLE_RECHECK_MINUTES. Switch it on with AUTH_MODE=entra in \"Sessions and login\" once the check below passes.",
       "import": "The importer reads these at the start of its next run.",
       "parser": "Your own regular expression replaces the built-in one for that field; leave it empty to keep the built-in pattern.",
       "bootstrap": "Needed before the database can be read, so they are set in the environment (.env) and take a restart. Shown here read-only.",
@@ -660,8 +677,9 @@
       "saved_one": "Saved {{count}} change",
       "saved_other": "Saved {{count}} changes",
       "switchTitle": "Change the login method?",
-      "switchToLdap": "With LDAP_CONNECT set, people log in with their LDAP accounts and local accounts stop working, yours too. Check the LDAP settings first. If you get locked out, \"run.sh settings reset LDAP_CONNECT\" brings back the local accounts.",
-      "switchToLocal": "Without LDAP_CONNECT people log in with local accounts again and LDAP logins stop working, yours too if you logged in through LDAP.",
+      "switchToLdap": "People log in with their LDAP accounts and local accounts stop working, yours too. Check the LDAP settings first. If you get locked out, \"run.sh settings set AUTH_MODE=local\" brings back the local accounts.",
+      "switchToLocal": "People log in with local accounts again; LDAP and Microsoft Entra ID logins stop working, yours too if you used one.",
+      "switchToEntra": "People sign in with Microsoft Entra ID; local and LDAP logins stop working, yours too. Run the Microsoft Entra ID check first. If you get locked out, \"run.sh settings set AUTH_MODE=auto\" brings back the previous method.",
       "switchConfirm": "Save and switch"
     },
     "ldapCheck": {
@@ -671,6 +689,15 @@
       "run": "Check",
       "running": "Checking...",
       "ok": "Found",
+      "failed": "Check failed"
+    },
+    "entraCheck": {
+      "title": "Check Microsoft Entra ID",
+      "lead": "Checks the saved settings: Microsoft's endpoints and signing keys, the Graph sign-in and permissions, the groups and, with a user principal name, that user's role. Save changed settings first.",
+      "upn": "User principal name (optional)",
+      "run": "Check",
+      "running": "Checking...",
+      "ok": "All checks passed",
       "failed": "Check failed"
     },
     "access": {
@@ -684,6 +711,11 @@
       "adminOnly": "Admins only",
       "usersTitle": "Users",
       "addLdap": "Add LDAP login",
+      "addEntra": "Add Entra ID user",
+      "entraLead": "Roles come from the Microsoft Entra ID groups at each sign-in and are checked again regularly. Here you choose the servers, also for a user who has not signed in yet.",
+      "noUsersEntra": "Entra ID users appear here after their first sign-in, or add one by user principal name.",
+      "entraLoginHint": "User principal name (e.g. jdoe@example.com) or object ID; it is looked up in Microsoft Entra ID when you save.",
+      "entraBadUpn": "Enter a user principal name such as jdoe@example.com.",
       "localLead": "Roles and servers of the local accounts. Accounts are created and deleted on the Accounts page.",
       "ldapLead": "Roles come from the LDAP groups at each login. Here you choose the servers, also for a login that has not logged in yet.",
       "ldapNoGroups": "No LDAP groups are set, so every LDAP user is an administrator and sees every server. Set the groups in Settings, under LDAP groups and roles.",

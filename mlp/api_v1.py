@@ -455,7 +455,7 @@ def openapi(prefix: str, version: str) -> dict:
                 'Error': error, 'Message': MESSAGE_SCHEMA, 'Window': WINDOW,
                 'Count': {'type': 'object', 'properties': {'value': {'type': 'string'}, 'count': {'type': 'integer'}}},
                 'Me': {'type': 'object', 'properties': {
-                    'login': {'type': 'string'}, 'auth_mode': {'type': 'string', 'enum': ['local', 'ldap']},
+                    'login': {'type': 'string'}, 'auth_mode': {'type': 'string', 'enum': ['local', 'ldap', 'entra']},
                     'role': {'type': 'string', 'enum': ['admin', 'operator']},
                     'servers': {'type': ['array', 'null'], 'items': {'type': 'string'},
                                 'description': 'null = every server'},

@@ -3,6 +3,9 @@
 export type StatusCode = 'sent' | 'reject' | 'quarantined' | 'deferred' | 'bounced' | 'multiple' | 'unknown';
 export const STATUS_CODES: readonly StatusCode[] = ['sent', 'deferred', 'bounced', 'reject', 'quarantined', 'multiple', 'unknown'];
 
+/** Login method (2.11: `entra` = Microsoft Entra ID) */
+export type AuthMode = 'local' | 'ldap' | 'entra';
+
 export interface Status {
   code: StatusCode | string;
   message?: string | null;
@@ -173,7 +176,7 @@ export interface SessionConfig {
 export interface Session {
   authenticated: boolean;
   login: string | null;
-  auth_mode: 'local' | 'ldap';
+  auth_mode: AuthMode;
   needs_setup: boolean;
   version: string;
   /** 2.8: null when not logged in */

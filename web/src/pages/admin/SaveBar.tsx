@@ -18,24 +18,44 @@ function payload(draft: Draft, byKey: Map<string, SettingItem>) {
   return { values, reset: [...draft.reset] };
 }
 
-/** Does the save switch between local accounts and LDAP (LDAP_CONNECT empty <-> set)? */
-function switchesLogin(body: ReturnType<typeof payload>, byKey: Map<string, SettingItem>): 'ldap' | 'local' | null {
-  const item = byKey.get('LDAP_CONNECT');
-  if (!item) return null;
-  let next: SettingValue | undefined;
-  if ('LDAP_CONNECT' in body.values) next = body.values.LDAP_CONNECT;
-  else if (body.reset.includes('LDAP_CONNECT')) next = item.env_set ? item.env : item.default;
-  else return null;
-  const before = !!String(item.value ?? '').trim();
-  const after = !!String(next ?? '').trim();
-  return before === after ? null : after ? 'ldap' : 'local';
+type LoginMode = 'local' | 'ldap' | 'entra';
+
+/** Value of a setting now (`after` false) or after the save. */
+function valueOf(key: string, body: ReturnType<typeof payload>, byKey: Map<string, SettingItem>, after: boolean): SettingValue | undefined {
+  const item = byKey.get(key);
+  if (!item) return undefined;
+  if (after && key in body.values) return body.values[key];
+  if (after && body.reset.includes(key)) return item.env_set ? item.env : item.default;
+  return item.value;
 }
+
+/** The login method of AUTH_MODE (2.11); `auto` = LDAP when LDAP_CONNECT is set, else local accounts. */
+function loginMode(authMode: SettingValue | undefined, ldapConnect: SettingValue | undefined): LoginMode {
+  const m = String(authMode ?? 'auto').toLowerCase();
+  if (m === 'local' || m === 'ldap' || m === 'entra') return m;
+  return String(ldapConnect ?? '').trim() ? 'ldap' : 'local';
+}
+
+/** Does the save switch the login method (AUTH_MODE, or LDAP_CONNECT empty <-> set with AUTH_MODE=auto)? */
+function switchesLogin(body: ReturnType<typeof payload>, byKey: Map<string, SettingItem>): LoginMode | null {
+  if (!byKey.has('LDAP_CONNECT') && !byKey.has('AUTH_MODE')) return null;
+  const mode = (after: boolean) => loginMode(valueOf('AUTH_MODE', body, byKey, after), valueOf('LDAP_CONNECT', body, byKey, after));
+  const before = mode(false);
+  const after = mode(true);
+  return before === after ? null : after;
+}
+
+const SWITCH_TEXT: Record<LoginMode, string> = {
+  ldap: 'admin.settings.switchToLdap',
+  local: 'admin.settings.switchToLocal',
+  entra: 'admin.settings.switchToEntra',
+};
 
 export function SaveBar({ settings }: { settings: SettingItem[] }) {
   const { t } = useTranslation();
   const draft = useDraft();
   const save = useSaveSettings();
-  const [confirm, setConfirm] = useState<'ldap' | 'local' | null>(null);
+  const [confirm, setConfirm] = useState<LoginMode | null>(null);
   const count = draftCount(draft);
   const errorCount = Object.keys(draft.errors).length;
   if (count === 0 && errorCount === 0) return null;
@@ -95,7 +115,7 @@ export function SaveBar({ settings }: { settings: SettingItem[] }) {
             </>
           }
         >
-          <p>{t(confirm === 'ldap' ? 'admin.settings.switchToLdap' : 'admin.settings.switchToLocal')}</p>
+          <p>{t(SWITCH_TEXT[confirm])}</p>
         </Dialog>
       )}
     </div>

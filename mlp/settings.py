@@ -113,6 +113,8 @@ login_max_failures = _v('LOGIN_MAX_FAILURES')
 login_max_failures_ip = _v('LOGIN_MAX_FAILURES_IP')
 login_throttle_window = _v('LOGIN_THROTTLE_WINDOW')
 role_recheck_minutes = _v('ROLE_RECHECK_MINUTES')
+auth_mode = _v('AUTH_MODE')
+"""auto | local | ldap | entra (see mlp.auth.auth_mode)"""
 trusted_proxies = _v('TRUSTED_PROXIES')
 
 # --- LDAP -----------------------------------------------------------------------------------------------------------
@@ -131,6 +133,15 @@ ldap_operator_group = _v('LDAP_OPERATOR_GROUP')
 ldap_group_membership = _v('LDAP_GROUP_MEMBERSHIP')
 ldap_group_searchbase = _v('LDAP_GROUP_SEARCHBASE')
 ldap_default_role = _v('LDAP_DEFAULT_ROLE')
+
+# --- Microsoft Entra ID sign-in (2.11) ------------------------------------------------------------------------------
+entra_tenant_id = _v('ENTRA_TENANT_ID')
+entra_client_id = _v('ENTRA_CLIENT_ID')
+entra_client_secret = _v('ENTRA_CLIENT_SECRET')
+entra_redirect_uri = _v('ENTRA_REDIRECT_URI')
+entra_admin_group = _v('ENTRA_ADMIN_GROUP')
+entra_operator_group = _v('ENTRA_OPERATOR_GROUP')
+entra_default_role = _v('ENTRA_DEFAULT_ROLE')
 
 # --- import ---------------------------------------------------------------------------------------------------------
 mta = _v('MTA')

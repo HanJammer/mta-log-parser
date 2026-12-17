@@ -86,21 +86,23 @@ function UsersPanel({ data }: { data: AccessData }) {
   const { t } = useTranslation();
   const [editing, setEditing] = useState<Editing>(null);
   const ldap = data.auth_mode === 'ldap';
+  const entra = data.auth_mode === 'entra';
+  const directory = ldap || entra;
   return (
     <section className="panel admin-panel" aria-labelledby="users-title">
       <div className="admin-panel-head">
         <h2 id="users-title">{t('admin.access.usersTitle')}</h2>
-        {ldap && (
+        {directory && (
           <Button size="sm" icon={<UserPlus size={14} />} onClick={() => setEditing({ user: null })}>
-            {t('admin.access.addLdap')}
+            {t(entra ? 'admin.access.addEntra' : 'admin.access.addLdap')}
           </Button>
         )}
       </div>
       <p className="group-intro">
-        {ldap ? (data.ldap_groups ? t('admin.access.ldapLead') : t('admin.access.ldapNoGroups')) : t('admin.access.localLead')}
+        {entra ? t('admin.access.entraLead') : ldap ? (data.ldap_groups ? t('admin.access.ldapLead') : t('admin.access.ldapNoGroups')) : t('admin.access.localLead')}
       </p>
       {data.users.length === 0 ? (
-        <Empty title={t('admin.access.noUsers')}>{ldap ? t('admin.access.noUsersLdap') : null}</Empty>
+        <Empty title={t('admin.access.noUsers')}>{entra ? t('admin.access.noUsersEntra') : ldap ? t('admin.access.noUsersLdap') : null}</Empty>
       ) : (
         <div className="admin-table-wrap">
           <table className="admin-table">
@@ -117,7 +119,7 @@ function UsersPanel({ data }: { data: AccessData }) {
             </thead>
             <tbody>
               {data.users.map((u) => (
-                <UserRow key={u.login} user={u} data={data} onEdit={() => setEditing({ user: u })} />
+                <UserRow key={u.key ?? u.login} user={u} data={data} onEdit={() => setEditing({ user: u })} />
               ))}
             </tbody>
           </table>

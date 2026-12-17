@@ -19,7 +19,7 @@ React.
 > [Compared with upstream](#compared-with-upstream-210).
 
 > **This application is NOT intended to be public facing.** Keep it inside a corporate VPN / LAN and put it behind
-> HTTPS. It has its own accounts (stored in RethinkDB, hashed) or LDAP - one of the two is active at a time. Each
+> HTTPS. It has its own accounts (stored in RethinkDB, hashed), LDAP or Microsoft Entra ID - one of them is active at a time. Each
 > user is an administrator or an operator and may be limited to some servers.
 
 ## Highlights
@@ -38,7 +38,8 @@ React.
 - **Live [Flows](#mail-flows) graph** - the log sources and the mail between them, with the share that was not
   delivered on every line.
 - **[Administration panel](#administration-settings-roles-and-server-access)** - every setting in the browser
-  (`.env` only for bootstrap values), administrator and operator roles (local or from LDAP groups), per-server access,
+  (`.env` only for bootstrap values), administrator and operator roles (local, from LDAP groups or from Microsoft Entra
+  ID groups with [Sign in with Microsoft](#microsoft-entra-id-sign-in)), per-server access,
   Exchange Online tenants with encrypted secrets.
 - **Incremental import** (postfix, opt-in) - only new lines are read; rotation, copytruncate and `.gz` files are
   recognised by content.
@@ -82,7 +83,7 @@ extend the Vue UI. Both lines are maintained independently. A summary as of upst
 | Columns | hide from the header menu, reorder by dragging the table headers (drop outside the table to hide) | column chooser: show, hide, reorder by drag or arrow buttons |
 | Excel export | visible columns in their custom order, current page or all rows, coloured status rows | visible columns, current page or all rows, optional sheet of all deliveries |
 | Statistics | status charts, top senders and recipients | per server, top senders / recipients / relays, timeline |
-| Accounts | local or LDAP, "Remember me" | local or LDAP (several servers, several login attributes, `ldaptest`), session lifetime setting |
+| Accounts | local or LDAP, "Remember me" | local, LDAP (several servers, several login attributes, `ldaptest`) or Microsoft Entra ID (OpenID Connect, `entratest`), session lifetime setting |
 | Roles and per-server access | - | administrator / operator, servers per user |
 | Settings | `.env` | `.env` for bootstrap values, everything else in the administration panel |
 | Branding | own logo (`BRAND_LOGO_PATH` or upload in the UI) | - |
@@ -198,7 +199,7 @@ passwords, an incremental import); the table above compares the two.
 
 - **Settings panel:** every setting in the browser, with its description, its value and where it comes from;
   `.env` keeps only the bootstrap values. See [Settings panel](#settings-panel).
-- **Roles:** administrator or operator, for local accounts or from LDAP groups. See [Roles](#roles).
+- **Roles:** administrator or operator, for local accounts or from LDAP or Microsoft Entra ID groups. See [Roles](#roles).
 - **Server access:** every server or a list of servers per user, servers for administrators only. See
   [Server access](#server-access).
 
@@ -209,6 +210,8 @@ passwords, an incremental import); the table above compares the two.
 - **LDAP** (2.2): several servers in `LDAP_CONNECT` (failover), login by sAMAccountName or userPrincipalName
   (`LDAP_USERNAME_ATTR` list), explained errors in the log and `run.sh ldaptest <login>` to check the configuration
   step by step; referrals are reported, never followed.
+- **Microsoft Entra ID** (2.11): sign in with Microsoft (OpenID Connect with PKCE), roles from Entra ID groups through
+  Microsoft Graph, `run.sh entratest`. See [Microsoft Entra ID sign-in](#microsoft-entra-id-sign-in).
 
 **Security and operations**
 
@@ -500,15 +503,17 @@ value comes from: *default*, *from .env* or *set here*. Search by name or by a w
   `EXCHANGE_ONLINE_CONFIG`, `EXCHANGE_ONLINE_STATE`, `DEBUG`, `HOST`, `PORT`, `PARSE_INTERVAL`, `COMMAND`,
   `MAIL_LOG_GID`, `RETHINK_EXP_GUI_PORT`. The Exchange Online tenants have their own tab (2.9, see
   [Exchange Online tenants](#exchange-online-tenants)); the tenants file is the legacy way.
-- **Secrets** (the LDAP service password) are write-only: the panel shows whether one is set, never its value. They
+- **Secrets** (the LDAP service password, the Entra ID client secret) are write-only: the panel shows whether one is set, never its value. They
   are stored encrypted with a key derived from `SECRET_KEY` (a new `SECRET_KEY` means typing them again). Changing
-  `LDAP_CONNECT` or `LDAP_BIND_DN` needs the password again in the same save, so it is never sent to a new server.
+  `LDAP_CONNECT` or `LDAP_BIND_DN` needs the password again in the same save, so it is never sent to a new server
+  (likewise `ENTRA_TENANT_ID` / `ENTRA_CLIENT_ID` and the client secret).
 - **Checks:** every value is checked before anything is saved (numbers and their limits, choices, regular
-  expressions, LDAP URLs, networks, server names); one wrong value saves nothing. Changing `LDAP_CONNECT` between
-  empty and set switches between local accounts and LDAP, so the panel asks first.
+  expressions, LDAP URLs, networks, server names); one wrong value saves nothing. A change of the login method
+  (`AUTH_MODE`, or `LDAP_CONNECT` between empty and set while `AUTH_MODE=auto`) makes the panel ask first.
 - **Audit:** every change is logged with the administrator's login and the setting (values of secrets never).
 - **Locked out?** `docker exec -it mta-log-parser /app/run.sh settings list` shows the panel values and
-  `run.sh settings reset LDAP_CONNECT` (or `settings reset --all`) drops them, back to `.env` / defaults.
+  `run.sh settings reset LDAP_CONNECT` (or `settings reset --all`) drops them, back to `.env` / defaults;
+  `run.sh settings set AUTH_MODE=auto` brings back local accounts or LDAP after a Microsoft Entra ID lock-out.
   `run.sh settings set LDAP_DEFAULT_ROLE=operator LDAP_OPERATOR_GROUP=mlp_operators` changes them from the shell,
   checked like in the panel (lists comma-separated, `KEY=` empties a value); a secret named without a value
   (`settings set LDAP_BIND_DN_PWD`) is asked for without echo. The running application applies the change within
@@ -534,6 +539,8 @@ value comes from: *default*, *from .env* or *set here*. Search by name or by a w
   LDAP cannot be reached, the known role stays until the next check.
 - **Check a login:** *Check an LDAP login* (under *LDAP groups and roles*) or `run.sh ldaptest <login>` shows the
   user entry, the groups found and the resulting role.
+- **Microsoft Entra ID** (2.11): `ENTRA_ADMIN_GROUP` / `ENTRA_OPERATOR_GROUP`, nested groups included, checked the
+  same way; see [Microsoft Entra ID sign-in](#microsoft-entra-id-sign-in).
 
 ### Server access
 
@@ -641,8 +648,8 @@ the optional values to the panel and keep only the bootstrap ones (see [example.
 ## LDAP authentication
 
 The web UI uses LDAP instead of local accounts when `LDAP_CONNECT` is set (in `.env` or in **Administration >
-Settings**); see [example.env](example.env). Prefer `ldaps://`. Roles from LDAP groups: see
-[Roles](#roles).
+Settings**) and `AUTH_MODE` is `auto` (the default) or `ldap`; see [example.env](example.env). Prefer `ldaps://`.
+Roles from LDAP groups: see [Roles](#roles).
 
 - **Several servers:** `LDAP_CONNECT='ldaps://dc1.example.com:636 ldaps://dc2.example.com:636'` - the next server is
   tried only when one cannot be reached (each costs up to `LDAP_TIMEOUT` seconds), never after a wrong password.
@@ -662,6 +669,76 @@ Settings**); see [example.env](example.env). Prefer `ldaps://`. Roles from LDAP 
   636 / 389). `ldaptest` shows the type of each group and warns about this.
 - For `ldaps://` with an internal CA, add the CA certificate to the image (see the commented lines in
   `build/Dockerfile`).
+
+## Microsoft Entra ID sign-in
+
+2.11 adds a third login method next to local accounts and LDAP: **Sign in with Microsoft** (OpenID Connect,
+authorization code flow with PKCE) for the users of one Microsoft Entra ID tenant. Roles come from two Entra ID groups
+(for example AD groups synchronised to Entra ID), read through Microsoft Graph. One login method is active at a time:
+`AUTH_MODE` = `auto` (LDAP when `LDAP_CONNECT` is set, else local accounts - the behaviour before 2.11), `local`,
+`ldap` or `entra`.
+
+> Built from Microsoft's documentation and tested against a simulated Microsoft; **not yet tried against a real
+> tenant**. Run `run.sh entratest <upn>` after setting it up and report what it prints if something fails.
+
+**App registration** (Microsoft Entra admin center, by an administrator of the tenant):
+
+1. **Identity > Applications > App registrations > New registration.** Name: e.g. *MTA Log Parser*. Supported account
+   types: *Accounts in this organizational directory only* (single tenant). Redirect URI: platform **Web**, value
+   `https://<your MLP address><PATH_PREFIX>/api/auth/entra/callback`, e.g.
+   `https://mlp.example.com/api/auth/entra/callback` (it must match exactly, also the scheme; `http://` only works for
+   `localhost`).
+2. On the app's **Overview** note the **Application (client) ID** -> `ENTRA_CLIENT_ID` and the **Directory (tenant)
+   ID** -> `ENTRA_TENANT_ID` (both GUIDs; a domain name is not accepted).
+3. **Certificates & secrets > Client secrets > New client secret.** Copy its **Value** (not the Secret ID) at once ->
+   `ENTRA_CLIENT_SECRET`. It expires: note the date and put a new one into MLP before then.
+4. **API permissions > Add a permission > Microsoft Graph > Application permissions:** `User.Read.All` and
+   `GroupMember.Read.All`, then **Grant admin consent for <tenant>**. (The delegated `User.Read` that a new
+   registration has can stay; the sign-in itself only needs `openid profile email`.) If a role group has hidden
+   membership, also `Member.Read.Hidden`.
+5. Note the **Object ID** or the exact **display name** of the admin group and, optionally, the operator group (Groups >
+   All groups). A name must match exactly one group; the object ID is safer.
+
+**In MLP** (**Administration > Settings > Microsoft Entra ID**, or `.env` / `run.sh settings set`):
+
+| setting | value |
+|---|---|
+| `ENTRA_TENANT_ID` | Directory (tenant) ID |
+| `ENTRA_CLIENT_ID` | Application (client) ID |
+| `ENTRA_CLIENT_SECRET` | the secret's Value (stored encrypted, write-only) |
+| `ENTRA_REDIRECT_URI` | the redirect URI of step 1; empty = built from the request, which behind a reverse proxy needs `TRUSTED_PROXIES` (scheme from `X-Forwarded-Proto`) - setting it is simpler |
+| `ENTRA_ADMIN_GROUP` | object ID or display name of the admin group (required) |
+| `ENTRA_OPERATOR_GROUP` | object ID or display name of the operator group (optional) |
+| `ENTRA_DEFAULT_ROLE` | `none` (default: users in neither group cannot sign in) or `operator` |
+
+Save, run **Check Microsoft Entra ID** below the group (with your own user principal name) and, when it passes, set
+**`AUTH_MODE` = `entra`** under *Sessions and login*. The panel refuses `entra` while the tenant, client, secret or
+admin group is missing: unlike LDAP, no group configured never means "everyone is an administrator". Every session
+of the previous method ends; local accounts and LDAP logins stop working while `entra` is active.
+
+- **Roles:** at sign-in MLP reads the user from Graph (`accountEnabled`, user principal name) and asks which of the
+  two groups they belong to, nested groups included (`checkMemberGroups`). Admin group first; neither ->
+  `ENTRA_DEFAULT_ROLE`. The token's `groups` claim is not used. The role is checked again every
+  `ROLE_RECHECK_MINUTES` (default **15**) while the session lasts - and for API / MCP tokens of Entra users - and at
+  once after the group settings change: a user removed from the groups, disabled or deleted loses access at the next
+  check. If Graph cannot be reached, a known role stays and the next check is a minute later; without a known role the
+  request is refused (`503 ENTRA_UNREACHABLE` for tokens).
+- **Identity:** users are keyed by their Entra ID object ID (`oid`), which never changes; the login shown is the user
+  principal name (lower case), refreshed at each check. Server lists (**Users & access**, where an Entra ID user can
+  also be added by user principal name before the first sign-in) and API tokens stay with the person after a rename.
+- **Check from a shell:** `docker compose exec mlp /app/run.sh entratest` (or `entratest jdoe@example.com`): the
+  settings (the secret only as *set*), Microsoft's discovery document compared with the endpoints MLP uses, the
+  signing keys, the Graph sign-in, both groups and, for a user, found / enabled / groups / role - with a hint about
+  the permissions when Graph says 403. It never prints a secret or token.
+- **Locked out** (wrong group, expired secret, ...): `run.sh settings set AUTH_MODE=auto` (or `local`) on the server
+  brings back the previous method; `run.sh settings reset AUTH_MODE` does the same.
+- **Sign-out** ends the MLP session only, not the Microsoft one.
+- **Security:** authorization code with PKCE (S256) and the client secret; `state` (single use, 10 minutes, bound to
+  the browser), `nonce` and the PKCE verifier stay on the server (table `entra_flows`). The ID token is checked by MLP
+  itself: RS256 signature against the tenant's published keys, issuer, audience, tenant, expiry and nonce. After
+  sign-in only local paths are accepted as the page to return to, and a failure shows a fixed message (the details go
+  to the application log, never tokens or codes).
+- Only the global Microsoft cloud (login.microsoftonline.com, graph.microsoft.com); one tenant; no SAML.
 
 ## Install without Docker (not supported by the upstream author)
 

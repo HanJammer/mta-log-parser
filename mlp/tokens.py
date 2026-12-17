@@ -36,7 +36,7 @@ LAST_USED_EVERY = 60.0
 """Seconds between two writes of ``last_used_at`` per token and worker"""
 RATE_WINDOW = 60.0
 LDAP_RETRY = 60
-"""Seconds until the next LDAP role check after a failed one (a known role stays meanwhile)"""
+"""Seconds until the next LDAP / Entra ID role check after a failed one (a known role stays meanwhile)"""
 
 
 class TokenError(Exception):
@@ -148,9 +148,10 @@ def _validate(body: dict, may_see: HostScope) -> Tuple[str, List[str], Optional[
     return name.strip(), [s for s in SCOPES if s in scopes], days, servers
 
 
-async def create(mode: str, login: str, body: dict, may_see: HostScope, by: str) -> Tuple[str, dict]:
-    """Validate and store a new token of ``mode:login``; returns ``(value, public entry)``. Raises InvalidInput or
-    OverflowError (too many tokens)."""
+async def create(mode: str, login: str, body: dict, may_see: HostScope, by: str,
+                 display: Optional[str] = None) -> Tuple[str, dict]:
+    """Validate and store a new token of ``mode:login`` (``login`` = the identity key; Entra ID: the oid, with the UPN
+    as ``display``); returns ``(value, public entry)``. Raises InvalidInput or OverflowError (too many tokens)."""
     name, scopes, days, servers = _validate(body, may_see)
     tbl, conn = await _table()
     owner = owner_id(mode, login)
@@ -160,7 +161,8 @@ async def create(mode: str, login: str, body: dict, may_see: HostScope, by: str)
     now = _now()
     row = {
         'id': secrets.token_hex(8), 'hash': hash_token(value), 'prefix': value[:10], 'name': name,
-        'mode': mode, 'login': login.lower() if mode == 'ldap' else login, 'owner': owner, 'scopes': scopes,
+        'mode': mode, 'login': display or (login.lower() if mode == 'ldap' else login), 'owner': owner,
+        'scopes': scopes,
         'servers': servers, 'created_at': now, 'created_by': by,
         'expires_at': now + timedelta(days=days) if days else None, 'last_used_at': None, 'last_used_ip': None,
     }
@@ -214,43 +216,48 @@ def narrow(scope: HostScope, servers: Optional[List[str]]) -> HostScope:
     return HostScope(allowed=allowed, denied=scope.denied)
 
 
-_ldap_roles: Dict[str, Tuple[Optional[str], float, str]] = {}
-"""login -> (role, monotonic time of the check, group fingerprint): the server-side twin of the session's role cache"""
+_directory_roles: Dict[str, Tuple[Optional[str], float, str]] = {}
+"""owner id (``ldap:<login>``, ``entra:<oid>``) -> (role, monotonic time of the check, group fingerprint): the
+server-side twin of the session's role cache"""
+_ldap_roles = _directory_roles      # name of 2.10
 _ldap_lock = threading.Lock()
+_NAMES = {'ldap': 'LDAP', 'entra': 'Microsoft Entra ID'}
 
 
-async def _ldap_role(login: str) -> Optional[str]:
-    if not auth.ldap_groups_configured():
+async def _directory_role(mode: str, key: str) -> Optional[str]:
+    """Role of an LDAP / Entra ID token owner, re-checked like a session (``ROLE_RECHECK_MINUTES``, group settings)."""
+    if not auth.groups_configured(mode):
         return 'admin'
-    fp = auth.ldap_group_fingerprint()
+    fp = auth.group_fingerprint(mode)
+    owner = owner_id(mode, key)
     now = time.monotonic()
     period = max(settings.role_recheck_minutes, 1) * 60
     with _ldap_lock:
-        known = _ldap_roles.get(login)
+        known = _directory_roles.get(owner)
     if known and known[2] == fp and now - known[1] < period:
         return known[0]
     try:
-        found, role = await auth.ldap_lookup_role(login)
+        found, role, _display = await auth.directory_role(mode, key)
     except auth.AuthError as e:
         if known and known[0] in access.ROLES and known[2] == fp:
             with _ldap_lock:
-                _ldap_roles[login] = (known[0], now - period + LDAP_RETRY, fp)
-            log.warning('LDAP role check of token owner %r failed (%s) - keeping the role %s for now', login,
-                        e.error_code, known[0])
+                _directory_roles[owner] = (known[0], now - period + LDAP_RETRY, fp)
+            log.warning('%s role check of token owner %r failed (%s) - keeping the role %s for now', _NAMES[mode],
+                        owner, e.error_code, known[0])
             return known[0]
-        log.warning('LDAP role check of token owner %r failed (%s)', login, e.error_code)
-        raise TokenError('LDAP_UNREACHABLE', 'The role of the token owner cannot be checked now.', 503)
+        log.warning('%s role check of token owner %r failed (%s)', _NAMES[mode], owner, e.error_code)
+        raise TokenError(auth.unreachable_code(mode), 'The role of the token owner cannot be checked now.', 503)
     role = role if found and role in access.ROLES else None
     with _ldap_lock:
-        _ldap_roles[login] = (role, now, fp)
-        if len(_ldap_roles) > 10000:
-            _ldap_roles.clear()
+        _directory_roles[owner] = (role, now, fp)
+        if len(_directory_roles) > 10000:
+            _directory_roles.clear()
     return role
 
 
 def clear_role_cache():
     with _ldap_lock:
-        _ldap_roles.clear()
+        _directory_roles.clear()
 
 
 def _refuse(row: Optional[dict], reason: str, value: str = ''):
@@ -281,9 +288,15 @@ async def authenticate(value: str, scope: str, ip: str = '') -> Principal:
             _refuse(row, 'the account no longer exists')
         arow = await access.get_row('local', login)
         role = access.local_role(arow)
+    elif mode in ('ldap', 'entra'):
+        # the identity key is the one of the owner id (Entra ID: the oid; ``login`` is only the UPN shown)
+        key = str(row.get('owner') or '').partition(':')[2] if mode == 'entra' else login
+        if not key:
+            _refuse(row, 'no owner')
+        role = await _directory_role(mode, key)
+        arow = await access.get_row(mode, key) if role else None
     else:
-        role = await _ldap_role(login)
-        arow = await access.get_row('ldap', login) if role else None
+        _refuse(row, f'unknown login method {mode!r}')
     if role not in access.ROLES:
         _refuse(row, 'the owner has no role')
     if scope not in (row.get('scopes') or []):

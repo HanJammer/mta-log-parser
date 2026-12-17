@@ -2,7 +2,9 @@
 Roles and per-server access (2.8). See docs/DESIGN-v2.md, "Administration".
 
 Table ``user_access``: one row per user of an auth mode, ``{id: "<mode>:<login>", mode, login, role, servers,
-last_login, updated_at, updated_by}`` (LDAP logins lower case in the id). ``servers`` absent = the default
+last_login, updated_at, updated_by}`` (LDAP logins lower case in the id). Microsoft Entra ID users (2.11) are keyed by
+their immutable object id: ``{id: "entra:<oid>", oid, login: <UPN, display only>, ...}``, so a UPN given to someone
+else later never inherits a server list. ``servers`` absent = the default
 (``DEFAULT_SERVER_ACCESS``), ``null`` = every server, a list = these servers. ``role`` is authoritative for local
 accounts (no row or no role = ``admin``: accounts of 2.7 and older keep full rights); for LDAP it only records the role
 seen at the last login (LDAP groups decide).
@@ -28,7 +30,8 @@ MAX_SERVERS = 500
 
 
 def access_id(mode: str, login: str) -> str:
-    return f'{mode}:{login.lower() if mode == "ldap" else login}'
+    """``login`` is the identity key: the login, or the oid for Entra ID."""
+    return f'{mode}:{login.lower() if mode in ("ldap", "entra") else login}'
 
 
 async def _table():
@@ -99,17 +102,24 @@ def validate_servers(value) -> Optional[List[str]]:
     return out
 
 
-async def upsert(mode: str, login: str, fields: Dict[str, Any], by: Optional[str] = None):
+async def upsert(mode: str, login: str, fields: Dict[str, Any], by: Optional[str] = None, display: Optional[str] = None):
+    """``login`` = the identity key (Entra ID: the oid; ``display`` is then the UPN shown as the login)."""
     tbl, conn = await _table()
-    row = {'id': access_id(mode, login), 'mode': mode, 'login': login, **fields}
+    row = {'id': access_id(mode, login), 'mode': mode, **fields}
+    if mode == 'entra':
+        row['oid'] = login.lower()
+        if display:                 # addressed by oid only: keep the UPN already stored
+            row['login'] = display
+    else:
+        row['login'] = login
     if by is not None:
         row.update(updated_at=r.now(), updated_by=by)
     await run(tbl.insert(row, conflict='update'), conn)
 
 
-async def set_servers(mode: str, login: str, servers: Optional[List[str]], by: str):
-    await upsert(mode, login, {'servers': servers}, by)
-    log.info('Server access of %s user %r set by %r: %s', mode, login, by,
+async def set_servers(mode: str, login: str, servers: Optional[List[str]], by: str, display: Optional[str] = None):
+    await upsert(mode, login, {'servers': servers}, by, display)
+    log.info('Server access of %s user %r set by %r: %s', mode, display or login, by,
              'all servers' if servers is None else (', '.join(servers) or 'no servers'))
 
 
@@ -149,12 +159,12 @@ async def local_roles(logins: List[str]) -> Dict[str, str]:
     return {login: local_role(by_id.get(access_id('local', login))) for login in logins}
 
 
-async def record_login(mode: str, login: str, role: str):
-    """Remember the last login (and, for LDAP, the role it got) - shown in the Users & access tab."""
+async def record_login(mode: str, login: str, role: str, display: Optional[str] = None):
+    """Remember the last login (and, for LDAP and Entra ID, the role it got) - shown in the Users & access tab."""
     fields = {'last_login': r.now()}
-    if mode == 'ldap':
+    if mode in ('ldap', 'entra'):
         fields['role'] = role
     try:
-        await upsert(mode, login, fields)
+        await upsert(mode, login, fields, None, display)
     except Exception:   # never fail a login over this
         log.exception('Could not record the login of %r', login)

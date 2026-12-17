@@ -24,7 +24,7 @@ async def tokens_own():
     if not _switches_on() and g.mlp_role != 'admin':
         return api.error('NOT_FOUND', 'Unknown API endpoint.', 404)
     return jsonify({
-        'tokens': await tokens.list_tokens(auth.auth_mode(), g.mlp_login),
+        'tokens': await tokens.list_tokens(auth.auth_mode(), g.mlp_key),
         'may_create': tokens.may_manage(g.mlp_role),
         'max_days': int(settings.api_token_max_days or 0),
         'api_enabled': bool(settings.api_enabled), 'mcp_enabled': bool(settings.mcp_enabled),
@@ -40,7 +40,9 @@ async def tokens_create():
         return api.error('TOKENS_NOT_ALLOWED', 'Operators may not create API tokens here.', 403)
     body = await _json_body()
     try:
-        value, entry = await tokens.create(auth.auth_mode(), g.mlp_login, body, host_scope(), g.mlp_login)
+        mode = auth.auth_mode()
+        value, entry = await tokens.create(mode, g.mlp_key, body, host_scope(), g.mlp_login,
+                                           display=g.mlp_login if mode == 'entra' else None)
     except tokens.InvalidInput as e:
         return api.error('INVALID_TOKEN', 'Some values are not valid.', 400, extra={'errors': e.errors})
     except OverflowError as e:
@@ -54,7 +56,7 @@ async def tokens_create():
 @login_required
 async def tokens_revoke(token_id):
     row = await tokens.get(token_id)
-    mine = row is not None and row.get('owner') == tokens.owner_id(auth.auth_mode(), g.mlp_login)
+    mine = row is not None and row.get('owner') == tokens.owner_id(auth.auth_mode(), g.mlp_key)
     if row is None or not (mine or g.mlp_role == 'admin'):
         return api.error('NOT_FOUND', 'No such token.', 404)
     await tokens.revoke(row, g.mlp_login)

@@ -84,6 +84,7 @@ export function TokenTable({ tokens, owners }: { tokens: ApiToken[]; owners?: bo
                 <td>
                   <span className="mono">{x.login}</span>
                   {x.mode === 'ldap' && <span className="tag tag-quiet">LDAP</span>}
+                  {x.mode === 'entra' && <span className="tag tag-quiet">Entra ID</span>}
                 </td>
               )}
               <td className="nowrap">

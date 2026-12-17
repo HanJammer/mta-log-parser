@@ -27,7 +27,32 @@ const KNOWN = new Set([
   'LDAP_BIND_ERROR',
   'LDAP_UNAVAILABLE',
   'LDAP_CONFIG_ERROR',
+  'PASSWORD_LOGIN_DISABLED',
+  'ENTRA_UNREACHABLE',
 ]);
+
+/**
+ * 2.11 codes the Microsoft Entra ID sign-in puts into `/login?error=` (never free text: the page shows only these),
+ * localized under `errors.code.<CODE>` (`NO_ROLE` under `admin.errorCode`).
+ */
+const SIGN_IN_CODES = new Set([
+  'ENTRA_DENIED',
+  'ENTRA_ERROR',
+  'ENTRA_STATE_INVALID',
+  'ENTRA_STATE_EXPIRED',
+  'ENTRA_TOKEN_INVALID',
+  'ENTRA_WRONG_TENANT',
+  'ENTRA_UNREACHABLE',
+  'ENTRA_CONFIG_ERROR',
+  'ENTRA_BUSY',
+  'NO_ROLE',
+]);
+
+/** Text for the `error` parameter of the login page; an unknown value gets the generic sign-in error. */
+export function signInErrorText(code: string, t: TFunction): string {
+  if (code === 'NO_ROLE') return t('errors.code.ENTRA_NO_ROLE');
+  return t(`errors.code.${SIGN_IN_CODES.has(code) ? code : 'ENTRA_ERROR'}`);
+}
 
 /** 2.8 codes, localized under `admin.errorCode.<CODE>` */
 const ADMIN_CODES = new Set(['FORBIDDEN', 'NO_ROLE', 'LAST_ADMIN', 'INVALID_SETTINGS', 'INVALID_BODY']);

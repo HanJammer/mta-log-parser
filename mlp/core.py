@@ -78,9 +78,11 @@ def host_service_index(doc):
 # Tables that are not in ``settings.rethink_tables``, with their secondary indexes: reverse DNS cache (mlp.rdns),
 # receptions merged into the message a milter injected again (mlp.handoff), values set in the administration panel
 # (mlp.config_store), roles / server access per user (mlp.access) and the Exchange Online tenants of the panel with
-# their last import results (mlp.exo_tenants).
+# their last import results (mlp.exo_tenants), API tokens (mlp.tokens) and pending Microsoft Entra ID sign-ins
+# (mlp.entra).
 EXTRA_TABLES = {'dns_cache': [], 'handoff_stubs': ['merged_into', 'timestamp'], 'app_settings': [], 'user_access': [],
-                'exo_tenants': [], 'exo_tenant_status': [], 'api_tokens': ['hash', 'owner']}
+                'exo_tenants': [], 'exo_tenant_status': [], 'api_tokens': ['hash', 'owner'],
+                'entra_flows': []}
 
 
 # Connections are bound to the current asyncio context: each web request (one task per request) uses its own

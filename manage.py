@@ -30,6 +30,8 @@ help_text = textwrap.dedent('''\
         parse             - Parse the mail log and import it into the DB
         ldaptest <login>  - Check the LDAP configuration step by step for one login (asks for the password)
         exotest [tenant]  - Check the Exchange Online tenants: configuration, sign-in, the last hour of message trace
+        entratest [upn]   - Check the Microsoft Entra ID sign-in: endpoints, keys, Graph permissions, groups and
+                            (with a UPN) the role of one user
         settings list     - Show the settings stored in the administration panel (and where each value comes from)
         settings set KEY=value [KEY=value ...]
                           - Set panel values from the shell, checked like in the panel (alias: change);
@@ -81,6 +83,15 @@ def runldaptest(opt):
     logging.disable(logging.CRITICAL)   # the steps are printed; keep the log lines out of the way
     password = '' if opt.no_password else getpass.getpass(f'Password for {opt.login} (Enter = skip the user bind): ')
     sys.exit(0 if auth.ldap_diagnose(opt.login, password) else 1)
+
+
+def runentratest(opt):
+    import logging
+    import sys
+    from mlp import entra
+    _panel_settings()
+    logging.disable(logging.CRITICAL)   # the steps are printed; keep the log lines out of the way
+    sys.exit(0 if entra.diagnose(opt.upn or '') else 1)
 
 
 def runexotest(opt):
@@ -146,6 +157,10 @@ p_ldap.set_defaults(func=runldaptest)
 p_exo = subparser.add_parser('exotest', description='Check the Exchange Online tenants (administration panel and EXCHANGE_ONLINE_CONFIG)')
 p_exo.add_argument('tenant', nargs='?', help='Name of one tenant (default: all)')
 p_exo.set_defaults(func=runexotest)
+
+p_entra = subparser.add_parser('entratest', description='Check the Microsoft Entra ID sign-in step by step')
+p_entra.add_argument('upn', nargs='?', help='User principal name (or object ID) of one user, e.g. jdoe@example.com')
+p_entra.set_defaults(func=runentratest)
 
 p_parse = subparser.add_parser('parse', description='Parse the mail log and import it into the DB')
 p_parse.set_defaults(func=runparse)

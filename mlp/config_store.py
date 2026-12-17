@@ -294,6 +294,16 @@ async def save(changes: Dict[str, Any], resets: Iterable[str], user: str) -> Lis
         if key in to_store and to_store[key] != _effective_typed(key, current) and guard not in to_store \
                 and guard not in to_delete and _effective_typed(guard, current):
             errors[key] = f'enter {guard} again in the same save (it would be sent to the new server or account)'
+
+    # the login method must stay usable (2.11): checked on the merged result of this save
+    def after(key):
+        if key in to_store:
+            return to_store[key]
+        if key in to_delete:
+            return env_or_default(key)
+        return _effective_typed(key, current)
+    for key, msg in reg.cross_check(after, set(to_store) | to_delete).items():
+        errors.setdefault(key, msg)
     if errors:
         raise SettingsError(errors)
 
