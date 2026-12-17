@@ -1,29 +1,97 @@
 <h1><img align="center" width="64" height="64" src="docs/logo.svg" alt=""> MTA Log Parser with React Web UI</h1>
 
-A small application that parses the logs of SMTP servers (**postfix**; also exim — see
-[this page](https://github.com/drlight17/mta-log-parser/wiki/Exim-and-correct-log-parsing) — sendmail and
-Microsoft Exchange), stores every message as a queryable document in [RethinkDB](https://rethinkdb.com/) and lets
-you trace mail in a web UI: who sent what to whom, through which server, client and relay, and how each
-delivery ended.
+MTA Log Parser (MLP) reads the logs of SMTP servers (**postfix**; also exim - see
+[this page](https://github.com/drlight17/mta-log-parser/wiki/Exim-and-correct-log-parsing) -, sendmail and
+Microsoft Exchange), the logs of [email-oauth2-proxy](https://github.com/simonrob/email-oauth2-proxy) and the message
+trace of Exchange Online tenants. It stores every message as a queryable document in
+[RethinkDB](https://rethinkdb.com/) and lets you trace mail in a web UI: who sent what to whom, through which server,
+proxy or tenant, client and relay, and how each delivery ended.
 
 The backend is [Quart](https://github.com/pgjones/quart) (JSON API); the web UI is a single-page app built with
 React.
 
-> **This is a fork** (https://github.com/HanJammer/mta-log-parser) of [drlight17/mta-log-parser](https://github.com/drlight17/mta-log-parser) 1.8.5,
-> which itself continues the [Privex postfix log parser](https://github.com/Privex/postfix-parser). Its 2.x line
-> (new UI, JSON API, data model) is independent of upstream's own 2.x releases: the version numbers are not
-> comparable, the data is not interchangeable, and the upstream Docker image or upgrade script must not be used for
-> an installation of this fork.
+> **Origin.** This project (https://github.com/HanJammer/mta-log-parser) started as a fork of
+> [drlight17/mta-log-parser](https://github.com/drlight17/mta-log-parser) 1.8.5 by drlight17, which itself continues
+> the [Privex postfix log parser](https://github.com/Privex/postfix-parser) by Privex; it keeps their credits and their
+> license. It is developed as a product of its own: its 2.x line (new UI, JSON API, data model) is independent of
+> upstream's own 2.x releases. The version numbers are not comparable, the data is not interchangeable, and the
+> upstream Docker image or upgrade script must not be used for an installation of this project. See
+> [Compared with upstream](#compared-with-upstream-210).
 
 > **This application is NOT intended to be public facing.** Keep it inside a corporate VPN / LAN and put it behind
-> HTTPS. It has its own accounts (stored in RethinkDB, hashed) or LDAP — one of the two is active at a time. Each
+> HTTPS. It has its own accounts (stored in RethinkDB, hashed) or LDAP - one of the two is active at a time. Each
 > user is an administrator or an operator and may be limited to some servers.
 
-![Messages, light theme](docs/screenshots/messages-light.png)
+## Highlights
 
-## What this fork changes compared with the original (1.8.5)
+- **React web UI** - filter any column, click any value to filter by it, share a link to a view, read every
+  recipient's delivery and the raw log lines in the message details; dark and light themes.
+- **Many mail servers in one UI** - from one central syslog file or one file per server (also Postfix in Docker); the
+  server is part of every message.
+- **Beyond the MTA log** - [email-oauth2-proxy](#logs-of-email-oauth2-proxy) logs (OAuth gateway to Microsoft 365 /
+  Gmail) and the message trace of any number of [Exchange Online tenants](#exchange-online-tenants) through Microsoft
+  Graph, each under its own name.
+- **Authentication headers and hops** - SPF, DKIM, DMARC, compauth and the spam verdict of Exchange Online messages,
+  and their delivery path hop by hop with the delay of each hop.
+- **One mail, several sources** - [group the entries](#one-mail-several-sources-grouping-and-the-message-flow) of the
+  same mail and follow its message flow from the client through servers, proxies and tenants to the recipients.
+- **Live [Flows](#mail-flows) graph** - the log sources and the mail between them, with the share that was not
+  delivered on every line.
+- **[Administration panel](#administration-settings-roles-and-server-access)** - every setting in the browser
+  (`.env` only for bootstrap values), administrator and operator roles (local or from LDAP groups), per-server access,
+  Exchange Online tenants with encrypted secrets.
+- **Incremental import** - only new lines are read; rotation, copytruncate and `.gz` files are recognised by content.
+- **Reverse DNS** - PTR names for clients logged as `unknown`.
+- **6 UI languages** - English, German, French, Polish, Russian, Ukrainian.
+- **Security hardening** - fixes for the problems found in a review of 1.8.5, hashed passwords, CSRF guard, login
+  throttling, strict Content-Security-Policy, non-root container (see [Security](#security)).
 
-Everything below is new or reworked compared with drlight17/mta-log-parser 1.8.5, the version this fork started
+![Message list grouped by mail, light theme](docs/screenshots/messages-light.png)
+
+| | |
+|---|---|
+| ![Message list in the dark theme with column filters and a per-recipient status in the recipient column](docs/screenshots/messages-dark-filters.png) | ![Message details with the message flow through a mail server, a proxy and a tenant](docs/screenshots/message-drawer.png) |
+| ![Flows: the log sources as a graph of the mail between them](docs/screenshots/flows.png) | ![Statistics in the dark theme: per server, top senders, recipients and relays, timeline](docs/screenshots/stats-dark.png) |
+| ![Administration > Settings: every setting with its value and where it comes from](docs/screenshots/admin-settings.png) | ![Administration > Users & access: roles and the servers each user may see](docs/screenshots/admin-access.png) |
+
+## Compared with upstream 2.1.0
+
+The original project went on in its own direction after the fork: upstream's 2.0 and 2.1 (December 2026) keep and
+extend the Vue UI. Both lines are maintained independently. A summary as of upstream 2.1.0 (see its
+[README](https://github.com/drlight17/mta-log-parser) and
+[CHANGES](https://github.com/drlight17/mta-log-parser/blob/master/CHANGES.md) for its side):
+
+| Feature | upstream 2.1.0 | this project |
+|---|---|---|
+| Web UI | Vue 3 with Fomantic UI | React single-page app on a JSON API |
+| UI languages | English, Russian | English, German, French, Polish, Russian, Ukrainian |
+| MTA logs | postfix, exim, sendmail, Exchange | the same; most detail for postfix |
+| Several mail servers | one log file (plus its rotated files); messages carry no server name | server of every message from the syslog header, lists and globs of files, server picker and per-server statistics |
+| Status of multi-recipient mail | `multiple`, with each recipient's status in the details | the worst delivery, with each recipient's status in the list, details and export |
+| email-oauth2-proxy logs, Exchange Online tenants | - | yes |
+| SPF / DKIM / DMARC and hops (Exchange Online) | - | yes, per tenant |
+| Grouping by Message-ID, message flow, Flows graph | - | yes |
+| Hidden archive recipients, SRS senders, failed SASL logins, milter hand-off, reverse DNS | - | yes |
+| Import loop inside the container | yes, with a "Parse now" button and parsing status in the UI | yes |
+| Incremental import (`PARSE_REMEMBER_POSITION`) | every MTA, by byte position | postfix only, files recognised by content, messages that span runs completed |
+| Parser patterns from `.env` (`PARSER_*_REGEX`) | yes; a bad pattern stops the parser | yes; a bad pattern is logged and ignored |
+| Text filters | up to 5, AND / OR, each can be switched off | any number, one per column, AND; contains / does not contain / is exactly |
+| Columns | hide from the header menu, reorder by dragging the table headers (drop outside the table to hide) | column chooser: show, hide, reorder by drag or arrow buttons |
+| Excel export | current page or all rows, coloured status rows | visible columns, current page or all rows, optional sheet of all deliveries |
+| Statistics | status charts, top senders and recipients | per server, top senders / recipients / relays, timeline |
+| Accounts | local or LDAP, "Remember me" | local or LDAP (several servers, several login attributes, `ldaptest`), session lifetime setting |
+| Roles and per-server access | - | administrator / operator, servers per user |
+| Settings | `.env` | `.env` for bootstrap values, everything else in the administration panel |
+| Branding | own logo (`BRAND_LOGO_PATH` or upload in the UI) | - |
+| Donation prompt | in the UI, hidden with a `DONATE_TOKEN` licence | - (a Ko-fi link in this README) |
+| Docker image | published on Docker Hub | built from this repository |
+| Upgrade | `upgrade.sh` updates itself and merges `.env` with the new `example.env`; can be started from the UI through a restricted Docker socket proxy | `upgrade.sh`: git pull, rebuild, restart |
+| API | endpoints for its own UI | documented JSON API ([docs/DESIGN-v2.md](docs/DESIGN-v2.md)) |
+| Tests | - | pytest suites for the parser, importer and API |
+
+### What this project adds, by area
+
+Everything below is new or reworked compared with drlight17/mta-log-parser 1.8.5, the version this project started
 from (the release a version appeared in is in brackets; details in [CHANGES.md](CHANGES.md)).
 
 **Mail servers and log files**
@@ -33,6 +101,7 @@ from (the release a version appeared in is in brackets; details in [CHANGES.md](
   queue ids of different servers never collide. A server picker, per-server statistics and the `host` filter use it.
 - **Several log files** (2.0): `MAIL_LOG_FILENAME` takes a list and globs (`mail.log,mail.log.1`, `*/mail.log`), `.gz`
   files are read directly; `MAIL_HOST_NAME` names logs without a syslog header.
+- **Postfix in a container** (2.7.1) logging through Docker's syslog driver: the server is the container's log tag.
 - **Postfix long queue ids** (2.4, `enable_long_queue_ids=yes`).
 - **Timestamps** (2.0): RFC 3339 offsets are honoured, `LOG_TIMEZONE` applies only to timestamps without one; the
   common formats are parsed without `datefinder`, and messages are saved in batches, so imports are much faster.
@@ -42,7 +111,8 @@ from (the release a version appeared in is in brackets; details in [CHANGES.md](
 - **Client and relay** (2.0) as `host [ip]` / `host [ip]:port`, also `relay=none` and LMTP; SASL method and user;
   receiving service (`smtpd`, `submission`, `smtps`, `pickup`); DSN, delay and delay breakdown; number of
   recipients; DKIM signature (opendkim); TLS.
-- **Every recipient's own delivery** (2.0): address, original address, status, relay, DSN, delay and time.
+- **Every recipient's own delivery** (2.0): address, original address, status, relay, DSN, delay and time; when the
+  recipients of a message ended differently, the recipient column shows each one's status, the worst first (2.7.1).
 - **Honest status for multi-recipient mail** (2.0): the status of the worst delivery (bounced > rejected > deferred >
   sent) instead of the catch-all `multiple`, which hid failed deliveries on servers that add an archive copy to every
   message (`LEGACY_MULTIPLE_STATUS=true` restores 1.x).
@@ -63,6 +133,11 @@ from (the release a version appeared in is in brackets; details in [CHANGES.md](
   dropped by a milter (`milter-discard`) keeps its envelope and the reason.
 - **Milter hand-off** (2.5.2): when a milter such as MailScanner takes a message and injects it again, the two queue
   entries become one: the delivered message with the real client, login and all log lines (`MERGE_MILTER_HANDOFF`).
+- **Fields from the right lines only** (2.0): a Subject header or a remote server's reply can no longer set the
+  recipient, status, relay or client of a message.
+
+**Other sources: proxies and Microsoft 365**
+
 - **email-oauth2-proxy** (2.6): the logs of [email-oauth2-proxy](https://github.com/simonrob/email-oauth2-proxy)
   (an OAuth 2.0 gateway to Microsoft 365 / Gmail) among the mail logs show each message sent through it - account,
   client, recipients, the provider's reply (sent / deferred / bounced, e.g. `SendAsDenied`) - and every refused login
@@ -74,10 +149,17 @@ from (the release a version appeared in is in brackets; details in [CHANGES.md](
   or a certificate, chosen per tenant, managed in the administration panel (2.9; the tenants file of 2.7 still works);
   `IMPORT_EXCHANGE_ONLINE=false` turns it off at once. See
   [Exchange Online tenants](#exchange-online-tenants).
+- **Authentication headers and hops** (2.8, Exchange Online, per tenant): SPF, DKIM, DMARC, compauth, SCL and BCL in
+  the message details and as an optional column, and the hops from the `Received` headers with the delay of each hop.
+
+**One mail, several sources**
+
 - **Related messages** (2.7; the message flow since 2.8): the message details list the same mail as seen elsewhere -
   other mail servers, proxies, tenants - found by its Message-ID.
-- **Fields from the right lines only** (2.0): a Subject header or a remote server's reply can no longer set the
-  recipient, status, relay or client of a message.
+- **Group by mail** (2.8): each mail once in the list, with `+N` to unfold its other entries (`unique=1` in the API).
+- **Message flow** (2.8): the route of the mail through all sources in time order, with the status and delay of each
+  step.
+- **Flows** (2.9): the log sources as a live graph of the mail between them; see [Mail flows](#mail-flows).
 
 **Web UI (rewritten in React)**
 
@@ -87,7 +169,8 @@ from (the release a version appeared in is in brackets; details in [CHANGES.md](
 - Message drawer with all metadata, every recipient's delivery and the raw log lines.
 - Statistics: per server, top senders / recipients / relays, timeline.
 - Excel export of the visible columns (current page or all matching rows) with an optional sheet of all deliveries.
-- Dark and light themes, English / German / French / Polish / Russian / Ukrainian (only the chosen language is downloaded), times in local time or UTC.
+- Dark and light themes, English / German / French / Polish / Russian / Ukrainian (German, French and Ukrainian since
+  2.9; only the chosen language is downloaded), times in local time or UTC.
 
 **Importing** (2.5)
 
@@ -105,27 +188,32 @@ from (the release a version appeared in is in brackets; details in [CHANGES.md](
 - `LOG_TIMEZONE` defaults to the machine's time zone; `EXCLUDE_GUI_COLUMNS` removes columns from the web UI;
   Werkzeug 3.1.9.
 
+**Administration** (2.9)
+
+- **Settings panel:** every setting in the browser, with its description, its value and where it comes from;
+  `.env` keeps only the bootstrap values. See [Settings panel](#settings-panel).
+- **Roles:** administrator or operator, for local accounts or from LDAP groups. See [Roles](#roles).
+- **Server access:** every server or a list of servers per user, servers for administrators only. See
+  [Server access](#server-access).
+
 **API, accounts and LDAP**
 
-- **JSON API** (2.0) with any number of filters, documented in [docs/DESIGN-v2.md](docs/DESIGN-v2.md).
+- **JSON API** (2.0) with any number of filters, documented in [docs/DESIGN-v2.md](docs/DESIGN-v2.md); related
+  messages (2.7), flows and administration endpoints (2.9).
 - **LDAP** (2.2): several servers in `LDAP_CONNECT` (failover), login by sAMAccountName or userPrincipalName
   (`LDAP_USERNAME_ATTR` list), explained errors in the log and `run.sh ldaptest <login>` to check the configuration
   step by step; referrals are reported, never followed.
 
 **Security and operations**
 
-- **Security fixes** (2.0) for the problems found in a review of 1.8.5 - see [Security](#security).
+- **Security fixes** (2.0) for the problems found in a review of 1.8.5 - see [Security](#security). Secrets entered
+  in the administration panel are stored encrypted (2.9).
 - **Docker** (2.0, 2.4): non-root container, read-only log mount, RethinkDB admin UI on localhost only; the image is
   built from this repository and `upgrade.sh` pulls and rebuilds it.
 - **Tests and demo data** (2.0): pytest suites for the parser, importer and API; a synthetic multi-server log
   generator for demos and screenshots.
 
 The design document with the data model and the full API is in [docs/DESIGN-v2.md](docs/DESIGN-v2.md).
-
-| | |
-|---|---|
-| ![Filters, extra columns, dark theme](docs/screenshots/messages-dark-filters.png) | ![Message details](docs/screenshots/message-drawer.png) |
-| ![Statistics](docs/screenshots/stats-dark.png) | ![Column chooser](docs/screenshots/columns-chooser.png) |
 
 ## Columns and filters
 
@@ -289,6 +377,8 @@ recipient's status message.
    `openssl req -x509 -newkey rsa:2048 -nodes -days 730 -subj "/CN=mlp-message-trace" -keyout key.pem -out cert.pem`
    (upload `cert.pem`, give MLP both: `cat cert.pem key.pem > company-b.pem`).
 
+![Administration > Exchange Online: tenants with their sign-in, certificate expiry and last import](docs/screenshots/admin-exchange-online.png)
+
 **Configuration** (2.9): **Administration > Exchange Online** -> **Add tenant**: `name` (shown as the server),
 directory (tenant) ID, application (client) ID, and either the client secret or the certificate file (PEM with its
 private key, or `.pfx` / `.p12` with its password; at most 32 KiB, uploaded from the browser). Secrets and certificates
@@ -451,10 +541,10 @@ Administrators always see everything.
 ## Upgrading
 
 `./upgrade.sh` pulls the code (`git pull --ff-only`), rebuilds the image and restarts the containers. Data and
-`.env` are kept; new settings are optional (see [CHANGES.md](CHANGES.md); since 2.8 they are described in
+`.env` are kept; new settings are optional (see [CHANGES.md](CHANGES.md); since 2.9 they are described in
 **Administration > Settings** and can be set there).
 
-From 2.7 to 2.8: nothing to change. Local accounts become administrators; LDAP users stay administrators until LDAP
+From 2.7 to 2.9: nothing to change. Local accounts become administrators; LDAP users stay administrators until LDAP
 groups are configured. Your `.env` keeps working as the starting values of the settings panel; you may later move
 the optional values to the panel and keep only the bootstrap ones (see [example.env](example.env)).
 
