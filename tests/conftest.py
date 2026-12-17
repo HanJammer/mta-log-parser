@@ -22,3 +22,14 @@ FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixtures')
 
 def fixture_path(name: str) -> str:
     return os.path.join(FIXTURES, name)
+
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _panel_settings_overlay():
+    """Values a test stored in the administration panel must not leak into the next test."""
+    yield
+    from mlp import config_store
+    config_store.reset_overlay()

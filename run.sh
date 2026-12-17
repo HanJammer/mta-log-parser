@@ -126,6 +126,10 @@ case "$1" in
         shift
         python3 manage.py exotest "$@"
         ;;
+    settings)
+        shift
+        python3 manage.py settings "$@"
+        ;;
     *)
         echo "Runner script for MTA Log Parser"
         echo ""
@@ -138,6 +142,7 @@ case "$1" in
         msg yellow "\t parse - Parse and import the mail log once (also: cron)"
         msg yellow "\t ldaptest <login> - Check the LDAP login of one user step by step"
         msg yellow "\t exotest [tenant] - Check the Exchange Online tenants (sign-in, last hour of message trace)"
+        msg yellow "\t settings list | settings reset KEY... | settings reset --all - Values set in the administration panel"
         msg
         ;;
 esac
