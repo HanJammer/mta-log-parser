@@ -40,6 +40,58 @@ export interface LogLine {
   message: string;
 }
 
+/** A DKIM signature checked by the receiving server */
+export interface DkimSignature {
+  result: string;
+  domain?: string | null;
+  selector?: string | null;
+}
+
+/**
+ * Authentication and spam verdicts from the message headers (Exchange Online tenants with `headers = true`); only the
+ * keys found. Results in lower case as written (`pass`, `fail`, `softfail`, `none`, ...).
+ */
+export interface MailAuth {
+  /** `authentication-results` (added by the receiving organisation) or `arc-authentication-results` (fallback) */
+  source?: string | null;
+  spf?: string | null;
+  spf_domain?: string | null;
+  /** pass when any signature passes, else the first result */
+  dkim?: string | null;
+  dkim_domains?: string[] | null;
+  dkim_signatures?: DkimSignature[] | null;
+  dmarc?: string | null;
+  dmarc_action?: string | null;
+  dmarc_from?: string | null;
+  compauth?: string | null;
+  compauth_reason?: string | null;
+  received_spf?: string | null;
+  /** spam confidence level, -1..9 */
+  scl?: number | null;
+  /** bulk complaint level, 0..9 */
+  bcl?: number | null;
+  sfv?: string | null;
+  cip?: string | null;
+  country?: string | null;
+  ptr?: string | null;
+  helo?: string | null;
+  direction?: string | null;
+  auth_as?: string | null;
+}
+
+/** One hop of the delivery path (a Received header), in delivery order */
+export interface Hop {
+  hop: number;
+  from?: string | null;
+  from_ip?: string | null;
+  by?: string | null;
+  with?: string | null;
+  tls?: string | null;
+  time?: string | null;
+  /** seconds since the previous hop with a time; null for the first one or without a time */
+  delay?: number | null;
+}
+
 export interface Email {
   id: string;
   queue_id?: string | null;
@@ -72,6 +124,10 @@ export interface Email {
   nrcpt?: number | null;
   dkim?: { domain?: string | null; selector?: string | null } | null;
   tls?: boolean | null;
+  /** from the message headers (Exchange Online tenants with headers on) */
+  auth?: MailAuth | null;
+  /** delivery path from the Received headers; not in the list answer */
+  hops?: Hop[] | null;
   lines?: LogLine[];
 }
 

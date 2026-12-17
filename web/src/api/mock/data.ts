@@ -3,6 +3,7 @@
  * Only reserved example domains and documentation IP ranges are used.
  */
 import type { Email, LogLine, Recipient, Relay, StatusCode } from '../types';
+import { withMockHeaders } from './headers';
 
 let seed = 20261116;
 function rnd(): number {
@@ -284,7 +285,7 @@ export function mockEmails(): Email[] {
       const tos = kind === 'mixed' ? [...base, 'anna@example.org', 'piotr@example.org', 'maria@example.org'] : base;
       const codeOf = (n: number) => (kind === 'mixed' ? (n === 2 ? 'unknown' : 'sent') : kind);
       const overall = kind === 'mixed' ? 'unknown' : kind;
-      list.push({
+      list.push(withMockHeaders({
         ...e,
         id: `${tenant}:${qid}`,
         queue_id: qid,
@@ -311,7 +312,7 @@ export function mockEmails(): Email[] {
           status: { code: codeOf(n), message: `${exo(codeOf(n))} (Exchange Online message trace)` },
         })),
         lines: tos.map((to, n) => ({ timestamp: e.timestamp ?? '', queue_id: qid, message: `${exo(codeOf(n))}: ${e.mail_from} -> ${to}` })),
-      } as Email);
+      } as Email, i));
     });
   list.sort((a, b) => (b.timestamp ?? '').localeCompare(a.timestamp ?? ''));
   cache = list;

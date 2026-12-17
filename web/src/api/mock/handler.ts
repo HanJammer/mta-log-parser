@@ -147,8 +147,10 @@ function applyFilters(list: Email[], q: Query): Email[] | Response {
 }
 
 function stripLines(e: Email): Email {
-  const { lines: _lines, ...rest } = e;
+  // like the API: the list has neither lines nor hops
+  const { lines: _lines, hops: _hops, ...rest } = e;
   void _lines;
+  void _hops;
   return rest;
 }
 

@@ -12,6 +12,7 @@ import { Button, cx, Empty, Spinner } from '../../ui/primitives';
 import { Drawer } from '../../ui/overlays';
 import { StatusBadge, StatusIcon, statusKey } from '../../ui/StatusBadge';
 import { toast } from '../../ui/toast';
+import { AuthSection, HopsSection } from './AuthSections';
 
 interface Props {
   id: string | undefined;
@@ -271,6 +272,8 @@ function Detail({ e, onOpen }: { e: Email; onOpen?: (id: string) => void }) {
         </Group>
       </div>
 
+      <AuthSection auth={e.auth} />
+
       <section className="dsection">
         <h3>
           {t('detail.recipients')} <span className="count">{allRecips.length}</span>
@@ -333,6 +336,8 @@ function Detail({ e, onOpen }: { e: Email; onOpen?: (id: string) => void }) {
           </ul>
         )}
       </section>
+
+      <HopsSection hops={e.hops} />
 
       <Related id={e.id} onOpen={onOpen} />
 
