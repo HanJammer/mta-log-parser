@@ -24,6 +24,10 @@ export interface TenantStatus {
   headers: number;
   headers_found: number;
   header_errors: number;
+  headers_forbidden?: number;
+  headers_no_mailbox?: number;
+  /** first header error of the run, with a hint (English, from the server) */
+  header_error?: string;
   error: string;
 }
 

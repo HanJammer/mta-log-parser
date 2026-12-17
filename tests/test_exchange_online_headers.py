@@ -218,6 +218,9 @@ async def test_a_mailbox_that_cannot_be_used_is_skipped_for_the_next_one(exo_set
     (res,) = await run(graph, saver)
     assert len(graph.header_calls()) == 2 and res.header_errors == 1 and res.headers_found == 1
     assert saver.docs[0]['auth']['spf'] == 'pass'
+    # the panel shows what the errors were
+    assert res.headers_no_mailbox == 1 and res.headers_forbidden == 0
+    assert res.header_error.startswith('HTTP 404') and 'no such mailbox' in res.header_error
 
 
 @pytest.mark.asyncio

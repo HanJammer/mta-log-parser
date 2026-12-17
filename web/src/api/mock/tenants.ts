@@ -25,6 +25,9 @@ const status = (records: number, documents: number, error = ''): TenantStatus =>
   headers: 0,
   headers_found: 0,
   header_errors: 0,
+  headers_forbidden: 0,
+  headers_no_mailbox: 0,
+  header_error: '',
   error,
 });
 

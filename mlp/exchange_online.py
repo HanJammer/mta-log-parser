@@ -87,6 +87,10 @@ start of the regular read (and not pending); a later rebuild reads them again"""
 MAX_HEADER_LINES = 200
 NOT_KEPT_HEADERS = ('subject', 'thread-topic')
 """Headers that are not stored as lines (the subject is a field of the message already)"""
+GRAPH_HEADERS = {'Prefer': 'include-unknown-enum-members'}
+"""Without it Graph answers the statuses added to its enum later (resolved, recalled) as unknownFutureValue
+(https://learn.microsoft.com/en-us/graph/best-practices-concept#handling-future-members-in-evolvable-enumerations)"""
+
 MAILBOX_GONE = (400, 403, 404)
 """Answers that mean the mailbox cannot be used for this message (no such mailbox, external, out of the app's scope)"""
 
@@ -97,6 +101,9 @@ _DSN = re.compile(r'\b([245]\.\d{1,3}\.\d{1,3})\b')
 STATUS_MAP = {
     'delivered': ('sent', 'Delivered'),
     'expanded': ('sent', 'Expanded (distribution group)'),
+    # the next ones come after unknownFutureValue in Graph's evolvable enum: only with GRAPH_HEADERS' Prefer header
+    'resolved': ('sent', 'Resolved (redirected to another address, e.g. a group or an alias)'),
+    'unknownfuturevalue': ('unknown', 'A status this version of MLP does not know (unknownFutureValue)'),
     'failed': ('bounced', 'Failed'),
     'pending': ('deferred', 'Pending'),
     'quarantined': ('quarantined', 'Quarantined'),
@@ -445,9 +452,11 @@ class GraphClient:
             raise GraphError('sign-in failed: the answer has no access token', resp.status)
         return self._token
 
+    def _headers(self) -> Dict[str, str]:
+        return {'Authorization': f'Bearer {self.token()}', 'Accept': 'application/json', **GRAPH_HEADERS}
+
     def get(self, url: str, throttled: str = TRACE_THROTTLED) -> dict:
-        resp = self.transport('GET', url, None, {'Authorization': f'Bearer {self.token()}',
-                                                 'Accept': 'application/json'})
+        resp = self.transport('GET', url, None, self._headers())
         self.requests += 1
         if resp.status in RETRY_STATUSES:
             # a passing error of the service: once more, with a new token after a 401
@@ -455,8 +464,7 @@ class GraphClient:
             if resp.status == 401:
                 self._token = None
             self.sleep(RETRY_PAUSE)
-            resp = self.transport('GET', url, None, {'Authorization': f'Bearer {self.token()}',
-                                                     'Accept': 'application/json'})
+            resp = self.transport('GET', url, None, self._headers())
             self.requests += 1
         if resp.status == 429:
             raise Throttled(throttled, 429)
@@ -749,6 +757,10 @@ def fetch_headers(client: 'GraphClient', key: str, head: dict, records: List[dic
             result.header_errors += 1
             if e.status == 403:
                 result.headers_forbidden += 1
+            elif e.status in (400, 404):
+                result.headers_no_mailbox += 1
+            if not result.header_error:
+                result.header_error = f'{e}{header_hint(e)}'[:400]
             level = logging.WARNING if result.header_errors == 1 else logging.DEBUG
             log.log(level, 'Exchange Online "%s": no headers of a message from a mailbox: %s%s', client.tenant.name,
                     e, header_hint(e))
@@ -871,6 +883,9 @@ class TenantResult:
     headers_skipped: int = 0
     header_errors: int = 0
     headers_forbidden: int = 0
+    headers_no_mailbox: int = 0
+    header_error: str = ''
+    """the first header error of the run with its hint, shown in the panel"""
     error: str = ''
     done: bool = False
 

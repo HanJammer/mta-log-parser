@@ -36,7 +36,7 @@ FIELDS = ('name', 'tenant_id', 'client_id', 'auth', 'enabled', 'details', 'heade
 GUID_RE = re.compile(r'^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$')
 TENANT_ID_RE = re.compile(r'^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,253}[A-Za-z0-9])?$')
 STATUS_FIELDS = ('done', 'records', 'documents', 'unchanged', 'details', 'headers', 'headers_found', 'header_errors',
-                 'error')
+                 'headers_forbidden', 'headers_no_mailbox', 'header_error', 'error')
 
 
 class TenantError(ValueError):

@@ -896,6 +896,7 @@
     "runPartial": "(durch das Zeitlimit beendet, wird im nächsten Lauf fortgesetzt)",
     "headerErrors_one": "{{count}} Header-Fehler",
     "headerErrors_other": "{{count}} Header-Fehler",
+    "headerErrorsHint": "Header konnten nicht aus einem Postfach gelesen werden (kein Fehler des Imports). Kein Postfach: {{noMailbox}}, keine Berechtigung: {{forbidden}}. Erster Fehler: {{error}}",
     "test": "Testen",
     "testFor": "Anmeldung von {{name}} testen",
     "edit": "Bearbeiten",

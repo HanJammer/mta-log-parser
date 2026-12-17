@@ -287,12 +287,34 @@ def test_copies_of_one_message_with_different_trace_ids_are_one_document():
 @pytest.mark.parametrize('status, code', [
     ('Delivered', 'sent'), ('Expanded', 'sent'), ('Failed', 'bounced'), ('Pending', 'deferred'),
     ('Quarantined', 'quarantined'), ('FilteredAsSpam', 'reject'), ('GettingStatus', 'unknown'),
-    ('Recalled', 'unknown'), ('unknownFutureValue', 'unknown'), ('', 'unknown'),
+    ('Resolved', 'sent'), ('Recalled', 'unknown'), ('unknownFutureValue', 'unknown'), ('', 'unknown'),
 ])
 def test_status_mapping(status, code):
     (doc,) = build([rec('t', 'bob@example.org', status=status)])
     assert doc['status']['code'] == code
     assert 'Exchange Online' in doc['recipients'][0]['status']['message']
+
+
+def test_a_group_resolved_to_its_members_is_not_unknown():
+    """Seen in the field: the row of a group (Resolved) made every mail to the group "unknown" and read again."""
+    (doc,) = build([rec('t', 'team@example.org', status='Resolved'), rec('t', 'bob@example.org'),
+                    rec('t', 'carol@example.org')])
+    assert doc['status']['code'] == 'sent'
+    assert exo.is_final('Resolved') and exo.is_final('unknownFutureValue') and not exo.is_final('GettingStatus')
+
+
+def test_graph_is_asked_for_the_late_enum_members():
+    """Without the Prefer header Graph answers Resolved / Recalled as unknownFutureValue."""
+    seen = []
+
+    def transport(method, url, data, headers):
+        seen.append(headers)
+        return exo.Response(200, {}, b'{"value": []}')
+    client = exo.GraphClient.__new__(exo.GraphClient)
+    client.transport, client._token, client.requests = transport, 'tok', 0
+    client.token = lambda: 'tok'
+    client.get('https://graph.microsoft.com/v1.0/admin/exchange/tracing/messageTraces')
+    assert seen[0]['Prefer'] == 'include-unknown-enum-members'
 
 
 def test_quarantine_outranks_delivery_but_not_a_failure():

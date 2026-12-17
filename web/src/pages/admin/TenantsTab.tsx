@@ -226,7 +226,19 @@ function LastRun({ tenant: x }: { tenant: Tenant }) {
           <span>
             {counts}
             {!s.done && <span className="muted-3"> {t('tenants.runPartial')}</span>}
-            {s.header_errors > 0 && <span className="warn-text"> {t('tenants.headerErrors', { count: s.header_errors })}</span>}
+            {s.header_errors > 0 && (
+              <span
+                className="warn-text"
+                title={t('tenants.headerErrorsHint', {
+                  noMailbox: s.headers_no_mailbox ?? 0,
+                  forbidden: s.headers_forbidden ?? 0,
+                  error: s.header_error || '-',
+                })}
+              >
+                {' '}
+                {t('tenants.headerErrors', { count: s.header_errors })}
+              </span>
+            )}
           </span>
         </span>
       )}

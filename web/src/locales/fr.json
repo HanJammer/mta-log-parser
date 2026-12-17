@@ -911,6 +911,7 @@
     "headerErrors_one": "{{count}} erreur d'en-têtes",
     "headerErrors_many": "{{count}} erreurs d'en-têtes",
     "headerErrors_other": "{{count}} erreurs d'en-têtes",
+    "headerErrorsHint": "Les en-têtes n'ont pas pu être lus dans une boîte aux lettres (ce n'est pas une erreur d'import). Boîte inexistante : {{noMailbox}}, pas d'autorisation : {{forbidden}}. Première erreur : {{error}}",
     "test": "Tester",
     "testFor": "Tester la connexion de {{name}}",
     "edit": "Modifier",

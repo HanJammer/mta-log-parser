@@ -6,6 +6,12 @@ up to 1.8.5, the version the fork started from. The fork's 2.x line (React UI, J
 independent of upstream's own 2.x releases: both lines grew separately from 1.8.5, their data models differ, and
 the version numbers are not comparable.
 
+## 2.10.2 – 2026-12-17
+
+### Fixed
+- Exchange Online: mail to a group or an alias showed the status "unknown" although the message trace says Resolved. Graph returns the statuses added to its enum later (Resolved, Recalled) as `unknownFutureValue` unless asked with `Prefer: include-unknown-enum-members`; MLP now asks, maps Resolved like Expanded (not a delivery of its own) and no longer reads such messages again and again. Messages saved before stay "unknown" until they are read again (within 2 days) or rebuilt.
+- Administration > Exchange Online: "N header errors" now says what they were (no such mailbox / no permission) and shows the first error with a hint; they are mailboxes the headers could not be read from, not errors of the import.
+
 ## 2.10.1 – 2026-12-17
 
 ### New

@@ -926,6 +926,7 @@
     "headerErrors_few": "{{count}} błędy nagłówków",
     "headerErrors_many": "{{count}} błędów nagłówków",
     "headerErrors_other": "{{count}} błędu nagłówków",
+    "headerErrorsHint": "Nie udało się odczytać nagłówków ze skrzynki (to nie jest błąd importu). Brak skrzynki: {{noMailbox}}, brak uprawnień: {{forbidden}}. Pierwszy błąd: {{error}}",
     "test": "Testuj",
     "testFor": "Sprawdź logowanie {{name}}",
     "edit": "Edytuj",

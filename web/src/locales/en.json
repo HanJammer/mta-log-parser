@@ -789,6 +789,7 @@
     "runPartial": "(stopped by the time limit, continues next run)",
     "headerErrors_one": "{{count}} header error",
     "headerErrors_other": "{{count}} header errors",
+    "headerErrorsHint": "Headers could not be read from a mailbox (not an error of the import). No such mailbox: {{noMailbox}}, no permission: {{forbidden}}. First error: {{error}}",
     "test": "Test",
     "testFor": "Test the sign-in of {{name}}",
     "edit": "Edit",

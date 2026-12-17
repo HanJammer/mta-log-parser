@@ -926,6 +926,7 @@
     "headerErrors_few": "{{count}} ошибки заголовков",
     "headerErrors_many": "{{count}} ошибок заголовков",
     "headerErrors_other": "{{count}} ошибки заголовков",
+    "headerErrorsHint": "Не удалось прочитать заголовки из почтового ящика (это не ошибка импорта). Нет ящика: {{noMailbox}}, нет прав: {{forbidden}}. Первая ошибка: {{error}}",
     "test": "Проверить",
     "testFor": "Проверить вход {{name}}",
     "edit": "Изменить",

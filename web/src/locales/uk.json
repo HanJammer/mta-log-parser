@@ -926,6 +926,7 @@
     "headerErrors_few": "{{count}} помилки заголовків",
     "headerErrors_many": "{{count}} помилок заголовків",
     "headerErrors_other": "{{count}} помилки заголовків",
+    "headerErrorsHint": "Не вдалося прочитати заголовки з поштової скриньки (це не помилка імпорту). Немає скриньки: {{noMailbox}}, немає дозволу: {{forbidden}}. Перша помилка: {{error}}",
     "test": "Перевірити",
     "testFor": "Перевірити вхід {{name}}",
     "edit": "Змінити",
