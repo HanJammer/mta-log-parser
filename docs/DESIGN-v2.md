@@ -46,9 +46,31 @@ Existing fields stay (old UI-independent consumers and stats code rely on them).
 | `dkim` | `{domain, selector}` | **new**. From `opendkim[…]: <qid>: DKIM-Signature field added (s=default, d=example.com)`. |
 | `tls` | bool | **new** (best effort). True when a `TLS connection established` line of the same smtpd/smtp process precedes the message lines. May be left `null` if not cheap to compute. |
 | `lines` | list of `{timestamp, queue_id, message}` | raw log lines; **not** returned by the list API any more (see below). |
+| `thread_size` | int | **new** (2.8). Number of documents with the same `message_key` (the same mail seen by several servers, proxies or tenants: its *thread*); 1 for a document without a Message-ID. Maintained by the importer (see *Threads*); missing until computed. |
+| `thread_first` | bool | **new** (2.8). The document opens its thread: the earliest `timestamp` of the thread, ties by `id`. Missing = true (not computed yet). |
 
-Indexes: existing ones + `host`; `message_key` (2.7): the `message_id` without `<>`, lower case (Postfix logs it without
-brackets, email-oauth2-proxy and Exchange Online with them), used by the related messages API.
+Indexes: existing ones + `host`; `message_key` (2.7): the `message_id` without `<>`, lower case (ASCII letters only,
+like RethinkDB's `downcase`; Postfix logs it without brackets, email-oauth2-proxy and Exchange Online with them), used by
+the related messages API and the threads; `thread_timestamp` (2.8, sparse): `timestamp` of the documents with
+`thread_first` true or missing (the `unique` list); `thread_pending` (2.8, sparse): `id` of the documents without
+`thread_size` (still to be computed).
+
+### Threads (2.8, `mlp/threads.py`)
+
+- Every save (`save_documents`: mail logs, incremental import, Exchange Online) and every delete (housekeeping, milter
+  hand-off stubs, the Exchange Online 2.7.0 -> 2.7.1 migration) recomputes `thread_size`/`thread_first` of the message
+  keys it touched: the keys of the saved documents, the keys those documents had before (read before the insert, a
+  changed Message-ID) and the keys of the deleted ones. A whole thread is read through the `message_key` index and only
+  documents whose values change are written.
+- A document without a Message-ID is saved with `thread_size` 1, `thread_first` true. A document with one is saved
+  without both fields (the insert drops stored values), so it sits in `thread_pending` until its thread is computed
+  right after the save; an import that dies in between leaves it there.
+- Backfill: at the end of each import run the documents in `thread_pending` (all of them after the upgrade to 2.8; else
+  only what an interrupted run left) are computed in batches of 2000, at most 300 s per run (the next run goes on),
+  progress logged. Idempotent; safe to interrupt. Until it is done, uncomputed documents count as the first of their
+  thread (the `unique` list may show duplicates for a while).
+- Concurrency: only the importer writes (one run at a time, `flock` in `run.sh`); the web app only reads. A reader may
+  see a thread mid-update for a moment (two firsts or none); the next save of the thread corrects it.
 
 ## Parser / importer
 
@@ -241,15 +263,23 @@ GET `/api/emails` — list, paginated. Query parameters:
 - `status.code` additionally accepts a comma-separated list (`status.code__eq=sent,deferred`) = OR.
 - `host__eq` accepts a comma-separated list = OR.
 - Legacy: `equal=false` negates the old-style single filter; keep working.
+- `unique=1|true` (2.8; `0|false` = off, the default): one entry per mail - only documents that open their thread
+  (`thread_first` true or missing). The other filters apply to that entry (a filter on `host=mx09` shows the mails whose
+  *first* entry is on mx09). `count`/`total_pages` count threads. Through the sparse index `thread_timestamp` when the
+  time range (if any) is on `timestamp`; with `order=timestamp` the page is read through it as well. Also accepted by
+  `/api/stats` (counts mails instead of entries). Other values -> `400 INVALID_FILTER`.
 
 Answer: `{error: false, result: [...], count, remaining, page, total_pages}`; documents **without
-`lines`**.
+`lines`** (with `thread_size`, `thread_first` once computed).
 
 GET `/api/emails/<id>` — one document with `lines`. `404` if missing.
 
-GET `/api/related/<id>` (2.7) — other documents with the same Message-ID (index `message_key`), from any server, mail
-log or tenant: `{error: false, result: [{id, host, service, queue_id, timestamp, mail_from, mail_to, subject, status},
-…]}` ordered by time, at most 50; `[]` when the document has no Message-ID; `404` if the document is missing.
+GET `/api/related/<id>` (2.7; 2.8: whole documents) — the other documents of the thread (same Message-ID, index
+`message_key`), from any server, mail log or tenant: `{error: false, result: [<document without lines>, …], total}`
+ordered by `timestamp`, then `id`, at most 50 (`total` = all of them; the documents carry everything the message list
+has: `client`, `relay`, `recipients` with status, `first_attempt`/`last_attempt`, `thread_size`, …, for the thread
+rows of the list and the message flow of the drawer); `[]` when the document has no Message-ID; `404` if the document
+is missing. Filtered through `apply_filters` (no filters of its own), so central access rules apply.
 
 GET `/api/facets` — values for filter pickers: `{hosts: ["mx08", …], statuses: [...], services: [...]}`
 (distinct over the stored data; cheap enough via index on `host`).

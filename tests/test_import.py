@@ -161,5 +161,8 @@ def test_saved_documents_match_driver_encoding(db):
     assert totals['inserted'] == len(docs) and totals['errors'] == 0
     assert again['unchanged'] == len(docs)
     assert len(fast) == len(docs) > 10
-    assert fast == slow
+    # the thread fields are computed after the save (mlp.threads)
+    assert all(d['thread_size'] >= 1 and isinstance(d['thread_first'], bool) for d in fast)
+    strip = lambda rows: [{k: v for k, v in d.items() if k not in ('thread_size', 'thread_first')} for d in rows]  # noqa: E731
+    assert strip(fast) == strip(slow)
     assert sum(d.get('raw') == b'\x00\xff' for d in fast) == 1

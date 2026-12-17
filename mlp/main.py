@@ -37,6 +37,7 @@ import rethinkdb.query
 
 from mlp import settings
 from mlp.core import close_rethink, get_rethink
+from mlp import threads
 from mlp.objects import PostfixLog, PostfixMessage
 from mlp import oauthproxy
 from mlp.handoff import STUB_TABLE as HANDOFF_STUB_TABLE, Lookup, merge_milter_handoffs, store_stubs
@@ -143,11 +144,14 @@ async def housekeeping(housekeeping_days):
     log.info('Making DB cleanup query')
     r, conn, r_q = await get_rethink()
     r_q: rethinkdb.query
-    _sm = r.table('sent_mail')
     # optimized cleanup query using between
-    _sm = _sm.between(r_q.minval, a, right_bound='closed', index='timestamp').delete()
-    _sm = await _sm.run(conn, array_limit=settings.rethink_arr_limit)
+    old = r.table('sent_mail').between(r_q.minval, a, right_bound='closed', index='timestamp')
+    # threads that lose entries but go on (their later entries are younger than the limit)
+    keys = await threads.keys_of(old)
+    _sm = await old.delete().run(conn, array_limit=settings.rethink_arr_limit)
     result['deleted'] = _sm['deleted']
+    if keys:
+        await threads.refresh(keys)
     # receptions merged into a message injected again by a milter (mlp.handoff) go with it
     await r.table(HANDOFF_STUB_TABLE).between(r_q.minval, a, right_bound='closed', index='timestamp').delete().run(
         conn, array_limit=settings.rethink_arr_limit)
@@ -883,18 +887,22 @@ def documents_as_reql_json(docs: List[dict]) -> str:
 
 
 async def save_documents(docs: List[dict], batch_size: int = None) -> Counter:
-    """Upsert documents into ``sent_mail`` with batched ``insert(..., conflict='update')``."""
+    """
+    Upsert documents into ``sent_mail`` with batched inserts (``conflict='update'``, the stored thread fields
+    dropped), then recompute the threads of the message keys they had and have (:mod:`mlp.threads`).
+    """
     r, conn, r_q = await get_rethink()
     batch_size = batch_size or settings.import_batch_size
     totals = Counter()
     table = r.table('sent_mail')
+    keys = set()
 
     async def _insert(chunk):
         try:
             data = r_q.json(documents_as_reql_json(chunk))
         except (TypeError, ValueError):
             data = chunk   # let the driver convert values plain JSON cannot hold
-        res = await table.insert(data, conflict='update').run(conn, array_limit=settings.rethink_arr_limit)
+        res = await table.insert(data, conflict=threads.conflict).run(conn, array_limit=settings.rethink_arr_limit)
         for k in ('inserted', 'replaced', 'unchanged', 'errors'):
             totals[k] += res.get(k, 0)
         if res.get('errors'):
@@ -902,6 +910,12 @@ async def save_documents(docs: List[dict], batch_size: int = None) -> Counter:
 
     for i in range(0, len(docs), batch_size):
         chunk = docs[i:i + batch_size]
+        try:
+            # a changed Message-ID leaves its former thread one entry shorter
+            keys |= await threads.stored_keys([d['id'] for d in chunk if d.get('id')])
+        except Exception:
+            log.exception('Could not read the stored Message-IDs of %d messages', len(chunk))
+        keys |= threads.prepare(chunk)
         try:
             await _insert(chunk)
         except Exception:
@@ -912,6 +926,11 @@ async def save_documents(docs: List[dict], batch_size: int = None) -> Counter:
                 except Exception:
                     totals['errors'] += 1
                     log.exception('Could not save message %s - skipping it', d.get('id'))
+    try:
+        await threads.refresh(keys)
+    except Exception:
+        # the documents stay in the index thread_pending: the backfill at the end of the run computes them
+        log.exception('Could not update the threads (related entries) of the saved messages')
     return totals
 
 
@@ -975,7 +994,9 @@ async def purge_exchange_online(host: str, delete: bool) -> Optional[datetime]:
     r, conn, _ = await get_rethink()
     sel = r.table('sent_mail').filter({'host': host, 'service': SERVICE})
     if delete:
+        keys = await threads.keys_of(sel)
         await sel.delete().run(conn)
+        await threads.refresh(keys)
         return None
     oldest = await sel.min('timestamp').default(None).run(conn)
     t = (oldest or {}).get('timestamp') if isinstance(oldest, dict) else None
@@ -995,6 +1016,14 @@ async def import_exchange_online():
         await run_import(save_documents, purge=purge_exchange_online)
     except Exception:
         log.exception('Exchange Online import failed')
+
+
+async def backfill_threads():
+    """Threads of the entries saved before 2.8 or left over by an interrupted run (mlp.threads); never fatal."""
+    try:
+        await threads.backfill()
+    except Exception:
+        log.exception('Threads: computing the related entries failed - the next run tries again')
 
 
 async def main():
@@ -1041,6 +1070,7 @@ async def main():
         finally:
             # after the mail logs (a long catch-up of a tenant never delays them), also when they failed
             await import_exchange_online()
+        await backfill_threads()
         log.info('Finished!')
     finally:
         await close_rethink()

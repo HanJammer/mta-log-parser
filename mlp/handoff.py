@@ -286,6 +286,8 @@ async def store_stubs(stubs: List[dict]):
     from mlp.core import get_rethink, run
     from mlp.main import documents_as_reql_json
     db, conn, r = await get_rethink()
+    # a stub read back from sent_mail carries its thread fields (mlp.threads): it is in no thread any more
+    stubs = [{k: v for k, v in s.items() if k not in ('thread_size', 'thread_first')} for s in stubs]
     for i in range(0, len(stubs), 500):
         chunk = stubs[i:i + 500]
         try:
@@ -295,3 +297,7 @@ async def store_stubs(stubs: List[dict]):
         await run(db.table(STUB_TABLE).insert(data, conflict='replace'), conn)
         # also an older, unfinished version saved before the discard line was read
         await run(db.table('sent_mail').get_all(*[s['id'] for s in chunk]).delete(), conn)
+    # the thread of each message lost its discarded reception (mlp.threads)
+    from mlp.core import message_key
+    from mlp.threads import refresh
+    await refresh(message_key(s.get('message_id')) for s in stubs)

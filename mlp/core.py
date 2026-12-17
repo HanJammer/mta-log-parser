@@ -48,15 +48,19 @@ __STORE = {}
 
 
 # Indexes the web API relies on, created in addition to ``settings.rethink_tables``.
-EXTRA_INDEXES = {'sent_mail': ['host', 'service', 'queue_id', 'subject', 'size', 'message_key']}
+EXTRA_INDEXES = {'sent_mail': ['host', 'service', 'queue_id', 'subject', 'size', 'message_key', 'thread_timestamp',
+                               'thread_pending']}
 # The same Message-ID as logged by Postfix (without <>), email-oauth2-proxy and Exchange Online (with them).
 MESSAGE_KEY_RE = r'^<?(.*?)>?$'
+# RethinkDB's downcase changes ASCII letters only
+_ASCII_LOWER = str.maketrans('ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')
 
 
 def message_key(message_id) -> str:
-    """Key of the ``message_key`` index for a Message-ID (``<>`` removed, lower case); ``''`` when there is none."""
-    m = re.match(MESSAGE_KEY_RE, message_id or '')
-    return m.group(1).lower() if m else ''
+    """Key of the ``message_key`` index for a Message-ID (``<>`` removed, ASCII lower case like the index); ``''``
+    when there is none."""
+    m = re.match(MESSAGE_KEY_RE, '' if message_id is None else str(message_id))
+    return m.group(1).translate(_ASCII_LOWER) if m else ''
 
 
 def message_key_index(doc):
@@ -239,6 +243,10 @@ async def _ensure_schema(r, conn):
                     await db.table(t).index_create(index, r.row['status']['code'], multi=True).run(conn, array_limit=settings.rethink_arr_limit)
                 elif index == 'message_key':
                     await db.table(t).index_create(index, message_key_index).run(conn, array_limit=settings.rethink_arr_limit)
+                elif index in ('thread_timestamp', 'thread_pending'):
+                    from mlp import threads
+                    fn = threads.first_index if index == 'thread_timestamp' else threads.pending_index
+                    await db.table(t).index_create(index, fn).run(conn, array_limit=settings.rethink_arr_limit)
                 else:
                     await db.table(t).index_create(index).run(conn, array_limit=settings.rethink_arr_limit)
                 created.append(index)
