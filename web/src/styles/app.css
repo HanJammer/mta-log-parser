@@ -2037,6 +2037,8 @@ body.is-resizing {
 @media (prefers-reduced-motion: reduce) {
   .thread-chevron {
     transition: none;
+  }
+}
 
 /* ---------- flows ---------- */
 .panel-flows,
