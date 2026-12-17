@@ -15,10 +15,10 @@ from typing import Optional
 from quart import Blueprint, Response, current_app, g, jsonify, request, session
 from rethinkdb import r
 
-from mlp import access, api, auth, config_store, settings, stats
+from mlp import access, api, auth, config_store, settings, stats, threads
 from mlp.core import get_rethink, message_key, run
-from mlp.queries import (NO_SERVERS, FilterError, apply_filters, host_scope, host_scope_predicate, parse_filters,
-                         parse_order, set_host_scope)
+from mlp.queries import (NO_SERVERS, THREAD_INDEX, FilterError, Filters, apply_filters, host_scope, host_scope_predicate,
+                         parse_filters, parse_order, set_host_scope)
 from mlp.security import csrf_ok
 
 log = logging.getLogger(__name__)
@@ -407,8 +407,47 @@ def _int_arg(name: str, default: int) -> int:
         raise FilterError(f'{name} must be an integer.', 'INVALID_PARAMETER')
 
 
+async def visible_threads(table, conn, docs: list):
+    """
+    Users limited to some servers (2.8): ``thread_size`` / ``thread_first`` of the documents count only the entries
+    they may see, so neither the "+N" of a thread nor its first entry tells anything about hidden servers.
+    Unrestricted users keep the stored values.
+    """
+    scope = host_scope_predicate()
+    if scope is None:
+        return
+    keys = {}
+    for d in docs:
+        k = message_key(d.get('message_id')) if (d.get('thread_size') or 1) > 1 else ''
+        if k:
+            keys.setdefault(k, []).append(d)
+        elif 'thread_size' in d:
+            d['thread_size'], d['thread_first'] = 1, True
+    if not keys:
+        return
+    rows = await run(table.get_all(*keys, index='message_key').filter(scope).pluck('id', 'timestamp', 'message_id'),
+                     conn)
+    members = {}
+    for row in rows:
+        members.setdefault(message_key(row.get('message_id')), []).append(row)
+    for k, ds in keys.items():
+        visible = sorted(members.get(k, []), key=lambda row: threads._order({'t': row.get('timestamp'), 'id': row['id']}))
+        first = visible[0]['id'] if visible else None
+        for d in ds:
+            d['thread_size'] = max(len(visible), 1)
+            d['thread_first'] = first is None or d['id'] == first
+
+
 def _ordered_page_query(table, flt, indexes, order: str, order_dir: str):
     """Filtered query in the requested order; ordering goes through the field's index."""
+    if order == 'timestamp' and flt.unique and THREAD_INDEX in indexes and host_scope_predicate() is None:
+        # one entry per mail in time order: the sparse index holds exactly those entries
+        lo, hi = flt.ranges.get('timestamp', (None, None))
+        idx = r.desc(THREAD_INDEX) if order_dir == 'desc' else THREAD_INDEX
+        q = table.between(r.minval if lo is None else lo, r.maxval if hi is None else hi, index=THREAD_INDEX,
+                          left_bound='closed', right_bound='closed').order_by(index=idx)
+        pred = flt.row_predicate(skip_range='timestamp', skip_unique=True)
+        return q.filter(pred) if pred is not None else q
     if order in indexes:
         idx = r.desc(order) if order_dir == 'desc' else order
         if order in flt.ranges:
@@ -431,7 +470,7 @@ def _ordered_page_query(table, flt, indexes, order: str, order_dir: str):
 @login_required
 async def api_emails():
     """
-    List of messages (without ``lines``). See :mod:`mlp.queries` for the filter syntax, e.g.::
+    List of messages (without ``lines`` and ``hops``). See :mod:`mlp.queries` for the filter syntax, e.g.::
 
         /api/emails?status.code__eq=sent,deferred&host__eq=mx1&mail_to=example.com&timestamp__gt=2026-10-26T00:00:00Z
     """
@@ -453,7 +492,8 @@ async def api_emails():
     total_pages = max((count + limit - 1) // limit, 1)
 
     q = _ordered_page_query(table, flt, indexes, order, order_dir)
-    docs = await run(q.skip(offset).limit(limit).without('lines'), conn)
+    docs = await run(q.skip(offset).limit(limit).without('lines', 'hops'), conn)
+    await visible_threads(table, conn, docs)
     return jsonify({
         'error': False, 'result': docs, 'count': count, 'remaining': max(count - offset, 0),
         'page': offset // limit + 1, 'total_pages': total_pages,
@@ -469,34 +509,38 @@ async def api_email(email_id):
     doc = await run(db.table(EMAILS_TABLE).get(email_id), conn)
     if doc is None or not access.host_visible(doc.get('host')):     # a hidden server's message does not exist
         return api.error('NOT_FOUND', 'No message with this id.', 404)
+    await visible_threads(db.table(EMAILS_TABLE), conn, [doc])
     return jsonify(doc)
 
 
 STATUS_CODES = ('bounced', 'deferred', 'multiple', 'quarantined', 'reject', 'sent', 'unknown')
-RELATED_FIELDS = ('id', 'host', 'service', 'queue_id', 'timestamp', 'mail_from', 'mail_to', 'subject', 'status')
 RELATED_LIMIT = 50
 
 
 @bp.route('/api/related/<path:email_id>', methods=['GET'])
 @login_required
 async def api_related(email_id):
-    """Other messages with the same Message-ID: the same mail seen by another server, proxy or tenant."""
-    db, conn, _ = await get_rethink()
+    """
+    The other entries of the thread (same Message-ID): the same mail seen by another server, proxy or tenant. Whole
+    documents without ``lines`` (thread rows of the list, message flow of the drawer), ordered by time, then id.
+    """
+    table, conn, indexes = await _emails_table()
     if len(email_id) > 512:
         return api.error('NOT_FOUND', 'No message with this id.', 404)
-    table = db.table(EMAILS_TABLE)
     doc = await run(table.get(email_id).pluck('id', 'message_id', 'host').default(None), conn)
-    if doc is None or not access.host_visible(doc.get('host')):
+    if doc is None or not access.host_visible(doc.get('host')):     # a hidden server's message does not exist
         return api.error('NOT_FOUND', 'No message with this id.', 404)
     key = message_key(doc.get('message_id'))
     if not key:
-        return jsonify({'error': False, 'result': []})
-    q = table.get_all(key, index='message_key').filter(r.row['id'].ne(email_id))
-    scope = host_scope_predicate()
-    if scope is not None:
-        q = q.filter(scope)
-    rows = await run(q.pluck(*RELATED_FIELDS).order_by('timestamp').limit(RELATED_LIMIT), conn)
-    return jsonify({'error': False, 'result': rows})
+        return jsonify({'error': False, 'result': [], 'total': 0})
+    # no filters of its own, but whatever apply_filters adds centrally (access rules) applies here too
+    q, _ = apply_filters(table.get_all(key, index='message_key'), Filters(), indexes)
+    q = q.filter(r.row['id'].ne(email_id))
+    total = await run(q.count(), conn)
+    rows = await run(q.without('lines').order_by(lambda d: d['timestamp'].default(None), 'id')
+                     .limit(RELATED_LIMIT), conn)
+    await visible_threads(table, conn, rows)
+    return jsonify({'error': False, 'result': rows, 'total': total})
 
 
 @bp.route('/api/facets', methods=['GET'])

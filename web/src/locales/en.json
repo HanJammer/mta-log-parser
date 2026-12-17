@@ -254,7 +254,42 @@
     "dkim": "DKIM",
     "tls": "TLS",
     "first_attempt": "First attempt",
-    "last_attempt": "Last attempt"
+    "last_attempt": "Last attempt",
+    "mail_auth": "Authentication"
+  },
+  "thread": {
+    "toggle": "Group by mail",
+    "toggleHint": "Show each mail once (its earliest entry); the entries of the same mail from other servers, proxies and tenants open inline",
+    "column": "Other entries of the mail",
+    "more": "+{{count}}",
+    "expand": "Show the other entries of this mail ({{count}})",
+    "collapse": "Hide the other entries of this mail",
+    "child": "Entry of the same mail",
+    "loading": "Loading the other entries…",
+    "failed": "Could not load the other entries of this mail.",
+    "truncated": "{{shown}} of {{total}} other entries shown - open the message to see its flow"
+  },
+  "flow": {
+    "title": "Message flow",
+    "hint": "The same mail (same Message-ID) in every log source, oldest first. Hover a step to find it in the list, click it to open it.",
+    "route": "Route of the mail through the log sources",
+    "client": "Client",
+    "noClient": "unknown client",
+    "login": "login {{user}}",
+    "recipients": "Recipients",
+    "noRecipients": "no recipients",
+    "relay": "via {{relay}}",
+    "here": "this entry",
+    "gap": "{{delay}} later",
+    "delivered": "delivered after {{delay}}",
+    "lastAttempt": "last attempt after {{delay}}",
+    "step": "Step",
+    "source": "Source",
+    "since": "Since previous",
+    "open": "Open this entry",
+    "stepLabel": "Step {{n}}: {{source}}, {{time}}, {{status}}",
+    "loading": "Looking for the same mail in the other sources…",
+    "truncated": "Showing {{shown}} of {{total}} entries"
   },
   "table": {
     "multipleRecipients": "Several recipients (exact list in the message details)",
@@ -392,6 +427,91 @@
   "footer": {
     "main": "MTA Log Parser {{version}} (fork) © 2023–{{year}} drlight and contributors, licensed under <lic>GNU AGPL v3</lic> | <src>Source code of this fork</src> | <up>Upstream project</up>",
     "privex": "Based on Postfix Log Parser 1.1.2 © 2019 Privex Inc., under the <lic>GNU AGPL v3</lic> | <src>Source on GitHub</src>"
+  },
+  "mailAuth": {
+    "title": "Authentication",
+    "source": {
+      "authentication-results": "From the Authentication-Results header added by the receiving organisation",
+      "arc-authentication-results": "From ARC-Authentication-Results (the message has no Authentication-Results of its own)"
+    },
+    "method": {
+      "spf": "SPF",
+      "dkim": "DKIM",
+      "dmarc": "DMARC",
+      "compauth": "Compauth"
+    },
+    "methodHint": {
+      "spf": "SPF: may the sending server send mail for the envelope sender's domain?",
+      "dkim": "DKIM: is the signature of the message valid for the signing domain?",
+      "dmarc": "DMARC: did SPF or DKIM pass for the domain in the From header, and what does its owner ask for otherwise?",
+      "compauth": "Composite authentication: Microsoft's overall verdict from SPF, DKIM, DMARC and its own signals"
+    },
+    "result": {
+      "pass": "pass",
+      "fail": "fail",
+      "hardfail": "fail",
+      "softfail": "soft fail",
+      "neutral": "neutral",
+      "none": "none",
+      "temperror": "temporary error",
+      "permerror": "permanent error",
+      "bestguesspass": "best-guess pass",
+      "policy": "policy"
+    },
+    "resultHint": {
+      "pass": "The check passed.",
+      "fail": "The check failed.",
+      "hardfail": "The check failed.",
+      "softfail": "Weak failure: the domain does not authorise this server but asks not to reject.",
+      "neutral": "The domain says nothing about this server.",
+      "none": "Nothing to check: no record or no signature.",
+      "temperror": "A temporary error (often DNS) stopped the check.",
+      "permerror": "The domain's record is broken.",
+      "bestguesspass": "The domain has no DMARC record; with a usual one the message would pass.",
+      "policy": "Not checked because of a local policy.",
+      "other": "Result as recorded: {{result}}"
+    },
+    "notChecked": "not checked",
+    "notCheckedHint": "The headers have no result for this check.",
+    "action": "action {{action}}",
+    "reason": "reason {{reason}}",
+    "scl": "SCL",
+    "sclHint": "Spam confidence level, -1 to 9: -1 filtering bypassed, 0-4 not spam, 5-6 spam, 7-9 high confidence spam",
+    "sclLevel": {
+      "bypass": "filtering bypassed",
+      "clean": "not spam",
+      "spam": "spam",
+      "high": "high confidence spam"
+    },
+    "bcl": "BCL",
+    "bclHint": "Bulk complaint level, 0 to 9: how many complaints the sender's bulk mail draws (0 not bulk, 8-9 many)",
+    "bclLevel": {
+      "none": "not bulk",
+      "low": "few complaints",
+      "mixed": "some complaints",
+      "high": "many complaints"
+    },
+    "signatures": "DKIM signatures",
+    "receivedSpf": "Received-SPF",
+    "sfv": "Spam filter verdict",
+    "cip": "Connecting IP",
+    "ptr": "Reverse DNS",
+    "helo": "HELO",
+    "country": "Country",
+    "direction": "Direction",
+    "authAs": "Authenticated as",
+    "hops": "Hops",
+    "hopsHint": "The delivery path from the Received headers, first hop first",
+    "hop": "Hop",
+    "from": "Submitting host",
+    "by": "Receiving host",
+    "type": "Type",
+    "time": "Time",
+    "delay": "Delay",
+    "delayHint": "Time since the previous hop",
+    "total": "{{delay}} in all",
+    "slow": "slow hop",
+    "noTime": "no time"
   },
   "admin": {
     "nav": "Administration",

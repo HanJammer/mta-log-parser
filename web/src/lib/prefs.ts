@@ -24,6 +24,8 @@ export interface Prefs {
   showFilterRow: boolean;
   hiddenTop: { senders: string[]; recipients: string[]; relays: string[] };
   exportRecipients: boolean;
+  /** messages list: one entry per mail, the other entries of its thread inline (`unique=1`) */
+  threads: boolean;
 }
 
 export const DEFAULT_COLUMNS = ['time', 'host', 'from', 'to', 'subject', 'status', 'relay', 'client'];
@@ -42,6 +44,7 @@ export const DEFAULT_PREFS: Prefs = {
   showFilterRow: false,
   hiddenTop: { senders: [], recipients: [], relays: [] },
   exportRecipients: true,
+  threads: false,
 };
 
 const KEY = 'mlp.prefs';

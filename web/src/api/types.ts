@@ -40,6 +40,58 @@ export interface LogLine {
   message: string;
 }
 
+/** A DKIM signature checked by the receiving server */
+export interface DkimSignature {
+  result: string;
+  domain?: string | null;
+  selector?: string | null;
+}
+
+/**
+ * Authentication and spam verdicts from the message headers (Exchange Online tenants with `headers = true`); only the
+ * keys found. Results in lower case as written (`pass`, `fail`, `softfail`, `none`, ...).
+ */
+export interface MailAuth {
+  /** `authentication-results` (added by the receiving organisation) or `arc-authentication-results` (fallback) */
+  source?: string | null;
+  spf?: string | null;
+  spf_domain?: string | null;
+  /** pass when any signature passes, else the first result */
+  dkim?: string | null;
+  dkim_domains?: string[] | null;
+  dkim_signatures?: DkimSignature[] | null;
+  dmarc?: string | null;
+  dmarc_action?: string | null;
+  dmarc_from?: string | null;
+  compauth?: string | null;
+  compauth_reason?: string | null;
+  received_spf?: string | null;
+  /** spam confidence level, -1..9 */
+  scl?: number | null;
+  /** bulk complaint level, 0..9 */
+  bcl?: number | null;
+  sfv?: string | null;
+  cip?: string | null;
+  country?: string | null;
+  ptr?: string | null;
+  helo?: string | null;
+  direction?: string | null;
+  auth_as?: string | null;
+}
+
+/** One hop of the delivery path (a Received header), in delivery order */
+export interface Hop {
+  hop: number;
+  from?: string | null;
+  from_ip?: string | null;
+  by?: string | null;
+  with?: string | null;
+  tls?: string | null;
+  time?: string | null;
+  /** seconds since the previous hop with a time; null for the first one or without a time */
+  delay?: number | null;
+}
+
 export interface Email {
   id: string;
   queue_id?: string | null;
@@ -72,11 +124,26 @@ export interface Email {
   nrcpt?: number | null;
   dkim?: { domain?: string | null; selector?: string | null } | null;
   tls?: boolean | null;
+  /** from the message headers (Exchange Online tenants with headers on) */
+  auth?: MailAuth | null;
+  /** delivery path from the Received headers; not in the list answer */
+  hops?: Hop[] | null;
+  /** entries of this mail (same Message-ID) in all sources; 1 without a Message-ID; absent = not computed yet */
+  thread_size?: number | null;
+  /** this entry opens its thread (the earliest); absent = not computed yet (counts as first) */
+  thread_first?: boolean | null;
   lines?: LogLine[];
 }
 
-/** Another entry of the same mail (same Message-ID): another server, proxy or Exchange Online tenant */
-export type RelatedEmail = Pick<Email, 'id' | 'host' | 'service' | 'queue_id' | 'timestamp' | 'mail_from' | 'mail_to' | 'subject' | 'status'>;
+/** Another entry of the same mail (same Message-ID): another server, proxy or Exchange Online tenant (without lines) */
+export type RelatedEmail = Email;
+
+/** GET /api/related/<id>: the other entries of the thread, oldest first (at most 50 of `total`) */
+export interface RelatedList {
+  error: boolean;
+  result: RelatedEmail[];
+  total?: number;
+}
 
 export interface EmailList {
   error: boolean;

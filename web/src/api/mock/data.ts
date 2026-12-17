@@ -3,6 +3,7 @@
  * Only reserved example domains and documentation IP ranges are used.
  */
 import type { Email, LogLine, Recipient, Relay, StatusCode } from '../types';
+import { withMockHeaders } from './headers';
 
 let seed = 20261116;
 function rnd(): number {
@@ -284,8 +285,14 @@ export function mockEmails(): Email[] {
       const tos = kind === 'mixed' ? [...base, 'anna@example.org', 'piotr@example.org', 'maria@example.org'] : base;
       const codeOf = (n: number) => (kind === 'mixed' ? (n === 2 ? 'unknown' : 'sent') : kind);
       const overall = kind === 'mixed' ? 'unknown' : kind;
-      list.push({
+      // the tenant sees the mail a few seconds after the relay handed it over
+      const later = (v: string | null | undefined, s: number) => (v ? iso(new Date(v).getTime() + s * 1000) : v);
+      const lag = 2 + (i % 5) * 1.7;
+      list.push(withMockHeaders({
         ...e,
+        timestamp: later(e.timestamp, lag),
+        first_attempt: later(e.timestamp, lag),
+        last_attempt: later(e.timestamp, lag + 0.8),
         id: `${tenant}:${qid}`,
         queue_id: qid,
         host: tenant,
@@ -307,13 +314,69 @@ export function mockEmails(): Email[] {
           dsn: '',
           delay: null,
           delays: '',
-          timestamp: e.timestamp ?? '',
+          timestamp: later(e.timestamp, lag + 0.8) ?? '',
           status: { code: codeOf(n), message: `${exo(codeOf(n))} (Exchange Online message trace)` },
         })),
-        lines: tos.map((to, n) => ({ timestamp: e.timestamp ?? '', queue_id: qid, message: `${exo(codeOf(n))}: ${e.mail_from} -> ${to}` })),
+        lines: tos.map((to, n) => ({ timestamp: later(e.timestamp, lag) ?? '', queue_id: qid, message: `${exo(codeOf(n))}: ${e.mail_from} -> ${to}` })),
+      } as Email, i));
+    });
+  // some submissions were relayed through an email-oauth2-proxy (Postfix -> proxy -> the tenant)
+  list
+    .filter((e, i) => i % 4 === 1 && e.message_id && e.service === 'submission')
+    .forEach((e, i) => {
+      const t = new Date(e.timestamp ?? 0).getTime() + 400 + (i % 7) * 150;
+      const qid = hex(12).toLowerCase();
+      const relay = { host: 'smtp.example.net', port: 587 };
+      list.push({
+        ...e,
+        id: `relay:oauth-proxy-a:${qid}`,
+        queue_id: qid,
+        host: 'relay',
+        service: 'oauth-proxy-a',
+        timestamp: iso(t),
+        first_attempt: iso(t),
+        last_attempt: iso(t + 450),
+        client: { host: 'unknown', ip: '192.0.2.25' },
+        sasl_method: 'login',
+        relay,
+        dkim: null,
+        recipients: (e.recipients ?? []).map((r) => ({ ...r, relay, status: { code: 'sent', message: '250 2.0.0 OK' }, dsn: '2.0.0', timestamp: iso(t + 450) })),
+        status: { code: 'sent', message: '250 2.0.0 OK' },
+        lines: [{ timestamp: iso(t), queue_id: qid, message: `SMTP (192.0.2.25:51234-{0.0.0.0:587}-smtp.example.net:587; ${e.mail_from}) --> MAIL FROM:<${e.mail_from}>` }],
       } as Email);
     });
+  // threads (computed by the importer on the server): entries with the same Message-ID, the earliest first
+  assignThreads(list);
   list.sort((a, b) => (b.timestamp ?? '').localeCompare(a.timestamp ?? ''));
   cache = list;
   return list;
+}
+
+/** Sets thread_size / thread_first of the entries from the entries in `list` (mutates them). */
+export function assignThreads(list: Email[]): void {
+  const key = (m?: string | null) => (m ?? '').replace(/^<|>$/g, '').toLowerCase();
+  const groups = new Map<string, Email[]>();
+  for (const e of list) {
+    const k = key(e.message_id);
+    if (!k) {
+      e.thread_size = 1;
+      e.thread_first = true;
+      continue;
+    }
+    const g = groups.get(k) ?? [];
+    g.push(e);
+    groups.set(k, g);
+  }
+  for (const g of groups.values()) {
+    g.sort(byTimeThenId);
+    g.forEach((e, n) => {
+      e.thread_size = g.length;
+      e.thread_first = n === 0;
+    });
+  }
+}
+
+/** Oldest first, ties by id (the order of a thread). */
+export function byTimeThenId(a: Email, b: Email): number {
+  return (a.timestamp ?? '').localeCompare(b.timestamp ?? '') || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }

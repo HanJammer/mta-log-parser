@@ -260,7 +260,42 @@
     "dkim": "DKIM",
     "tls": "TLS",
     "first_attempt": "Pierwsza próba",
-    "last_attempt": "Ostatnia próba"
+    "last_attempt": "Ostatnia próba",
+    "mail_auth": "Uwierzytelnienie"
+  },
+  "thread": {
+    "toggle": "Grupuj wiadomości",
+    "toggleHint": "Każda wiadomość raz (jej najwcześniejszy wpis); wpisy tej samej wiadomości z innych serwerów, proxy i dzierżaw rozwijają się w wierszu",
+    "column": "Pozostałe wpisy wiadomości",
+    "more": "+{{count}}",
+    "expand": "Pokaż pozostałe wpisy tej wiadomości ({{count}})",
+    "collapse": "Ukryj pozostałe wpisy tej wiadomości",
+    "child": "Wpis tej samej wiadomości",
+    "loading": "Wczytywanie pozostałych wpisów…",
+    "failed": "Nie udało się wczytać pozostałych wpisów tej wiadomości.",
+    "truncated": "Pokazano {{shown}} z {{total}} pozostałych wpisów - otwórz wiadomość, by zobaczyć jej przepływ"
+  },
+  "flow": {
+    "title": "Przepływ wiadomości",
+    "hint": "Ta sama wiadomość (ten sam Message-ID) we wszystkich źródłach logów, od najwcześniejszego wpisu. Najedź na krok, by znaleźć go na liście, kliknij, by go otworzyć.",
+    "route": "Droga wiadomości przez źródła logów",
+    "client": "Klient",
+    "noClient": "nieznany klient",
+    "login": "login {{user}}",
+    "recipients": "Odbiorcy",
+    "noRecipients": "brak odbiorców",
+    "relay": "przez {{relay}}",
+    "here": "ten wpis",
+    "gap": "{{delay}} później",
+    "delivered": "doręczono po {{delay}}",
+    "lastAttempt": "ostatnia próba po {{delay}}",
+    "step": "Krok",
+    "source": "Źródło",
+    "since": "Od poprzedniego",
+    "open": "Otwórz ten wpis",
+    "stepLabel": "Krok {{n}}: {{source}}, {{time}}, {{status}}",
+    "loading": "Szukanie tej samej wiadomości w innych źródłach…",
+    "truncated": "Pokazano {{shown}} z {{total}} wpisów"
   },
   "table": {
     "multipleRecipients": "Wielu odbiorców (pełna lista w szczegółach wiadomości)",
@@ -404,6 +439,91 @@
   "footer": {
     "main": "MTA Log Parser {{version}} (fork) © 2023–{{year}} drlight i współtwórcy, na licencji <lic>GNU AGPL v3</lic> | <src>Kod źródłowy tego forka</src> | <up>Projekt bazowy</up>",
     "privex": "Na bazie Postfix Log Parser 1.1.2 © 2019 Privex Inc., na licencji <lic>GNU AGPL v3</lic> | <src>Kod źródłowy na GitHubie</src>"
+  },
+  "mailAuth": {
+    "title": "Uwierzytelnienie",
+    "source": {
+      "authentication-results": "Z nagłówka Authentication-Results dodanego przez organizację odbiorcy",
+      "arc-authentication-results": "Z ARC-Authentication-Results (wiadomość nie ma własnego Authentication-Results)"
+    },
+    "method": {
+      "spf": "SPF",
+      "dkim": "DKIM",
+      "dmarc": "DMARC",
+      "compauth": "Compauth"
+    },
+    "methodHint": {
+      "spf": "SPF: czy serwer nadawcy może wysyłać pocztę w imieniu domeny nadawcy z koperty?",
+      "dkim": "DKIM: czy podpis wiadomości jest ważny dla domeny, która ją podpisała?",
+      "dmarc": "DMARC: czy SPF lub DKIM przeszły dla domeny z nagłówka From i o co prosi jej właściciel, gdy nie?",
+      "compauth": "Uwierzytelnienie złożone: łączna ocena Microsoftu z SPF, DKIM, DMARC i jego własnych sygnałów"
+    },
+    "result": {
+      "pass": "zgodny",
+      "fail": "niezgodny",
+      "hardfail": "niezgodny",
+      "softfail": "słabo niezgodny",
+      "neutral": "neutralny",
+      "none": "brak",
+      "temperror": "błąd chwilowy",
+      "permerror": "błąd stały",
+      "bestguesspass": "zgodny (przypuszczalnie)",
+      "policy": "polityka"
+    },
+    "resultHint": {
+      "pass": "Sprawdzenie przeszło.",
+      "fail": "Sprawdzenie nie przeszło.",
+      "hardfail": "Sprawdzenie nie przeszło.",
+      "softfail": "Słaba niezgodność: domena nie upoważnia tego serwera, ale prosi, by nie odrzucać.",
+      "neutral": "Domena nic nie mówi o tym serwerze.",
+      "none": "Nie było czego sprawdzić: brak rekordu lub podpisu.",
+      "temperror": "Chwilowy błąd (zwykle DNS) przerwał sprawdzenie.",
+      "permerror": "Rekord domeny jest błędny.",
+      "bestguesspass": "Domena nie ma rekordu DMARC; z typowym rekordem wiadomość by przeszła.",
+      "policy": "Nie sprawdzono z powodu lokalnej polityki.",
+      "other": "Wynik zapisany w nagłówku: {{result}}"
+    },
+    "notChecked": "nie sprawdzono",
+    "notCheckedHint": "Nagłówki nie mają wyniku tego sprawdzenia.",
+    "action": "akcja {{action}}",
+    "reason": "powód {{reason}}",
+    "scl": "SCL",
+    "sclHint": "Poziom pewności spamu, od -1 do 9: -1 filtr pominięty, 0-4 nie spam, 5-6 spam, 7-9 spam z dużą pewnością",
+    "sclLevel": {
+      "bypass": "filtr pominięty",
+      "clean": "nie spam",
+      "spam": "spam",
+      "high": "spam z dużą pewnością"
+    },
+    "bcl": "BCL",
+    "bclHint": "Poziom skarg na pocztę masową, od 0 do 9: ile skarg zbiera masowa poczta nadawcy (0 nie masowa, 8-9 dużo)",
+    "bclLevel": {
+      "none": "nie masowa",
+      "low": "mało skarg",
+      "mixed": "trochę skarg",
+      "high": "dużo skarg"
+    },
+    "signatures": "Podpisy DKIM",
+    "receivedSpf": "Received-SPF",
+    "sfv": "Werdykt filtra spamu",
+    "cip": "IP połączenia",
+    "ptr": "Odwrotny DNS",
+    "helo": "HELO",
+    "country": "Kraj",
+    "direction": "Kierunek",
+    "authAs": "Uwierzytelniony jako",
+    "hops": "Przeskoki",
+    "hopsHint": "Droga wiadomości z nagłówków Received, od pierwszego przeskoku",
+    "hop": "Nr",
+    "from": "Serwer wysyłający",
+    "by": "Serwer odbierający",
+    "type": "Typ",
+    "time": "Czas",
+    "delay": "Opóźnienie",
+    "delayHint": "Czas od poprzedniego przeskoku",
+    "total": "łącznie {{delay}}",
+    "slow": "wolny przeskok",
+    "noTime": "brak czasu"
   },
   "admin": {
     "nav": "Administracja",

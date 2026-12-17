@@ -73,8 +73,8 @@ from (the release a version appeared in is in brackets; details in [CHANGES.md](
   Message-ID, size, client address, and for failed recipients the events that explain why. Sign-in with a client secret
   or a certificate, chosen per tenant; `IMPORT_EXCHANGE_ONLINE=false` turns it off at once. See
   [Exchange Online tenants](#exchange-online-tenants).
-- **Related messages** (2.7): the message details list the same mail as seen elsewhere - other mail servers, proxies,
-  tenants - found by its Message-ID.
+- **Related messages** (2.7; the message flow since 2.8): the message details list the same mail as seen elsewhere -
+  other mail servers, proxies, tenants - found by its Message-ID.
 - **Fields from the right lines only** (2.0): a Subject header or a remote server's reply can no longer set the
   recipient, status, relay or client of a message.
 
@@ -149,6 +149,24 @@ filter in the API (`/api/emails?<field>=text`, `<field>__not=text`, `<field>__eq
 | TLS | `tls` | secured / not secured |
 | More than one recipient | `multiple` | `multiple__eq=true` |
 | Raw log lines | `log_lines` | full-text, needs a time range |
+
+### One mail, several sources: grouping and the message flow
+
+The same mail often shows up more than once: a Postfix relay, then an email-oauth2-proxy, then an Exchange Online
+tenant, and every one of them is an entry in the list. Entries with the same Message-ID form a *thread*.
+
+- **Group by mail** (button above the list, off by default, remembered in the browser): the list shows each mail once,
+  by its earliest entry, and counts mails instead of entries. A `+N` button in front of a row unfolds the other entries
+  of that mail below it, with the same columns (keyboard: `→` / `←` on a focused row). Filters apply to the entry that
+  is shown, so `Server = tenant-a` with grouping on lists only the mails whose first entry is in that tenant. In the
+  API: `/api/emails?unique=1` (also `/api/stats?...&unique=1`).
+- **Message flow** (message details): the route of the mail through all sources in time order - the client, each
+  server, proxy or tenant with its time, status and the delay since the previous step, then the recipients - and the
+  same steps as a small table. Hover a step to find it in the list, click it to open it.
+
+The importer keeps `thread_size` and `thread_first` up to date on every save. After the upgrade to 2.8 the first import
+runs compute them for the existing data in the background of the import (up to 5 minutes per run, logged as
+`Threads: ...`); until then older entries may still show up twice in the grouped list.
 
 ## Dockerized usage (recommended)
 
@@ -283,8 +301,53 @@ prints a few records of the last hour (with the reason and a hint if something i
   records with the same Message-ID and sender are one entry (2.7.1; 2.7.0 made one entry per trace id - its entries
   are replaced on the first run of 2.7.1). The same mail sent through a
   Postfix relay or email-oauth2-proxy and seen in a tenant is listed once per source: the message details show the
-  others under **Related messages** (same Message-ID).
+  others under **Message flow** (same Message-ID; see [grouping and the message flow](#one-mail-several-sources-grouping-and-the-message-flow)).
 - Only the global Microsoft 365 cloud (graph.microsoft.com).
+
+#### Message headers: SPF, DKIM, DMARC and hops (optional, per tenant)
+
+The message trace has no authentication results. With `headers = true` in a tenant's table MLP also reads the
+**internet headers** of its messages from a mailbox of the tenant and shows:
+
+- **Authentication** in the message details: SPF, DKIM (every signature with its domain), DMARC (with the action),
+  composite authentication (`compauth` and its reason), the spam confidence level (SCL) and the bulk complaint level
+  (BCL), from `Authentication-Results` (the one added by Microsoft; `ARC-Authentication-Results` when it is missing),
+  `Received-SPF`, `X-MS-Exchange-Organization-SCL`, `X-Forefront-Antispam-Report` and `X-Microsoft-Antispam`. An
+  optional list column (column chooser, hidden by default) shows SPF / DKIM / DMARC at a glance.
+- **Hops**: the delivery path from the `Received` headers, like Microsoft's Message Header Analyzer - submitting and
+  receiving host, type, time and the delay of each hop, so a slow hop stands out.
+- Every header (except the subject, which is a field already) as a log line of the message, so the log search finds
+  them.
+
+Setup in the tenant (on top of the message trace permission), one of:
+
+1. **All mailboxes**: API permissions -> Add a permission -> Microsoft Graph -> Application permissions ->
+   `Mail.ReadBasic.All` -> Grant admin consent. It reads every message property **except the body, the preview,
+   attachments and extended properties**; MLP asks only for the headers and a few envelope properties (never the
+   body) and stores only the headers.
+2. **Only some mailboxes** (recommended where that matters): no `Mail.ReadBasic.All` in Entra ID at all - instead
+   [RBAC for Applications in Exchange Online](https://learn.microsoft.com/en-us/exchange/permissions-exo/application-rbac)
+   (it replaces application access policies): `New-ServicePrincipal` for the app, a management scope (e.g. a recipient
+   filter or an administrative unit) and `New-ManagementRoleAssignment -App <app id> -Role "Application
+   Mail.ReadBasic" -CustomResourceScope <scope>`. A tenant-wide consent in Entra ID adds up with the scoped role, so
+   while it exists the scope limits nothing - remove it. Changes take 30 minutes to 2 hours;
+   `Test-ServicePrincipalAuthorization` shows the result at once. Messages in mailboxes the app may not read stay
+   without headers (MLP gives up on a mailbox that refuses access).
+
+Then set `headers = true` in the tenant's `[[tenant]]` table, then `run.sh exotest <name>`: it asks for the headers of
+one delivered message of the last hour and prints a summary (number of headers and hops,
+SPF/DKIM/DMARC/compauth/SCL/BCL) or the error with a hint.
+
+How it works: once a message has a final status, MLP asks the mailbox of a recipient it was delivered to inside the
+tenant (incoming and internal mail) or the sender's mailbox (outgoing mail, found in Sent Items - such a copy usually
+has no `Received` or authentication headers, since they are added on the receiving side), filtering by the Message-ID. A
+message not in the mailbox yet is asked for again in later runs (at least 10 minutes apart, 3 times); the request covers
+the whole mailbox (Deleted Items included), so a moved message is found; one deleted for good is given up. At most
+`EXCHANGE_ONLINE_MAX_HEADERS` (default 20) header requests per tenant and run, separate from the detail requests: the
+rest waits for the next runs while the regular read still covers the message (`EXCHANGE_ONLINE_OVERLAP_MINUTES`) - with
+more mail than that, raise the limit (Microsoft allows 10,000 requests per 10 minutes per app and mailbox). Errors of a
+request never stop the tenant; throttling (429) stops its run like for the message trace. The state file keeps the
+header lines (without the subject) only while a later read may rebuild the message.
 
 ## Administration: settings, roles and server access
 
@@ -347,7 +410,8 @@ operator, also when they are on the operator's list.
 
 The server enforces this on every request that reads messages: the message list and its filters, message details,
 related messages, the server/status/service lists of the filter bar, every statistic and the exports. A hidden
-message answers "not found". Entries without a server name are visible only to users who see every server.
+message answers "not found". Entries without a server name are visible only to users who see every server. In
+the grouped list a mail counts only the entries the user may see (its "+N", its first entry).
 Administrators always see everything.
 
 ## Upgrading

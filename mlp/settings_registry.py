@@ -496,6 +496,8 @@ REGISTRY: List[Setting] = [
       '(days, at most 90).', min=0.01, max=90, **_I),
     S('EXCHANGE_ONLINE_MAX_DETAILS', 'exchange_online', 'int', 20, 'Detail requests per tenant and run.',
       min=0, max=1000, **_I),
+    S('EXCHANGE_ONLINE_MAX_HEADERS', 'exchange_online', 'int', 20, 'Header requests (headers of a message from a '
+      'mailbox, tenants with headers = true) per tenant and run.', min=0, max=1000, **_I),
     S('EXCHANGE_ONLINE_RUN_SECONDS', 'exchange_online', 'int', 120, 'Time limit of one run for all tenants (seconds).',
       min=10, max=3600, **_I),
     S('EXCHANGE_ONLINE_REVISIT_MINUTES', 'exchange_online', 'int', 30, 'Messages not final yet are read again at '

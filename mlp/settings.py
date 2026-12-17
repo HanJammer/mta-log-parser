@@ -210,6 +210,7 @@ exchange_online_overlap_minutes = _v('EXCHANGE_ONLINE_OVERLAP_MINUTES')
 exchange_online_initial_days = _v('EXCHANGE_ONLINE_INITIAL_DAYS')
 """How far back the first read of a tenant goes (days, at most 90)"""
 exchange_online_max_details = _v('EXCHANGE_ONLINE_MAX_DETAILS')
+exchange_online_max_headers = _v('EXCHANGE_ONLINE_MAX_HEADERS')
 """Detail requests (processing events of one recipient) per tenant and run"""
 exchange_online_run_seconds = _v('EXCHANGE_ONLINE_RUN_SECONDS')
 """Time limit of one run for all tenants; the rest is read in the next run"""

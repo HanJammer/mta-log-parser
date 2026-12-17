@@ -1,0 +1,182 @@
+/*
+ * Message authentication (SPF, DKIM, DMARC, compauth, SCL, BCL) and the hops of the delivery path.
+ * Tones borrow the status palette: pass = sent, warn = deferred, fail = bounced, none = unknown, bypass = multiple.
+ * The verdicts read like the boxes of a postal form: one ruled strip, a coloured rule on top of each box.
+ */
+.auth-pass {
+  --au-fg: var(--st-sent);
+  --au-bg: var(--st-sent-bg);
+  --au-mark: var(--st-sent-mark);
+}
+.auth-warn {
+  --au-fg: var(--st-deferred);
+  --au-bg: var(--st-deferred-bg);
+  --au-mark: var(--st-deferred-mark);
+}
+.auth-fail {
+  --au-fg: var(--st-bounced);
+  --au-bg: var(--st-bounced-bg);
+  --au-mark: var(--st-bounced-mark);
+}
+.auth-none {
+  --au-fg: var(--st-unknown);
+  --au-bg: var(--st-unknown-bg);
+  --au-mark: var(--st-unknown-mark);
+}
+.auth-bypass {
+  --au-fg: var(--st-multiple);
+  --au-bg: var(--st-multiple-bg);
+  --au-mark: var(--st-multiple-mark);
+}
+
+/* ---------- verdict strip (drawer) ---------- */
+.auth-verdicts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(124px, 1fr));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  overflow: hidden;
+  background: var(--surface);
+}
+.auth-verdict {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 7px 10px 8px;
+  border-top: 3px solid var(--au-mark);
+  box-shadow: -1px 0 0 var(--line-2);
+  cursor: help;
+}
+.auth-verdict-method {
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+  font-weight: 650;
+}
+.auth-verdict-result {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--au-fg);
+  font-size: var(--fs-md);
+  font-weight: 700;
+}
+.auth-verdict-detail {
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
+
+/* ---------- SCL / BCL ---------- */
+.auth-levels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.auth-level {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 2px 9px 2px 3px;
+  border-radius: var(--r-sm);
+  background: var(--au-bg);
+  color: var(--au-fg);
+  font-size: var(--fs-sm);
+  cursor: help;
+}
+.auth-level-name {
+  padding: 0 5px;
+  border-radius: 3px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+  font-weight: 650;
+}
+.auth-level-value {
+  font-weight: 700;
+}
+.auth-kv {
+  margin-top: 6px;
+}
+
+/* ---------- list column ---------- */
+.auth-chips {
+  display: inline-flex;
+  gap: 3px;
+  vertical-align: middle;
+}
+.auth-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 18px;
+  padding: 0 5px 0 3px;
+  border-radius: 9px;
+  background: var(--au-bg);
+  color: var(--au-fg);
+  font-size: var(--fs-xs);
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+/* ---------- hops ---------- */
+.hops-total {
+  margin-left: auto;
+  color: var(--ink-3);
+  font-weight: 500;
+}
+.rtable.hops .hops-host {
+  min-width: 9ch;
+}
+.hops-tls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 6px;
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+.rtable.hops .hops-delay {
+  width: 18%;
+  min-width: 72px;
+}
+.hops-delay-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+.rtable.hops tr.is-slow .hops-delay-text {
+  color: var(--au-fg);
+  font-weight: 650;
+}
+.hops-bar {
+  display: block;
+  height: 4px;
+  margin-top: 3px;
+  border-radius: 2px;
+  background: var(--surface-3);
+}
+.hops-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--bar);
+}
+.rtable.hops tr.is-slow .hops-bar > span {
+  background: var(--au-mark);
+}
+
+@media (forced-colors: active) {
+  .auth-verdict {
+    border-top-color: CanvasText;
+  }
+  .hops-bar > span {
+    background: CanvasText;
+  }
+}

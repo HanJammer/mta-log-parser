@@ -9,6 +9,7 @@ Filter syntax (any number of filters, AND-ed; the same key may be repeated)::
                           ``status.code`` and ``host``
     <date>__gt=<iso8601>  date >= value  (timestamp, first_attempt, last_attempt)
     <date>__lt=<iso8601>  date <= value
+    unique=1              one entry per mail: only documents that open their thread (2.8, see mlp.threads)
 
 The text is always literal: it is escaped before it reaches RethinkDB's RE2 ``match()``.
 Legacy ``equal=false`` turns every plain ``<field>=<text>`` filter into ``__not``.
@@ -44,6 +45,10 @@ TEXT_FIELDS = (
 DATE_FIELDS = ('timestamp', 'first_attempt', 'last_attempt')
 #: Boolean fields: ``<field>=true|false`` / ``<field>__eq=true|false``.
 BOOL_FIELDS = ('multiple',)
+#: ``unique=1``: only the first entry of each thread (the same mail in several sources), see :mod:`mlp.threads`.
+UNIQUE_PARAM = 'unique'
+#: Sparse index of the documents that open their thread, by ``timestamp`` (``mlp.threads.FIRST_INDEX``).
+THREAD_INDEX = 'thread_timestamp'
 #: ``__eq`` on these fields accepts a comma-separated list (OR).
 LIST_EQ_FIELDS = ('status.code', 'host')
 TEXT_OPS = ('', 'not', 'eq')
@@ -155,6 +160,13 @@ def candidates(fname: str, row):
     return r.expr([_s(row[fname])])
 
 
+def parse_flag(value: str, name: str) -> bool:
+    v = (value or '').strip().lower()
+    if v not in ('true', 'false', '1', '0', ''):
+        raise FilterError(f"{name} accepts only '1', '0', 'true' or 'false'.")
+    return v in ('true', '1')
+
+
 def multiple_predicate(value: str) -> Callable:
     """``multiple__eq=true|false``: more than one recipient (2.0 field ``multiple``, legacy status ``multiple``)."""
     v = value.strip().lower()
@@ -249,6 +261,30 @@ def host_scope_predicate() -> Optional[Callable]:
     return host_scope().predicate()
 
 
+def first_visible_predicate(scope: Callable) -> Callable:
+    """
+    ``unique=1`` for a user limited to some servers: the entry opens its thread, or no entry of the thread that the
+    user may see comes before it (thread order of :mod:`mlp.threads`: time, entries without a time last, then id).
+    Costs one ``message_key`` lookup per entry that does not open its thread; unrestricted users use the index.
+    """
+    from mlp.threads import key_expr
+    table = r.db(settings.rethink_db).table('sent_mail')
+
+    def pred(row):
+        t = row['timestamp'].default(None)
+
+        def before(d):
+            dt = d['timestamp'].default(None)
+            return r.branch(
+                t.eq(None), dt.ne(None) | d['id'].lt(row['id']),
+                dt.ne(None) & (dt.lt(t) | (dt.eq(t) & d['id'].lt(row['id']))))
+        hidden_first = table.get_all(key_expr(row), index='message_key') \
+            .filter(lambda d: scope(d) & before(d)).is_empty()
+        # r.branch is lazy: the lookup runs only for entries that do not open their thread
+        return r.branch(row['thread_first'].default(True).ne(False), True, hidden_first)
+    return pred
+
+
 # --- parsing the query string --------------------------------------------------------------------
 
 @dataclass
@@ -258,21 +294,28 @@ class Filters:
     ranges: Dict[str, List[Optional[datetime]]] = dc_field(default_factory=dict)
     #: True when a ``log_lines`` filter is present (scans raw lines - needs a time window).
     log_lines: bool = False
+    #: ``unique=1``: only documents that open their thread (``thread_first`` true or missing).
+    unique: bool = False
 
     @property
     def empty(self) -> bool:
         """No filter and no server restriction of the current request (shortcuts over the whole table are safe)."""
-        return not self.predicates and not self.ranges and host_scope_predicate() is None
+        return not self.predicates and not self.ranges and not self.unique and host_scope_predicate() is None
 
-    def row_predicate(self, skip_range: Optional[str] = None) -> Optional[Callable]:
+    def row_predicate(self, skip_range: Optional[str] = None, skip_unique: bool = False) -> Optional[Callable]:
         """
-        Combine everything (except the range on ``skip_range``) into one ``lambda row: bool``, always including the
-        server restriction of the current request.
+        Combine everything (except the range on ``skip_range`` and, with ``skip_unique``, the thread filter that
+        an index already applied) into one ``lambda row: bool``, always including the server restriction of the
+        current request. For a user limited to some servers ``unique`` keeps the first entry of each thread *they may
+        see* (the stored ``thread_first`` may be on a hidden server).
         """
         preds = list(self.predicates)
         scope = host_scope_predicate()
         if scope is not None:
             preds.append(scope)
+        if self.unique and not skip_unique:
+            preds.append(first_visible_predicate(scope) if scope is not None
+                         else (lambda row: row['thread_first'].default(True).ne(False)))
         for f, (lo, hi) in self.ranges.items():
             if f == skip_range:
                 continue
@@ -302,6 +345,9 @@ def parse_filters(args, ignore: Iterable[str] = ()) -> Filters:
     flt = Filters()
     for key in args.keys():
         if key in ignore:
+            continue
+        if key == UNIQUE_PARAM:
+            flt.unique = any(parse_flag(v, key) for v in args.getlist(key))
             continue
         fname, op = split_key(key)
         values = args.getlist(key)
@@ -338,7 +384,8 @@ def apply_filters(table, flt: Filters, indexes: Iterable[str], range_index: Opti
     """
     Apply ``flt`` to ``table``. One date range is evaluated through its secondary index
     (``between``) when possible: ``range_index`` if given and ranged, else the first ranged field
-    that has an index. Returns ``(query, used_index)``.
+    that has an index. ``unique`` goes through the sparse :data:`THREAD_INDEX` (by ``timestamp``) unless another
+    date field's range takes the index. Returns ``(query, used_index)`` (the date field whose range an index applied).
     """
     indexes = set(indexes)
     used = None
@@ -346,6 +393,13 @@ def apply_filters(table, flt: Filters, indexes: Iterable[str], range_index: Opti
         used = range_index
     elif range_index is None:
         used = next((f for f in flt.ranges if f in indexes), None)
+    if flt.unique and THREAD_INDEX in indexes and used in (None, 'timestamp') and range_index in (None, 'timestamp') \
+            and host_scope_predicate() is None:
+        lo, hi = flt.ranges.get('timestamp', (None, None))
+        q = table.between(r.minval if lo is None else lo, r.maxval if hi is None else hi,
+                          index=THREAD_INDEX, left_bound='closed', right_bound='closed')
+        pred = flt.row_predicate(skip_range='timestamp', skip_unique=True)
+        return (q.filter(pred) if pred is not None else q), ('timestamp' if 'timestamp' in flt.ranges else None)
     q = table
     if used:
         lo, hi = flt.ranges[used]

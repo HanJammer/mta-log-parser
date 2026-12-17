@@ -1,6 +1,7 @@
 # Exchange Online tenants of MTA Log Parser (copy to tenants.toml in this directory and fill in).
 # Each [[tenant]] is one Microsoft 365 tenant with its own app registration. The app needs the application permission
-# ExchangeMessageTrace.Read.All (Microsoft Graph) with admin consent - see "Exchange Online tenants" in README.md.
+# ExchangeMessageTrace.Read.All (Microsoft Graph) with admin consent - see "Exchange Online tenants" in README.md -
+# and, for tenants with headers = true, Mail.ReadBasic.All.
 # Relative file names are relative to this directory (mounted read-only at /app/exchange-online).
 # The app runs as uid 1000: it must be able to read this file and the secret/certificate files.
 
@@ -12,6 +13,8 @@ client_id = "00000000-0000-0000-0000-000000000000"   # Application (client) ID o
 client_secret_file = "company-a.secret"              # a file with the secret value (or client_secret = "...")
 #details = "failed"   # processing events of failed / quarantined / spam recipients (default); "all" or "none"
 #enabled = true       # false: skip this tenant
+#headers = false      # true: also read the message headers (SPF/DKIM/DMARC, hops) from the tenant's mailboxes;
+                      # needs the application permission Mail.ReadBasic.All - see README, "Message headers"
 
 # Certificate (the public part uploaded to the app registration)
 [[tenant]]

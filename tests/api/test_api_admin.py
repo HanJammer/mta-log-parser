@@ -6,7 +6,7 @@ import pytest
 import pytest_asyncio
 
 from api.api_helpers import login, post
-from mlp import access, auth, config_store, core, settings
+from mlp import access, auth, config_store, core, settings, threads
 
 pytestmark = pytest.mark.asyncio
 
@@ -271,6 +271,8 @@ async def restricted(app, user, db):
     '/api/facets', '/api/stats?statuses=bounced', '/api/stats?statuses=sent', '/api/stats?top_senders=1',
     '/api/stats?top_recipients=1', '/api/stats?top_relays=1', '/api/stats?by_host=1',
     '/api/stats?timeline=1&bucket=day', '/api/related/mx08:25CF61E7BCF', '/api/session',
+    '/api/emails?unique=1&limit=100', '/api/emails?unique=1&order=timestamp&order_dir=asc',
+    '/api/stats?by_host=1&unique=1',
 ])
 async def test_restricted_user_never_sees_a_hidden_server(restricted, path):
     res = await restricted.get(path)
@@ -350,3 +352,37 @@ async def test_anonymous_request_has_no_servers(client, db):
         return resp
     await client.get('/api/process_check')
     assert seen['scope'] is queries.NO_SERVERS
+
+
+async def test_threads_count_only_visible_entries(app, user, db, authed):
+    """
+    The same mail on mx09 (hidden for the operator) first, then on mx08: the stored thread says 2 entries and that the
+    mx08 entry is not the first. The operator sees a thread of one entry that opens itself - in the list with and
+    without unique=1, in the details, in related and in the counts.
+    """
+    d, conn = await _db()
+    earlier = dict(EXTRA_DOC, timestamp=datetime(2026, 10, 27, 7, 0, tzinfo=timezone.utc))
+    await d.table('sent_mail').insert(earlier).run(conn)
+    await d.table('sent_mail').index_wait().run(conn)
+    await threads.backfill()
+    op = await _client_for(app, await _operator(servers=['mx08']))
+
+    admin_list = await _json(await authed.get('/api/emails?unique=1&limit=100'))
+    by_id = {x['id']: x for x in admin_list['result']}
+    assert 'mx08:25CF61E7BCF' not in by_id and by_id['mx09:77BB']['thread_size'] == 2
+
+    for path in ('/api/emails?unique=1&limit=100', '/api/emails?unique=1&order=timestamp&order_dir=desc',
+                 '/api/emails?unique=1&mail_from=dms', '/api/emails?limit=100'):
+        body = await _json(await op.get(path))
+        doc = next(x for x in body['result'] if x['id'] == 'mx08:25CF61E7BCF')
+        assert doc['thread_size'] == 1 and doc['thread_first'] is True, path
+    unique = await _json(await op.get('/api/emails?unique=1&limit=100'))
+    assert unique['count'] == 2 == len(unique['result'])
+    assert (await _json(await op.get('/api/stats?by_host=1&unique=1')))[0]['count'] == 2
+    detail = await _json(await op.get('/api/emails/mx08:25CF61E7BCF'))
+    assert detail['thread_size'] == 1 and detail['thread_first'] is True
+    related = await _json(await op.get('/api/related/mx08:25CF61E7BCF'))
+    assert related['result'] == [] and related['total'] == 0
+    # the admin keeps the stored values
+    detail = await _json(await authed.get('/api/emails/mx08:25CF61E7BCF'))
+    assert detail['thread_size'] == 2 and detail['thread_first'] is False

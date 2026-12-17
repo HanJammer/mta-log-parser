@@ -1,12 +1,13 @@
-import { memo, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as RPointerEvent } from 'react';
+import { Fragment, memo, useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as RPointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronRight } from 'lucide-react';
+import { useRelated } from '../../api/hooks';
 import type { Email } from '../../api/types';
 import type { CellCtx, ColumnDef } from '../../lib/columns';
 import { OPS, paramKey, type Filters, type Op, type SortDir, type TextField } from '../../lib/filters';
 import { statusCode } from '../../lib/format';
 import { setPrefs, usePrefs } from '../../lib/prefs';
-import { cx } from '../../ui/primitives';
+import { cx, Spinner } from '../../ui/primitives';
 import { fieldLabel, OP_GLYPH } from './FilterBar';
 
 interface Props {
@@ -22,16 +23,31 @@ interface Props {
   onColumnFilter: (field: TextField, op: Op, value: string, prevOp: Op | null) => void;
   showFilterRow: boolean;
   busy: boolean;
+  /** one entry per mail: a leading column expands the other entries of its thread inline */
+  threads?: boolean;
 }
 
 const MIN_W = 48;
+/** width of the leading thread column (expand button / nesting mark) */
+const THREAD_W = 46;
 
-export function EmailTable({ columns, rows, order, dir, onSort, selectedId, onOpen, ctx, filters, onColumnFilter, showFilterRow, busy }: Props) {
+export function EmailTable({ columns, rows, order, dir, onSort, selectedId, onOpen, ctx, filters, onColumnFilter, showFilterRow, busy, threads = false }: Props) {
   const { t } = useTranslation();
   const prefs = usePrefs();
   const [live, setLive] = useState<Record<string, number>>({});
+  // expanded threads survive refreshes and page changes (ids are stable)
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const toggle = useCallback(
+    (id: string) =>
+      setExpanded((cur) => {
+        const next = new Set(cur);
+        if (!next.delete(id)) next.add(id);
+        return next;
+      }),
+    [],
+  );
   const widthOf = (c: ColumnDef) => live[c.id] ?? prefs.widths[c.id] ?? c.width;
-  const total = columns.reduce((s, c) => s + widthOf(c), 0);
+  const total = columns.reduce((s, c) => s + widthOf(c), 0) + (threads ? THREAD_W : 0);
 
   const startResize = (e: RPointerEvent, c: ColumnDef) => {
     e.preventDefault();
@@ -66,6 +82,19 @@ export function EmailTable({ columns, rows, order, dir, onSort, selectedId, onOp
   };
 
   const onRowKey = (e: KeyboardEvent<HTMLTableRowElement>, id: string) => {
+    if (e.target !== e.currentTarget) return; // keys of a control inside the row (thread button) are its own
+    const row = e.currentTarget;
+    if (e.key === 'ArrowRight' && row.dataset.thread === 'collapsed') {
+      e.preventDefault();
+      toggle(id);
+      return;
+    }
+    if (e.key === 'ArrowLeft' && (row.dataset.thread === 'expanded' || row.dataset.parent)) {
+      e.preventDefault();
+      if (row.dataset.parent) row.parentElement?.querySelector<HTMLElement>(`tr[data-id="${CSS.escape(row.dataset.parent)}"]:not([data-parent])`)?.focus();
+      else toggle(id);
+      return;
+    }
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
       onOpen(id);
@@ -79,12 +108,18 @@ export function EmailTable({ columns, rows, order, dir, onSort, selectedId, onOp
   return (
     <table className={cx('grid', prefs.coloredRows && 'is-colored', busy && 'is-busy')} style={{ width: total }}>
       <colgroup>
+        {threads && <col style={{ width: THREAD_W }} />}
         {columns.map((c) => (
           <col key={c.id} style={{ width: widthOf(c) }} />
         ))}
       </colgroup>
       <thead>
         <tr className="grid-head">
+          {threads && (
+            <th scope="col" className="th-thread">
+              <span className="sr-only">{t('thread.column')}</span>
+            </th>
+          )}
           {columns.map((c) => {
             const active = c.sort && order === c.sort;
             const aria = active ? (dir === 'asc' ? 'ascending' : 'descending') : undefined;
@@ -115,6 +150,7 @@ export function EmailTable({ columns, rows, order, dir, onSort, selectedId, onOp
         </tr>
         {showFilterRow && (
           <tr className="grid-filters">
+            {threads && <th />}
             {columns.map((c) => (
               <th key={c.id}>{c.filter ? <ColumnFilter field={c.filter} filters={filters} onChange={onColumnFilter} /> : null}</th>
             ))}
@@ -122,13 +158,27 @@ export function EmailTable({ columns, rows, order, dir, onSort, selectedId, onOp
         )}
       </thead>
       <tbody>
-        {rows.map((e) => (
-          <Row key={e.id} e={e} columns={columns} selected={e.id === selectedId} onOpen={onOpen} onKey={onRowKey} ctx={ctx} />
-        ))}
+        {rows.map((e) => {
+          const size = threads ? threadSize(e) : 0;
+          const open = size > 1 && expanded.has(e.id);
+          return (
+            <Fragment key={e.id}>
+              <Row e={e} columns={columns} selected={e.id === selectedId} onOpen={onOpen} onKey={onRowKey} ctx={ctx} threads={threads} size={size} expanded={open} onToggle={toggle} />
+              {open && <ThreadRows parent={e} columns={columns} selectedId={selectedId} onOpen={onOpen} onKey={onRowKey} ctx={ctx} />}
+            </Fragment>
+          );
+        })}
       </tbody>
     </table>
   );
 }
+
+/** Entries of the mail in all sources (stored by the importer); absent = not computed yet. */
+function threadSize(e: Email): number {
+  return typeof e.thread_size === 'number' ? e.thread_size : 1;
+}
+
+type RowKey = (e: KeyboardEvent<HTMLTableRowElement>, id: string) => void;
 
 const Row = memo(function Row({
   e,
@@ -137,17 +187,32 @@ const Row = memo(function Row({
   onOpen,
   onKey,
   ctx,
+  threads = false,
+  size = 0,
+  expanded = false,
+  onToggle,
+  parent,
 }: {
   e: Email;
   columns: ColumnDef[];
   selected: boolean;
   onOpen: (id: string) => void;
-  onKey: (e: KeyboardEvent<HTMLTableRowElement>, id: string) => void;
+  onKey: RowKey;
   ctx: CellCtx;
+  /** the table has the leading thread column */
+  threads?: boolean;
+  /** thread size (a toggle when > 1) */
+  size?: number;
+  expanded?: boolean;
+  onToggle?: (id: string) => void;
+  /** id of the thread's first entry: this row is nested under it */
+  parent?: string;
 }) {
+  const { t } = ctx;
+  const more = size - 1;
   return (
     <tr
-      className={cx('grid-row', `row-${statusCode(e.status)}`, selected && 'is-selected')}
+      className={cx('grid-row', `row-${statusCode(e.status)}`, selected && 'is-selected', parent && 'is-thread-child', expanded && 'is-thread-open')}
       tabIndex={0}
       onClick={() => {
         if (window.getSelection()?.toString()) return; // let people select text without opening
@@ -156,7 +221,31 @@ const Row = memo(function Row({
       onKeyDown={(ev) => onKey(ev, e.id)}
       aria-selected={selected}
       data-id={e.id}
+      data-parent={parent}
+      data-thread={more > 0 ? (expanded ? 'expanded' : 'collapsed') : undefined}
     >
+      {threads && (
+        <td className={cx('thread-cell', parent && 'is-child')}>
+          {parent ? (
+            <span className="sr-only">{t('thread.child')}</span>
+          ) : more > 0 ? (
+            <button
+              type="button"
+              className="thread-toggle"
+              aria-expanded={expanded}
+              aria-label={expanded ? t('thread.collapse') : t('thread.expand', { count: more })}
+              title={expanded ? t('thread.collapse') : t('thread.expand', { count: more })}
+              onClick={(ev) => {
+                ev.stopPropagation();
+                onToggle?.(e.id);
+              }}
+            >
+              <ChevronRight size={13} aria-hidden="true" className="thread-chevron" />
+              <span aria-hidden="true">{t('thread.more', { count: more })}</span>
+            </button>
+          ) : null}
+        </td>
+      )}
       {columns.map((c) => (
         <td key={c.id} className={cx(c.align === 'right' && 'is-right', c.mono && 'mono')}>
           <div className="cell">{c.render(e, ctx)}</div>
@@ -165,6 +254,56 @@ const Row = memo(function Row({
     </tr>
   );
 });
+
+/** The other entries of an expanded thread, loaded on demand, nested under its first entry. */
+function ThreadRows({
+  parent,
+  columns,
+  selectedId,
+  onOpen,
+  onKey,
+  ctx,
+}: {
+  parent: Email;
+  columns: ColumnDef[];
+  selectedId?: string;
+  onOpen: (id: string) => void;
+  onKey: RowKey;
+  ctx: CellCtx;
+}) {
+  const { t } = ctx;
+  const q = useRelated(parent.id);
+  const span = columns.length + 1;
+  if (q.isPending || q.isError) {
+    return (
+      <tr className="thread-note" aria-live="polite">
+        <td colSpan={span}>
+          {q.isPending ? (
+            <span className="thread-note-wait">
+              <Spinner size={12} />
+              {t('thread.loading')}
+            </span>
+          ) : (
+            <span className="thread-note-error">{t('thread.failed')}</span>
+          )}
+        </td>
+      </tr>
+    );
+  }
+  const { rows, total } = q.data;
+  return (
+    <>
+      {rows.map((c) => (
+        <Row key={c.id} e={c} columns={columns} selected={c.id === selectedId} onOpen={onOpen} onKey={onKey} ctx={ctx} threads parent={parent.id} />
+      ))}
+      {total > rows.length && (
+        <tr className="thread-note">
+          <td colSpan={span}>{t('thread.truncated', { shown: rows.length, total })}</td>
+        </tr>
+      )}
+    </>
+  );
+}
 
 function ColumnFilter({
   field,

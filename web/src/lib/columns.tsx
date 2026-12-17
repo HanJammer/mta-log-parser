@@ -3,6 +3,7 @@ import type { TFunction } from 'i18next';
 import { Lock, LockOpen } from 'lucide-react';
 import type { Email, Recipient, Relay } from '../api/types';
 import { StatusBadge, StatusIcon, statusKey } from '../ui/StatusBadge';
+import { AuthChips, authExport } from '../ui/AuthChip';
 import type { Op, TextField } from './filters';
 import {
   clientKey,
@@ -360,6 +361,13 @@ export const COLUMNS: ColumnDef[] = [
         </span>
       ) : null,
     exportValue: (e) => (e.tls === true ? 'TLS' : e.tls === false ? 'no' : ''),
+  },
+  {
+    // SPF / DKIM / DMARC from the message headers (Exchange Online tenants with headers on)
+    id: 'mail_auth',
+    width: 168,
+    render: (e, c) => <AuthChips auth={e.auth} t={c.t} />,
+    exportValue: (e) => authExport(e.auth),
   },
   time('first_attempt', 'first_attempt'),
   time('last_attempt', 'last_attempt'),
