@@ -16,9 +16,9 @@ from exo_fake import NOW, SECRET_TENANT, FakeGraph, Saver, rec, write_config
 HEADERS_TENANT = SECRET_TENANT + 'headers = true\n'
 
 HEADERS = [
-    {'name': 'Received', 'value': 'from AM6P1.prod.example.net (2603:10a6:20b:2::3) by AM0P1.prod.example.net with '
+    {'name': 'Received', 'value': 'from AM6P1.prod.example.net (2001:db8:20b::3) by AM0P1.prod.example.net with '
                                   'HTTPS; Mon, 14 Dec 2026 11:30:04 +0000'},
-    {'name': 'Received', 'value': 'from mail.example.com (192.0.2.10) by AM6P1.prod.example.net (10.167.16.1) with '
+    {'name': 'Received', 'value': 'from mail.example.com (192.0.2.10) by AM6P1.prod.example.net (192.0.2.20) with '
                                   'Microsoft SMTP Server (version=TLS1_3, cipher=TLS_AES_256_GCM_SHA384) id 15.20.1.2;'
                                   ' Mon, 14 Dec 2026 11:30:01 +0000'},
     {'name': 'Authentication-Results', 'value': 'spf=pass (sender IP is 192.0.2.10) smtp.mailfrom=example.com; '

@@ -7,13 +7,13 @@ UTC = timezone.utc
 
 # An incoming message as Exchange Online stores it (top header first), folded where Microsoft folds.
 INBOUND = [
-    ('Received', 'from AM0PR01MB0001.eurprd01.prod.example.net (2603:10a6:208:1::1) by\r\n'
+    ('Received', 'from AM0PR01MB0001.eurprd01.prod.example.net (2001:db8:208::1) by\r\n'
                  ' AM0PR01MB0002.eurprd01.prod.example.net with HTTPS; Mon, 14 Dec 2026 11:30:07 +0000'),
-    ('Received', 'from AM6P1.eurprd01.prod.example.net (2603:10a6:20b:2::3) by AM0PR01MB0001.eurprd01.prod.example.net'
-                 '\r\n (2603:10a6:208:1::1) with Microsoft SMTP Server (version=TLS1_2,\r\n'
+    ('Received', 'from AM6P1.eurprd01.prod.example.net (2001:db8:20b::3) by AM0PR01MB0001.eurprd01.prod.example.net'
+                 '\r\n (2001:db8:208::1) with Microsoft SMTP Server (version=TLS1_2,\r\n'
                  ' cipher=TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384) id 15.20.8000.1; Mon, 14 Dec 2026\r\n'
                  ' 11:30:05 +0000'),
-    ('Received', 'from mail.example.com (192.0.2.10) by AM6P1.eurprd01.prod.example.net (10.167.16.1) with\r\n'
+    ('Received', 'from mail.example.com (192.0.2.10) by AM6P1.eurprd01.prod.example.net (192.0.2.20) with\r\n'
                  ' Microsoft SMTP Server (version=TLS1_3, cipher=TLS_AES_256_GCM_SHA384) id\r\n'
                  ' 15.20.8000.2 via Frontend Transport; Mon, 14 Dec 2026 11:30:02 +0000'),
     ('Received', 'from [198.51.100.7] (client.example.com [198.51.100.7])\r\n\t(authenticated bits=0)\r\n'
