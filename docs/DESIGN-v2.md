@@ -293,10 +293,11 @@ selection. Answer:
   `last -> out:*` (not when the last hop refused the message: `reject`/`quarantined`). Edge `count` = threads;
   edge `statuses` = one status per thread: a refusal (`reject`, `quarantined`) of the hop the edge leads to, else
   the delivery status of the hop it leaves (`sent` for edges out of `in:*`).
-- Cap: the time window is that of the filters (`timestamp__gt`/`__lt`; without a lower bound the oldest document)
-  but at most `FLOWS_MAX_DAYS` (31) before its end (default: now); it is read from the newest end in slices and
-  reading stops after `FLOWS_MAX_DOCS` (200 000) documents. `capped: true` when the window was shortened or the
-  limit reached; `range` is the window actually read (ISO 8601 UTC, `from` null when nothing was read).
+- Cap: the time window is that of the filters (`timestamp__gt`/`__lt`) but at most `MAX_DAYS` (31) before its end
+  (default: now), read through `apply_filters` on the `timestamp` index. When more than `MAX_DOCS` (50 000, about
+  2.5 s to read) documents match, the start is moved forward (bisection with counts) so that the newest are kept.
+  `capped: true` when documents the filters let through were left out (older than the 31 days, or past the limit);
+  `range` is the window actually read (ISO 8601 UTC).
 - Answers are cached for 15 s per login and query (time bounds rounded to 15 s; at most 32 entries).
 - `threads` = threads with more than one source; `docs` = documents read.
 

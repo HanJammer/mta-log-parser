@@ -159,7 +159,7 @@ Hover or focus a source or connection for its counts by status and its paths; cl
 graph uses the time range and filters of the message list and refreshes with its auto-refresh setting; zoom with
 Ctrl + wheel or the buttons, drag to pan. The same numbers are listed in a table below it. Filters select log entries,
 so a server or status filter also cuts the paths that leave the selection. One graph reads at most 31 days and
-200 000 entries (the newest first); the page says when it shows less. API: `GET /api/flows` (see
+50 000 entries (the newest are kept); the page says when it shows less. API: `GET /api/flows` (see
 [docs/DESIGN-v2.md](docs/DESIGN-v2.md)).
 
 ## Dockerized usage (recommended)

@@ -105,9 +105,12 @@ async def test_flows_caps(authed, db, monkeypatch):
     await d.table('sent_mail').insert(DOCS).run(conn)
     monkeypatch.setattr(flows, 'MAX_DOCS', 3)
     body = await _get(authed, WINDOW)
-    assert body['capped'] is True and body['docs'] == 3
-    # the newest documents are kept
-    assert body['range']['from'] >= '2026-12-14T12:00:00'
+    # the newest documents are kept: the local delivery (14:00) and the reject (13:00); the two of 12:00 would be too many
+    assert body['capped'] is True and body['docs'] == 2
+    assert '2026-12-14T12:00:00' < body['range']['from'] < '2026-12-14T13:00:00'
+    edges = _edges(body)
+    assert edges[('server:mx08', 'out:local')] == (1, {'sent': 1})
+    assert edges[('in:other', 'server:mx08')][1]['reject'] == 1
     flows.clear_cache()
     monkeypatch.setattr(flows, 'MAX_DOCS', 1000)
     body = await _get(authed, 'timestamp__gt=2026-01-01T00:00:00Z&timestamp__lt=2026-12-15T00:00:00Z')
@@ -137,7 +140,7 @@ async def test_flows_empty_and_login(client, authed, db):
     d, conn = db
     await d.table('sent_mail').delete().run(conn)
     body = await _get(authed, '')
-    assert body['nodes'] == [] and body['edges'] == [] and body['range']['from'] is None
+    assert body['nodes'] == [] and body['edges'] == [] and body['capped'] is False and body['docs'] == 0
     await authed.post('/api/logout', headers={'X-Requested-With': 'mlp', 'Content-Type': 'application/json'})
     res = await client.get('/api/flows')
     assert res.status_code == 401

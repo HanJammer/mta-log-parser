@@ -4,8 +4,9 @@ the mail between them as edges, for the *Flows* view (DESIGN-v2.md, "Flows").
 
 The documents chosen by the filters are read through :func:`mlp.queries.apply_filters` as small arrays; threads (the
 documents of one ``message_key``) are put together in Python. The time window is capped (``MAX_DAYS``, ``MAX_DOCS``,
-read from the newest end) and answers are cached for a few seconds per login and query.
+read newest first) and answers are cached for a few seconds per login and query.
 """
+import asyncio
 import time
 from collections import Counter, OrderedDict, defaultdict
 from dataclasses import replace
@@ -21,12 +22,12 @@ from mlp.queries import DATE_FIELDS, Filters, _arr, _s, apply_filters, escape_re
 
 MAX_DAYS = 31
 """Longest time window read, counted back from its end"""
-MAX_DOCS = 200_000
+MAX_DOCS = 50_000
 """Documents read at most (newest first)"""
+BISECT_STEPS = 12
+"""Counts at most to find where the newest ``MAX_DOCS`` documents start"""
 MAX_HOPS = 20
 """Sources per thread at most (a reused Message-ID can gather many documents)"""
-SLICES = 4
-"""The window is read in this many slices, newest first, so that a capped answer keeps the newest documents"""
 CACHE_SECONDS = 15
 CACHE_SIZE = 32
 
@@ -40,9 +41,16 @@ KIND_RANK = {'server': 0, 'proxy': 1, 'tenant': 2}
 PROXY_LINE_RE = '^(?:Accepting new connection |--> |<-- |\\[ |(?:SMTP|IMAP|POP) \\(|' \
                 + '|'.join(escape_re2(x) for x in _ACCOUNT_ERRORS) + ')'
 
-# one row: [message_id, host, service, epoch, status code, has SASL user, relay host, relay ip, relay port,
+# one row: [message_id, host, service, epoch, status code, has SASL user, delivered locally,
 #           first line looks like a proxy line, id]
-_MID, _HOST, _SVC, _TS, _CODE, _SASL, _RHOST, _RIP, _RPORT, _PROXY, _ID = range(11)
+_MID, _HOST, _SVC, _TS, _CODE, _SASL, _LOCAL, _PROXY, _ID = range(9)
+
+
+def _local_delivery(relay):
+    """ReQL: the representative relay is a local mailbox (LMTP, local/virtual transports, a pipe like relay=dovecot)."""
+    host, ip, port = _s(relay['host']), _s(relay['ip']), _s(relay['port'])
+    return (port.eq('24') | ip.match('^(?:private/|public/|/|unix:)').ne(None) | r.expr(['local', 'virtual']).contains(host)
+            | (host.ne('') & host.ne('none') & ip.eq('') & host.match('[.:]').eq(None)))
 
 
 def _row(row):
@@ -52,8 +60,7 @@ def _row(row):
     first = r.branch(lines.is_empty(), '', _s(lines.nth(0).default({})['message']))
     return [
         _s(row['message_id']), _s(row['host']), _s(row['service']), row['timestamp'].to_epoch_time().default(0),
-        _s(row['status']['code']), _s(row['sasl_username']).ne(''),
-        _s(relay['host']), _s(relay['ip']), _s(relay['port']),
+        _s(row['status']['code']), _s(row['sasl_username']).ne(''), _local_delivery(relay),
         first.match(PROXY_LINE_RE).ne(None), _s(row['id']),
     ]
 
@@ -74,59 +81,59 @@ def _proxy_name(service: str) -> str:
     return service
 
 
-def _destination(host: str, ip: str, port: str) -> str:
-    """``out:local`` for a delivery to a local mailbox (LMTP, local/virtual/pipe transports), else ``out:remote``."""
-    if port == '24' or ip.startswith(('private/', 'public/', '/', 'unix:')) or host in ('local', 'virtual'):
-        return 'out:local'
-    if host and host != 'none' and not ip and '.' not in host and ':' not in host:
-        return 'out:local'      # a pipe transport (relay=dovecot)
-    return 'out:remote'
-
-
 # --- reading ---------------------------------------------------------------------------------------------------
 
-def _utc(epoch: float) -> datetime:
-    return datetime.fromtimestamp(epoch, timezone.utc)
-
-
-async def _window(table, conn, flt: Filters, now: datetime) -> Tuple[Optional[datetime], datetime, bool]:
-    lo, hi = flt.ranges.get('timestamp', [None, None])
-    hi = hi or now
-    if lo is None:
-        oldest = await run(table.order_by(index='timestamp').limit(1).pluck('timestamp'), conn)
-        lo = oldest[0].get('timestamp') if oldest else None
-        if lo is None:
-            return None, hi, False
-    floor = hi - timedelta(days=MAX_DAYS)
-    if lo < floor:
-        return floor, hi, True
-    return lo, hi, False
+def _without_window(flt: Filters, lo: Optional[datetime], hi: Optional[datetime]) -> Filters:
+    """``flt`` with the timestamp range replaced (``None`` for both: removed)."""
+    ranges = {k: v for k, v in flt.ranges.items() if k != 'timestamp'}
+    if lo is not None or hi is not None:
+        ranges['timestamp'] = [lo, hi]
+    return replace(flt, ranges=ranges)
 
 
 async def read_rows(table, conn, flt: Filters, indexes, now: datetime):
-    """``(rows, from, to, capped)``: the rows of :func:`_row` of the filtered documents of the window, newest first."""
-    lo, hi, capped = await _window(table, conn, flt, now)
-    if lo is None or lo > hi:
+    """
+    ``(rows, from, to, capped)``: the rows of :func:`_row` of the filtered documents of the window, newest first.
+
+    The window ends at the filter's upper bound (default: now) and starts at its lower bound, at most ``MAX_DAYS``
+    earlier. The filters are applied through ``apply_filters`` to that range of the ``timestamp`` index. When more than
+    ``MAX_DOCS`` documents match, the start is moved forward (bisection with counts) to keep the newest of them.
+    """
+    lo, hi = flt.ranges.get('timestamp', [None, None])
+    hi = hi or now
+    floor = hi - timedelta(days=MAX_DAYS)
+    capped = False
+    if lo is None or lo < floor:
+        # is anything (that the filters let through) older than the floor?
+        older, _ = apply_filters(table, _without_window(flt, lo, floor), indexes, range_index='timestamp')
+        capped = bool(await run(older.filter(lambda row: row['timestamp'] < floor).limit(1).count(), conn))
+        lo = floor
+    if lo > hi:
         return [], None, hi, capped
-    rows, seen = [], set()
-    span = (hi - lo) / SLICES
+    rest = _without_window(flt, None, None)
+
+    def filtered(a: datetime, b: datetime):
+        q, _ = apply_filters(table.between(a, b, index='timestamp', left_bound='closed', right_bound='closed'), rest,
+                             indexes, range_index='timestamp')
+        return q
+
     first = lo
-    for i in range(SLICES):
-        s_hi = hi - span * i
-        s_lo = lo if i == SLICES - 1 else hi - span * (i + 1)
-        sliced = replace(flt, ranges={**flt.ranges, 'timestamp': [s_lo, s_hi]})
-        q, _ = apply_filters(table, sliced, indexes, range_index='timestamp')
-        room = MAX_DOCS - len(rows)
-        got = await run(q.map(_row).limit(room + 1), conn)
-        for x in got:
-            if x[_ID] not in seen:      # slices share their bounds
-                seen.add(x[_ID])
-                rows.append(x)
-        if len(rows) > MAX_DOCS:
-            rows = rows[:MAX_DOCS]
-            capped = True
-            first = _utc(min(x[_TS] for x in rows))
-            break
+    if await run(filtered(lo, hi).count(), conn) > MAX_DOCS:
+        # too many: find the start of the newest MAX_DOCS documents by bisection (counts are cheap, an ordered read of
+        # the index is not)
+        capped = True
+        a, b = lo, hi
+        for _ in range(BISECT_STEPS):
+            mid = a + (b - a) / 2
+            n = await run(filtered(mid, hi).count(), conn)
+            if n > MAX_DOCS:
+                a = mid
+            else:
+                b = mid
+                if n >= MAX_DOCS * 0.95:
+                    break
+        first = b
+    rows = await run(filtered(first, hi).limit(MAX_DOCS).map(_row), conn)
     return rows, first, hi, capped
 
 
@@ -202,7 +209,7 @@ def build_graph(rows: List[list]) -> dict:
             edge(a, b, b_first[_CODE] if b_first[_CODE] in REFUSALS else a_last[_CODE])
         last = hops[-1][2]
         if last[_CODE] not in REFUSALS:
-            edge(hops[-1][0], _destination(last[_RHOST], last[_RIP], last[_RPORT]), last[_CODE])
+            edge(hops[-1][0], 'out:local' if last[_LOCAL] else 'out:remote', last[_CODE])
 
     pseudo = {'in:clients': 'origin', 'in:other': 'origin', 'out:local': 'destination', 'out:remote': 'destination'}
     for e in edges.values():
@@ -258,7 +265,8 @@ async def flows(table, conn, flt: Filters, indexes, key: tuple, now: Optional[da
     out = {
         'error': False, 'capped': capped, 'docs': len(rows),
         'range': {'from': first.isoformat() if first else None, 'to': last.isoformat()},
-        **build_graph(rows),
+        # up to about a second at the limit: off the event loop, other requests go on meanwhile
+        **(await asyncio.get_running_loop().run_in_executor(None, build_graph, rows)),
     }
     _cache[key] = (mono + CACHE_SECONDS, out)
     while len(_cache) > CACHE_SIZE:
