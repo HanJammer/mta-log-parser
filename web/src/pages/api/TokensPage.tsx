@@ -21,6 +21,8 @@ export default function TokensPage() {
   const api = useSession().data?.config.api;
   const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState<{ token: string; entry: ApiToken } | null>(null);
+  // an administrator may open the page with both switches off (to revoke); creating needs one of them on
+  const canCreate = !!q.data?.may_create && (q.data.api_enabled || q.data.mcp_enabled);
 
   useEffect(() => {
     document.title = `${t('api.tokens.title')} · ${t('app.title')}`;
@@ -40,7 +42,7 @@ export default function TokensPage() {
               <span className="btn-label">{t('apiDocs.title')}</span>
             </Link>
           )}
-          {q.data?.may_create && (
+          {canCreate && (
             <Button variant="primary" icon={<Plus size={15} />} onClick={() => setCreating(true)}>
               {t('api.tokens.new')}
             </Button>
@@ -63,7 +65,7 @@ export default function TokensPage() {
           <Empty title={t('errors.loadFailed')}>{errorText(q.error, t)}</Empty>
         ) : q.data.tokens.length === 0 ? (
           <Empty icon={<KeyRound size={22} />} title={t('api.tokens.empty')}>
-            {t(q.data.may_create ? 'api.tokens.emptyBody' : 'api.tokens.emptyNoCreate')}
+            {canCreate ? t('api.tokens.emptyBody') : q.data.may_create ? null : t('api.tokens.emptyNoCreate')}
           </Empty>
         ) : (
           <TokenTable tokens={q.data.tokens} />
