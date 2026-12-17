@@ -80,7 +80,7 @@ def host_service_index(doc):
 # (mlp.config_store), roles / server access per user (mlp.access) and the Exchange Online tenants of the panel with
 # their last import results (mlp.exo_tenants).
 EXTRA_TABLES = {'dns_cache': [], 'handoff_stubs': ['merged_into', 'timestamp'], 'app_settings': [], 'user_access': [],
-                'exo_tenants': [], 'exo_tenant_status': []}
+                'exo_tenants': [], 'exo_tenant_status': [], 'api_tokens': ['hash', 'owner']}
 
 
 # Connections are bound to the current asyncio context: each web request (one task per request) uses its own

@@ -15,7 +15,7 @@ from typing import Optional
 from quart import Blueprint, Response, current_app, g, jsonify, request, session
 from rethinkdb import r
 
-from mlp import access, api, auth, config_store, settings, stats, threads
+from mlp import access, api, auth, config_store, settings, stats, threads, tokens
 from mlp.core import get_rethink, message_key, run
 from mlp.queries import (NO_SERVERS, THREAD_INDEX, FilterError, Filters, apply_filters, host_scope, host_scope_predicate,
                          parse_filters, parse_order, set_host_scope)
@@ -227,6 +227,7 @@ async def api_session():
             'exclude_from_top_senders': [x.strip() for x in settings.exclude_from_top_senders.split(',') if x.strip()],
             'exclude_from_top_recipients': [x.strip() for x in settings.exclude_from_top_recipients.split(',') if x.strip()],
             'exclude_columns': list(settings.exclude_gui_columns),
+            'api': tokens.state(g.mlp_role),
         })
     return jsonify(data)
 
@@ -383,6 +384,7 @@ async def api_users_delete(login):
         return api.error('LAST_ADMIN', 'The last administrator cannot be deleted.', 409)
     await auth.delete_user(login)
     await access.delete_local(login)
+    await tokens.delete_owner('local', login, g.mlp_login)
     log.info('Account %r deleted by %r', login, g.mlp_login)
     if login == g.mlp_login:
         session.clear()
@@ -398,8 +400,8 @@ async def _emails_table():
     return table, conn, indexes
 
 
-def _int_arg(name: str, default: int) -> int:
-    v = request.args.get(name)
+def _int_arg(name: str, default: int, args=None) -> int:
+    v = (request.args if args is None else args).get(name)
     if v in (None, ''):
         return default
     try:
@@ -466,22 +468,16 @@ def _ordered_page_query(table, flt, indexes, order: str, order_dir: str):
     return q.order_by(r.desc(key) if order_dir == 'desc' else key)
 
 
-@bp.route('/api/emails', methods=['GET'])
-@bp.route('/api/emails/', methods=['GET'])
-@login_required
-async def api_emails():
+async def list_page(args, flt: Filters) -> dict:
     """
-    List of messages (without ``lines`` and ``hops``). See :mod:`mlp.queries` for the filter syntax, e.g.::
-
-        /api/emails?status.code__eq=sent,deferred&host__eq=mx1&mail_to=example.com&timestamp__gt=2026-10-26T00:00:00Z
+    One page of the filtered list (shared by ``/api/emails`` and ``/api/v1/messages``): ``{docs, count, offset, limit,
+    total_pages}``; documents without ``lines`` and ``hops``, thread counts of the visible entries.
     """
-    args = request.args
-    flt = parse_filters(args)
     order, order_dir = parse_order(args)
-    limit = _int_arg('limit', settings.default_limit)
+    limit = _int_arg('limit', settings.default_limit, args)
     limit = settings.default_limit if limit <= 0 else min(limit, settings.max_limit)
-    page = _int_arg('page', 0)
-    offset = limit * (page - 1) if page > 0 else max(_int_arg('offset', 0), 0)
+    page = _int_arg('page', 0, args)
+    offset = limit * (page - 1) if page > 0 else max(_int_arg('offset', 0, args), 0)
 
     table, conn, indexes = await _emails_table()
     count_q, _ = apply_filters(table, flt, indexes)
@@ -495,27 +491,79 @@ async def api_emails():
     q = _ordered_page_query(table, flt, indexes, order, order_dir)
     docs = await run(q.skip(offset).limit(limit).without('lines', 'hops'), conn)
     await visible_threads(table, conn, docs)
+    return {'docs': docs, 'count': count, 'offset': offset, 'limit': limit, 'total_pages': total_pages}
+
+
+@bp.route('/api/emails', methods=['GET'])
+@bp.route('/api/emails/', methods=['GET'])
+@login_required
+async def api_emails():
+    """
+    List of messages (without ``lines`` and ``hops``). See :mod:`mlp.queries` for the filter syntax, e.g.::
+
+        /api/emails?status.code__eq=sent,deferred&host__eq=mx1&mail_to=example.com&timestamp__gt=2026-10-26T00:00:00Z
+    """
+    args = request.args
+    res = await list_page(args, parse_filters(args))
+    count, offset, limit = res['count'], res['offset'], res['limit']
     return jsonify({
-        'error': False, 'result': docs, 'count': count, 'remaining': max(count - offset, 0),
-        'page': offset // limit + 1, 'total_pages': total_pages,
+        'error': False, 'result': res['docs'], 'count': count, 'remaining': max(count - offset, 0),
+        'page': offset // limit + 1, 'total_pages': res['total_pages'],
     })
+
+
+async def get_message(email_id: str) -> Optional[dict]:
+    """One whole document, or None when it is missing or on a server the request may not see."""
+    if not isinstance(email_id, str) or len(email_id) > 512:
+        return None
+    db, conn, _ = await get_rethink()
+    doc = await run(db.table(EMAILS_TABLE).get(email_id), conn)
+    if doc is None or not access.host_visible(doc.get('host')):     # a hidden server's message does not exist
+        return None
+    await visible_threads(db.table(EMAILS_TABLE), conn, [doc])
+    return doc
 
 
 @bp.route('/api/emails/<path:email_id>', methods=['GET'])
 @login_required
 async def api_email(email_id):
-    db, conn, _ = await get_rethink()
-    if len(email_id) > 512:
+    doc = await get_message(email_id)
+    if doc is None:
         return api.error('NOT_FOUND', 'No message with this id.', 404)
-    doc = await run(db.table(EMAILS_TABLE).get(email_id), conn)
-    if doc is None or not access.host_visible(doc.get('host')):     # a hidden server's message does not exist
-        return api.error('NOT_FOUND', 'No message with this id.', 404)
-    await visible_threads(db.table(EMAILS_TABLE), conn, [doc])
     return jsonify(doc)
 
 
 STATUS_CODES = ('bounced', 'deferred', 'multiple', 'quarantined', 'reject', 'sent', 'unknown')
 RELATED_LIMIT = 50
+
+
+async def thread_of(email_id: str, include_self: bool = False, limit: int = RELATED_LIMIT):
+    """
+    The entries of the thread of ``email_id`` (same Message-ID: the same mail seen by another server, proxy or tenant)
+    that the request may see, without ``lines``, ordered by time, then id: ``(entries, total)``, or None when the
+    document is missing or hidden. Shared by ``/api/related`` and ``/api/v1/messages/<id>/thread``.
+    """
+    if not isinstance(email_id, str) or len(email_id) > 512:
+        return None
+    table, conn, indexes = await _emails_table()
+    doc = await run(table.get(email_id).without('lines').default(None), conn)
+    if doc is None or not access.host_visible(doc.get('host')):     # a hidden server's message does not exist
+        return None
+    key = message_key(doc.get('message_id'))
+    if not key:
+        if include_self:
+            await visible_threads(table, conn, [doc])
+            return [doc], 1
+        return [], 0
+    # no filters of its own, but whatever apply_filters adds centrally (access rules) applies here too
+    q, _ = apply_filters(table.get_all(key, index='message_key'), Filters(), indexes)
+    if not include_self:
+        q = q.filter(r.row['id'].ne(email_id))
+    total = await run(q.count(), conn)
+    rows = await run(q.without('lines').order_by(lambda d: d['timestamp'].default(None), 'id')
+                     .limit(limit), conn)
+    await visible_threads(table, conn, rows)
+    return rows, total
 
 
 @bp.route('/api/related/<path:email_id>', methods=['GET'])
@@ -525,28 +573,15 @@ async def api_related(email_id):
     The other entries of the thread (same Message-ID): the same mail seen by another server, proxy or tenant. Whole
     documents without ``lines`` (thread rows of the list, message flow of the drawer), ordered by time, then id.
     """
-    table, conn, indexes = await _emails_table()
-    if len(email_id) > 512:
+    res = await thread_of(email_id)
+    if res is None:
         return api.error('NOT_FOUND', 'No message with this id.', 404)
-    doc = await run(table.get(email_id).pluck('id', 'message_id', 'host').default(None), conn)
-    if doc is None or not access.host_visible(doc.get('host')):     # a hidden server's message does not exist
-        return api.error('NOT_FOUND', 'No message with this id.', 404)
-    key = message_key(doc.get('message_id'))
-    if not key:
-        return jsonify({'error': False, 'result': [], 'total': 0})
-    # no filters of its own, but whatever apply_filters adds centrally (access rules) applies here too
-    q, _ = apply_filters(table.get_all(key, index='message_key'), Filters(), indexes)
-    q = q.filter(r.row['id'].ne(email_id))
-    total = await run(q.count(), conn)
-    rows = await run(q.without('lines').order_by(lambda d: d['timestamp'].default(None), 'id')
-                     .limit(RELATED_LIMIT), conn)
-    await visible_threads(table, conn, rows)
+    rows, total = res
     return jsonify({'error': False, 'result': rows, 'total': total})
 
 
-@bp.route('/api/facets', methods=['GET'])
-@login_required
-async def api_facets():
+async def facets_data() -> dict:
+    """Values for the filter pickers, limited to the servers the request may see."""
     table, conn, indexes = await _emails_table()
 
     async def distinct(index, getter):
@@ -559,18 +594,32 @@ async def api_facets():
     scope = host_scope()
     if not scope.unrestricted:
         # only the allowed servers' hosts and services; the status codes are a fixed vocabulary
-        pairs = await run(table.distinct(index='host_service'), conn) if 'host_service' in indexes else []
-        pairs = [p for p in pairs if isinstance(p, list) and len(p) == 2 and scope.allows(p[0])]
-        return jsonify({
-            'hosts': sorted({h for h, _ in pairs if isinstance(h, str) and h}),
+        pairs = await host_services()
+        return {
+            'hosts': sorted({h for h, _ in pairs if h}),
             'statuses': list(STATUS_CODES),
-            'services': sorted({s for _, s in pairs if isinstance(s, str) and s}),
-        })
-    return jsonify({
+            'services': sorted({s for _, s in pairs if s}),
+        }
+    return {
         'hosts': await distinct('host', lambda row: row['host'].default('')),
         'statuses': await distinct('status_code', lambda row: row['status']['code'].default('')),
         'services': await distinct('service', lambda row: row['service'].default('')),
-    })
+    }
+
+
+async def host_services() -> list:
+    """``[(host, service), ...]`` pairs of the servers the request may see (index ``host_service``)."""
+    table, conn, indexes = await _emails_table()
+    pairs = await run(table.distinct(index='host_service'), conn) if 'host_service' in indexes else []
+    scope = host_scope()
+    return [(p[0] if isinstance(p[0], str) else '', p[1] if isinstance(p[1], str) else '')
+            for p in pairs if isinstance(p, list) and len(p) == 2 and scope.allows(p[0])]
+
+
+@bp.route('/api/facets', methods=['GET'])
+@login_required
+async def api_facets():
+    return jsonify(await facets_data())
 
 
 @bp.route('/api/stats', methods=['GET'])
@@ -646,5 +695,6 @@ async def spa(client_route: str = ''):
     return resp
 
 
-# administration endpoints (2.8) live in their own module and register on this blueprint
-from mlp import admin_views  # noqa: E402,F401
+# administration endpoints (2.8) and API token management (2.10) live in their own modules and register on this
+# blueprint
+from mlp import admin_views, token_views  # noqa: E402,F401

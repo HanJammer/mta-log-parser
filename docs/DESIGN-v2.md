@@ -568,7 +568,7 @@ default.
 | `API_TOKEN_MAX_DAYS` | `365` | longest token lifetime in days, `0` = tokens may never expire |
 | `API_RATE_LIMIT` | `120` | requests per minute per token (per worker process, in memory) |
 | `MCP_INCLUDE_LOG_LINES` | `true` | MCP tools may return raw log lines; `false` = never |
-| `MCP_ALLOWED_ORIGINS` | `[]` | browser origins allowed to call `/mcp` besides MLP's own (e.g. a local MCP inspector) |
+| `MCP_ALLOWED_ORIGINS` | `[]` | browser origins allowed to call `/mcp` (e.g. a local MCP inspector); requests without `Origin` (CLI agents) are always allowed |
 
 A switch that is off makes its endpoints answer `404 NOT_FOUND`, exactly like an unknown path (`/mcp` too, for every
 method). Nothing else in the app changes. Token management works while at least one switch is on; admins may list
@@ -661,8 +661,8 @@ negotiation - the requested version if supported, else 2025-11-25 -, `notificati
 `MCP-Protocol-Version` header on later requests, missing = 2025-03-26, unsupported = `400`). A request that opens
 with `initialize` is legacy, one with the modern `_meta` is modern (dual-era rule of 2026-07-28).
 
-- Order of checks: switch (`404`), `Origin` (present and neither MLP's own origin nor in `MCP_ALLOWED_ORIGINS` ->
-  `403`; DNS rebinding), bearer token (`401` + `WWW-Authenticate: Bearer realm="mlp"`; scope `mcp` else `403`), rate
+- Order of checks: switch (`404`), `Origin` (present and not in `MCP_ALLOWED_ORIGINS` -> `403`; DNS rebinding: the
+  Host of a rebound name is the attacker's too, so MLP's own name is not trusted either - its UI never calls `/mcp`), bearer token (`401` + `WWW-Authenticate: Bearer realm="mlp"`; scope `mcp` else `403`), rate
   limit (`429`), then the JSON-RPC body: one object (a batch / array -> `400 -32600`), parse error `400 -32700`, a
   notification or a response -> `202` without body. `GET`, `DELETE` and other methods -> `405` (`Allow: POST`).
 - No OAuth: authorization is optional in MCP and MLP uses its own static bearer tokens, so there is no Protected
