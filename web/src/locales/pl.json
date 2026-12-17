@@ -623,6 +623,7 @@
       "oauth2_proxy": "email-oauth2-proxy",
       "exchange_online": "Exchange Online",
       "dns": "Odwrotny DNS",
+      "api": "API i MCP",
       "bootstrap": "Środowisko (tylko .env)"
     },
     "groupIntro": {
@@ -631,6 +632,7 @@
       "ldap_groups": "Bez grup każdy użytkownik LDAP jest administratorem, jak w poprzednich wersjach. Z grupami rola jest sprawdzana przy logowaniu i ponownie co ROLE_RECHECK_MINUTES.",
       "import": "Importer odczytuje je na początku następnego przebiegu.",
       "parser": "Własne wyrażenie regularne zastępuje wbudowane dla danego pola; puste - zostaje wzorzec wbudowany.",
+      "api": "Dostęp tylko do odczytu dla skryptów i agentów AI z osobistymi tokenami API (menu użytkownika > Tokeny API). Karta \"API i MCP\" pokazuje adresy i wszystkie tokeny.",
       "bootstrap": "Potrzebne, zanim da się odczytać bazę, więc ustawia się je w środowisku (.env) i wymagają restartu. Tu tylko do odczytu."
     },
     "desc": {
@@ -711,6 +713,13 @@
       "DNS_CACHE_HOURS": "Przez tyle godzin nazwy są trzymane w pamięci podręcznej.",
       "DNS_MAX_LOOKUPS": "Maksymalna liczba zapytań w jednym przebiegu importu.",
       "DNS_LOOKUP_BUDGET": "Czas na zapytania w jednym przebiegu importu (sekundy).",
+      "API_ENABLED": "REST API /api/v1 dla tokenów API (tylko odczyt), z dokumentem OpenAPI.",
+      "MCP_ENABLED": "Serwer MCP /mcp dla agentów AI (narzędzia tylko do odczytu, tokeny API z zakresem mcp).",
+      "API_OPERATORS_MAY_CREATE_TOKENS": "Operatorzy mogą tworzyć własne tokeny API (administratorzy zawsze mogą).",
+      "API_TOKEN_MAX_DAYS": "Najdłuższy czas ważności nowego tokenu API (dni, 0 = tokeny mogą nigdy nie wygasać).",
+      "API_RATE_LIMIT": "Zapytania na minutę na token API (liczone osobno w każdym procesie roboczym).",
+      "MCP_INCLUDE_LOG_LINES": "Narzędzia MCP mogą zwracać surowe linie logu (wyłączone: nigdy; adresy i tematy są wysyłane nadal).",
+      "MCP_ALLOWED_ORIGINS": "Pochodzenia (origin) przeglądarek, które mogą wywoływać /mcp, np. http://localhost:6274 (zapytania bez nagłówka Origin, czyli spoza przeglądarki, są zawsze dozwolone).",
       "RETHINK_HOST": "Host RethinkDB.",
       "RETHINK_PORT": "Port RethinkDB.",
       "RETHINK_DB": "Baza danych RethinkDB.",
@@ -990,5 +999,135 @@
       "TENANT_HAS_DOCUMENTS": "Ta dzierżawa ma zaimportowane wpisy, więc nie można zmienić jej nazwy. Dodaj zamiast tego nową dzierżawę.",
       "TOO_LARGE": "Przesyłany plik jest za duży."
     }
+  },
+  "api": {
+    "copy": "Kopiuj",
+    "copied": "Skopiowano",
+    "copyFailed": "Nie udało się skopiować. Zaznacz tekst i skopiuj go ręcznie.",
+    "scope": {
+      "api": "REST API",
+      "mcp": "MCP"
+    },
+    "scopeHint": {
+      "api": "Skrypty i narzędzia wywołują /api/v1 (tylko odczyt).",
+      "mcp": "Agenci AI, np. Claude Code, łączą się z /mcp (narzędzia tylko do odczytu)."
+    },
+    "tokens": {
+      "menu": "Tokeny API",
+      "title": "Tokeny API",
+      "lead": "Osobiste tokeny do REST API i dla agentów AI przez MCP. Token czyta to, co wolno czytać tobie, tylko z serwerów, które widzisz teraz, i niczego nie zmienia.",
+      "privacy": "Agent połączony przez MCP wysyła to, co przeczyta (adresy, tematy, linie logu), do swojego dostawcy AI. Ogranicz token do potrzebnych serwerów i unieważnij go po skończonej pracy.",
+      "caption": "Twoje tokeny API",
+      "allCaption": "Tokeny API wszystkich użytkowników",
+      "col": {
+        "name": "Nazwa",
+        "owner": "Właściciel",
+        "scopes": "Do czego",
+        "servers": "Serwery",
+        "expires": "Wygasa",
+        "lastUsed": "Ostatnio użyty",
+        "actions": "Akcje"
+      },
+      "allServers": "wszystkie widoczne",
+      "never": "Nigdy",
+      "unused": "Jeszcze nieużyty",
+      "expired": "Wygasł",
+      "new": "Nowy token",
+      "newTitle": "Nowy token API",
+      "create": "Utwórz token",
+      "name": "Nazwa",
+      "nameHint": "Gdzie token jest używany, np. \"Claude Code na moim laptopie\".",
+      "nameRequired": "Nadaj tokenowi nazwę.",
+      "expiry": "Wygasa po",
+      "days_one": "{{count}} dniu",
+      "days_few": "{{count}} dniach",
+      "days_many": "{{count}} dniach",
+      "days_other": "{{count}} dnia",
+      "scopes": "Do czego",
+      "scopeRequired": "Wybierz co najmniej jedno zastosowanie.",
+      "switchedOff": "(na razie wyłączone przez administratora)",
+      "servers": "Serwery",
+      "allMine": "Wszystkie serwery, które widzę",
+      "allMineHint": "Podąża za twoim dostępem: gdy się zmieni, token zmieni się razem z nim.",
+      "onlyThese": "Tylko te serwery",
+      "serversRequired": "Wybierz co najmniej jeden serwer.",
+      "createdTitle": "Utworzono token \"{{name}}\"",
+      "onlyOnce": "Skopiuj token teraz. Jest pokazywany tylko ten jeden raz – MLP przechowuje wyłącznie jego odcisk.",
+      "value": "Token API",
+      "storedIt": "Token skopiowany",
+      "empty": "Brak tokenów API",
+      "emptyBody": "Utwórz token, aby podłączyć skrypt lub agenta AI.",
+      "emptyNoCreate": "Administrator nie pozwolił operatorom tworzyć tokenów.",
+      "revoke": "Unieważnij",
+      "revokeFor": "Unieważnij {{name}}",
+      "revokeTitle": "Unieważnić token?",
+      "revokeText": "\"{{name}}\" przestanie działać od razu. Agenci i skrypty, które go używają, dostaną błąd.",
+      "revokeOther": "\"{{name}}\" użytkownika {{login}} przestanie działać od razu. Agenci i skrypty, które go używają, dostaną błąd.",
+      "revoked": "Unieważniono token \"{{name}}\""
+    },
+    "connect": {
+      "title": "Podłącz agenta AI",
+      "lead": "Serwer MCP odpowiada pod adresem poniżej. Agent potrzebuje tokenu do MCP, wysyłanego w nagłówku Bearer.",
+      "claudeTitle": "Claude Code",
+      "claudeHint": "Uruchom to raz w terminalu – Claude Code zapisze token we własnej konfiguracji.",
+      "otherTitle": "Inne klienty MCP",
+      "otherHint": "Działa każdy klient, który obsługuje streamable HTTP i potrafi wysłać nagłówek: adres {{url}}, nagłówek Authorization: Bearer <token>. Klienty obsługujące tylko OAuth potrzebują bramki OAuth przed MLP.",
+      "privacy": "Agent wysyła to, co przeczyta, do swojego dostawcy AI. Aby nie wysyłał surowych linii logu, wyłącz MCP_INCLUDE_LOG_LINES w Ustawieniach."
+    },
+    "admin": {
+      "tab": "API i MCP",
+      "title": "REST API i serwer MCP",
+      "lead": "Dostęp tylko do odczytu dla skryptów i agentów AI z osobistymi tokenami API. Wyłączony punkt końcowy odpowiada 404, jakby nie istniał.",
+      "settings": "Ustawienia",
+      "rest": "REST API",
+      "mcp": "Serwer MCP",
+      "on": "Włączone",
+      "off": "Wyłączone",
+      "bothOff": "Oba są wyłączone. Włącz je w Ustawieniach, grupa \"API i MCP\".",
+      "openapi": "Dokument OpenAPI:",
+      "tokensTitle": "Tokeny wszystkich użytkowników",
+      "tokensLead": "Administratorzy mogą unieważnić każdy token. Token działa tylko, dopóki jego właściciel ma rolę, i nigdy nie widzi więcej niż właściciel.",
+      "ownTokens": "Moje tokeny"
+    },
+    "errorCode": {
+      "INVALID_TOKEN": "Token jest nieprawidłowy, wygasł albo został unieważniony.",
+      "TOKENS_NOT_ALLOWED": "Administrator nie pozwolił operatorom tworzyć tokenów API.",
+      "TOO_MANY_TOKENS": "Masz za dużo tokenów. Unieważnij te, których już nie używasz."
+    }
+  },
+  "apiDocs": {
+    "title": "Dokumentacja API",
+    "lead": "REST API tego MLP (tylko odczyt), wygenerowane z jego dokumentu OpenAPI.",
+    "endpoints": "Punkty końcowe",
+    "basics": "Podstawy",
+    "auth": "Każde zapytanie potrzebuje tokenu API do REST API: Authorization: Bearer mlp_…. Sesja interfejsu WWW nie jest akceptowana. Błędy to obiekty JSON z polami error_code i message.",
+    "filters": "Filtry działają jak na liście wiadomości: <field> zawiera, <field>__not nie zawiera, <field>__eq to dokładne dopasowanie, <date>__gt i <date>__lt ograniczają czas. Bez filtra daty listy i statystyki obejmują ostatni okres ustawiony przez administratora.",
+    "token": "Token do \"Wypróbuj\"",
+    "tokenHint": "Przechowywany tylko na tej stronie, nigdy nie zapisywany. Zapytania idą bez ciasteczka sesji.",
+    "noToken": "Token niepotrzebny",
+    "parameters": "Parametry",
+    "filterParams_one": "{{count}} filtr",
+    "filterParams_few": "{{count}} filtry",
+    "filterParams_many": "{{count}} filtrów",
+    "filterParams_other": "{{count}} filtra",
+    "response": "Odpowiedź",
+    "errors": "Błędy:",
+    "inPath": "ścieżka",
+    "col": {
+      "name": "Nazwa",
+      "type": "Typ",
+      "description": "Opis"
+    },
+    "tag": {
+      "meta": "Token i serwery",
+      "messages": "Wiadomości",
+      "stats": "Statystyki",
+      "flows": "Przepływy"
+    },
+    "tryIt": "Wypróbuj",
+    "extraQuery": "Filtry (query string)",
+    "extraHint": "Jak w adresie URL: pole=wartość połączone znakiem &.",
+    "send": "Wyślij",
+    "needToken": "Najpierw wpisz token powyżej."
   }
 }

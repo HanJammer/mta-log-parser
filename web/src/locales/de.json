@@ -605,6 +605,7 @@
       "oauth2_proxy": "email-oauth2-proxy",
       "exchange_online": "Exchange Online",
       "dns": "Reverse DNS",
+      "api": "API und MCP",
       "bootstrap": "Umgebung (nur .env)"
     },
     "groupIntro": {
@@ -613,6 +614,7 @@
       "ldap_groups": "Ohne Gruppen ist jeder LDAP-Benutzer Administrator, wie in früheren Versionen. Mit Gruppen wird die Rolle bei der Anmeldung und danach alle ROLE_RECHECK_MINUTES erneut geprüft.",
       "import": "Der Importer liest diese Werte zu Beginn seines nächsten Laufs.",
       "parser": "Ein eigener regulärer Ausdruck ersetzt den eingebauten für dieses Feld; leer lassen, um das eingebaute Muster zu behalten.",
+      "api": "Nur lesender Zugriff für Skripte und KI-Agenten mit persönlichen API-Tokens (Benutzermenü > API-Tokens). Der Tab „API & MCP“ zeigt die Adressen und alle Tokens.",
       "bootstrap": "Werden benötigt, bevor die Datenbank gelesen werden kann, daher werden sie in der Umgebung (.env) gesetzt und erfordern einen Neustart. Hier nur zur Ansicht."
     },
     "desc": {
@@ -693,6 +695,13 @@
       "DNS_CACHE_HOURS": "So viele Stunden bleiben Namen im Cache.",
       "DNS_MAX_LOOKUPS": "Höchstzahl der Abfragen pro Importlauf.",
       "DNS_LOOKUP_BUDGET": "Zeit für Abfragen in einem Importlauf (Sekunden).",
+      "API_ENABLED": "REST API /api/v1 für API-Tokens (nur lesend), mit ihrem OpenAPI-Dokument.",
+      "MCP_ENABLED": "MCP-Server /mcp für KI-Agenten (nur lesende Werkzeuge, API-Tokens mit dem Scope mcp).",
+      "API_OPERATORS_MAY_CREATE_TOKENS": "Operatoren dürfen eigene API-Tokens erstellen (Administratoren immer).",
+      "API_TOKEN_MAX_DAYS": "Längste Gültigkeit eines neuen API-Tokens (Tage, 0 = Tokens dürfen unbegrenzt gelten).",
+      "API_RATE_LIMIT": "Anfragen pro Minute und API-Token (je Worker-Prozess gezählt).",
+      "MCP_INCLUDE_LOG_LINES": "MCP-Werkzeuge dürfen rohe Logzeilen liefern (aus: nie; Adressen und Betreffzeilen werden trotzdem gesendet).",
+      "MCP_ALLOWED_ORIGINS": "Browser-Origins, die /mcp aufrufen dürfen, z. B. http://localhost:6274 (Anfragen ohne Origin-Header, also nicht aus einem Browser, sind immer erlaubt).",
       "RETHINK_HOST": "RethinkDB-Host.",
       "RETHINK_PORT": "RethinkDB-Port.",
       "RETHINK_DB": "RethinkDB-Datenbank.",
@@ -960,5 +969,131 @@
       "TENANT_HAS_DOCUMENTS": "Dieser Mandant hat importierte Einträge und kann daher nicht umbenannt werden. Fügen Sie stattdessen einen neuen Mandanten hinzu.",
       "TOO_LARGE": "Die hochgeladene Datei ist zu groß."
     }
+  },
+  "api": {
+    "copy": "Kopieren",
+    "copied": "Kopiert",
+    "copyFailed": "Kopieren fehlgeschlagen. Markieren Sie den Text und kopieren Sie ihn von Hand.",
+    "scope": {
+      "api": "REST API",
+      "mcp": "MCP"
+    },
+    "scopeHint": {
+      "api": "Skripte und Werkzeuge rufen /api/v1 auf (nur lesend).",
+      "mcp": "KI-Agenten wie Claude Code verbinden sich mit /mcp (nur lesende Werkzeuge)."
+    },
+    "tokens": {
+      "menu": "API-Tokens",
+      "title": "API-Tokens",
+      "lead": "Persönliche Tokens für die REST API und für KI-Agenten über MCP. Ein Token liest, was Sie lesen dürfen, nur auf den Servern, die Sie jetzt sehen, und ändert nie etwas.",
+      "privacy": "Ein über MCP verbundener Agent sendet, was er liest (Adressen, Betreffzeilen, Logzeilen), an seinen KI-Anbieter. Beschränken Sie das Token auf die nötigen Server und widerrufen Sie es, wenn die Arbeit erledigt ist.",
+      "caption": "Ihre API-Tokens",
+      "allCaption": "API-Tokens aller Benutzer",
+      "col": {
+        "name": "Name",
+        "owner": "Besitzer",
+        "scopes": "Für",
+        "servers": "Server",
+        "expires": "Läuft ab",
+        "lastUsed": "Zuletzt verwendet",
+        "actions": "Aktionen"
+      },
+      "allServers": "alle sichtbaren",
+      "never": "Nie",
+      "unused": "Noch nicht verwendet",
+      "expired": "Abgelaufen",
+      "new": "Neues Token",
+      "newTitle": "Neues API-Token",
+      "create": "Token erstellen",
+      "name": "Name",
+      "nameHint": "Wo das Token verwendet wird, z. B. „Claude Code auf meinem Laptop“.",
+      "nameRequired": "Geben Sie dem Token einen Namen.",
+      "expiry": "Läuft ab nach",
+      "days_one": "{{count}} Tag",
+      "days_other": "{{count}} Tagen",
+      "scopes": "Verwenden für",
+      "scopeRequired": "Wählen Sie mindestens eine Verwendung.",
+      "switchedOff": "(vom Administrator vorerst abgeschaltet)",
+      "servers": "Server",
+      "allMine": "Alle Server, die ich sehe",
+      "allMineHint": "Folgt Ihrem Zugriff: Ändert er sich, ändert sich das Token mit.",
+      "onlyThese": "Nur diese Server",
+      "serversRequired": "Wählen Sie mindestens einen Server.",
+      "createdTitle": "Token „{{name}}“ erstellt",
+      "onlyOnce": "Kopieren Sie das Token jetzt. Es wird nur dieses eine Mal angezeigt; MLP speichert nur einen Fingerabdruck davon.",
+      "value": "API-Token",
+      "storedIt": "Ich habe es kopiert",
+      "empty": "Keine API-Tokens",
+      "emptyBody": "Erstellen Sie ein Token, um ein Skript oder einen KI-Agenten anzubinden.",
+      "emptyNoCreate": "Der Administrator erlaubt Operatoren nicht, Tokens zu erstellen.",
+      "revoke": "Widerrufen",
+      "revokeFor": "{{name}} widerrufen",
+      "revokeTitle": "Token widerrufen?",
+      "revokeText": "„{{name}}“ funktioniert sofort nicht mehr. Agenten und Skripte, die es verwenden, erhalten einen Fehler.",
+      "revokeOther": "„{{name}}“ von {{login}} funktioniert sofort nicht mehr. Agenten und Skripte, die es verwenden, erhalten einen Fehler.",
+      "revoked": "Token „{{name}}“ widerrufen"
+    },
+    "connect": {
+      "title": "KI-Agenten verbinden",
+      "lead": "Der MCP-Server antwortet unter der Adresse unten. Ein Agent braucht ein Token mit der Verwendung MCP, gesendet als Bearer-Header.",
+      "claudeTitle": "Claude Code",
+      "claudeHint": "Einmal im Terminal ausführen; Claude Code speichert das Token in seiner eigenen Konfiguration.",
+      "otherTitle": "Andere MCP-Clients",
+      "otherHint": "Jeder Client, der Streamable HTTP spricht und einen Header senden kann, funktioniert: Adresse {{url}}, Header Authorization: Bearer <token>. Clients, die nur OAuth unterstützen, brauchen ein OAuth-Gateway vor MLP.",
+      "privacy": "Der Agent sendet, was er liest, an seinen KI-Anbieter. Um rohe Logzeilen auszuschließen, schalten Sie MCP_INCLUDE_LOG_LINES in den Einstellungen ab."
+    },
+    "admin": {
+      "tab": "API & MCP",
+      "title": "REST API und MCP-Server",
+      "lead": "Nur lesender Zugriff für Skripte und KI-Agenten mit persönlichen API-Tokens. Ein abgeschalteter Endpunkt antwortet mit 404, als gäbe es ihn nicht.",
+      "settings": "Einstellungen",
+      "rest": "REST API",
+      "mcp": "MCP-Server",
+      "on": "Ein",
+      "off": "Aus",
+      "bothOff": "Beide sind aus. Schalten Sie sie in den Einstellungen ein, Gruppe „API und MCP“.",
+      "openapi": "OpenAPI-Dokument:",
+      "tokensTitle": "Tokens aller Benutzer",
+      "tokensLead": "Administratoren können jedes Token widerrufen. Ein Token funktioniert nur, solange sein Besitzer eine Rolle hat, und sieht nie mehr als sein Besitzer.",
+      "ownTokens": "Meine Tokens"
+    },
+    "errorCode": {
+      "INVALID_TOKEN": "Das Token ist ungültig, abgelaufen oder widerrufen.",
+      "TOKENS_NOT_ALLOWED": "Der Administrator erlaubt Operatoren nicht, API-Tokens zu erstellen.",
+      "TOO_MANY_TOKENS": "Sie haben zu viele Tokens. Widerrufen Sie die, die Sie nicht mehr verwenden."
+    }
+  },
+  "apiDocs": {
+    "title": "API-Dokumentation",
+    "lead": "Die nur lesende REST API dieses MLP, erzeugt aus ihrem OpenAPI-Dokument.",
+    "endpoints": "Endpunkte",
+    "basics": "Grundlagen",
+    "auth": "Jede Anfrage braucht ein API-Token mit der Verwendung REST API: Authorization: Bearer mlp_…. Die Sitzung der Weboberfläche wird nicht akzeptiert. Fehler sind JSON-Objekte mit error_code und message.",
+    "filters": "Filter funktionieren wie in der Nachrichtenliste: <field> enthält, <field>__not enthält nicht, <field>__eq ist eine exakte Übereinstimmung, <date>__gt und <date>__lt begrenzen die Zeit. Ohne Datumsfilter umfassen Listen und Statistiken den letzten vom Administrator festgelegten Zeitraum.",
+    "token": "Token für „Ausprobieren“",
+    "tokenHint": "Bleibt nur auf dieser Seite und wird nie gespeichert. Anfragen gehen ohne das Sitzungscookie.",
+    "noToken": "Kein Token nötig",
+    "parameters": "Parameter",
+    "filterParams_one": "{{count}} Filter",
+    "filterParams_other": "{{count}} Filter",
+    "response": "Antwort",
+    "errors": "Fehler:",
+    "inPath": "Pfad",
+    "col": {
+      "name": "Name",
+      "type": "Typ",
+      "description": "Beschreibung"
+    },
+    "tag": {
+      "meta": "Token und Server",
+      "messages": "Nachrichten",
+      "stats": "Statistik",
+      "flows": "Mailfluss"
+    },
+    "tryIt": "Ausprobieren",
+    "extraQuery": "Filter (Query-String)",
+    "extraHint": "Wie in einer URL: feld=wert, verbunden mit &.",
+    "send": "Senden",
+    "needToken": "Geben Sie zuerst oben ein Token ein."
   }
 }

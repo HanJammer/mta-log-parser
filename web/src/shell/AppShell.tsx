@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { BarChart3, CircleHelp, Inbox, KeyRound, LogOut, Settings2, ShieldCheck, SlidersHorizontal, UserRound, Users, Waypoints } from 'lucide-react';
+import { BarChart3, CircleHelp, Inbox, KeyRound, KeySquare, LogOut, Settings2, ShieldCheck, SlidersHorizontal, UserRound, Users, Waypoints } from 'lucide-react';
 import { api } from '../api/client';
 import { keys, useProcessing, useSession } from '../api/hooks';
 import type { Session } from '../api/types';
@@ -82,7 +82,7 @@ export function AppShell() {
             )}
             <Button variant="ghost" icon={<CircleHelp size={17} />} onClick={() => setHelpOpen(true)} aria-label={t('help.title')} title={t('help.title')} />
             <Button variant="ghost" icon={<Settings2 size={17} />} onClick={() => setSettingsOpen(true)} aria-label={t('settings.title')} title={t('settings.title')} />
-            <UserMenu login={session.login ?? ''} role={session.role ?? null} canChangePassword={!ldap} />
+            <UserMenu login={session.login ?? ''} role={session.role ?? null} canChangePassword={!ldap} tokens={!!session.config.api?.tokens} />
           </div>
         </div>
       </header>
@@ -102,7 +102,7 @@ export function AppShell() {
   );
 }
 
-function UserMenu({ login, role, canChangePassword }: { login: string; role: Session['role']; canChangePassword: boolean }) {
+function UserMenu({ login, role, canChangePassword, tokens }: { login: string; role: Session['role']; canChangePassword: boolean; tokens: boolean }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
@@ -144,6 +144,19 @@ function UserMenu({ login, role, canChangePassword }: { login: string; role: Ses
             >
               <KeyRound size={15} aria-hidden="true" />
               {t('accounts.changePassword')}
+            </button>
+          )}
+          {tokens && (
+            <button
+              type="button"
+              className="menu-item"
+              onClick={() => {
+                setOpen(false);
+                navigate('/tokens');
+              }}
+            >
+              <KeySquare size={15} aria-hidden="true" />
+              {t('api.tokens.menu')}
             </button>
           )}
           <button type="button" className="menu-item" onClick={() => void logout()} data-autofocus>

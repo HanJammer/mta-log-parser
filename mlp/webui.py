@@ -62,6 +62,10 @@ def create_app(path_prefix: str = None, secret_key: str = None) -> Quart:
     )
     app.extensions['mlp_login_throttle'] = LoginThrottle()
     app.register_blueprint(bp, url_prefix=prefix or None)
+    # REST API and MCP (2.10): own blueprints - bearer tokens only, no session, no CSRF guard of the session API
+    from mlp import api_v1, mcp
+    app.register_blueprint(api_v1.bp, url_prefix=prefix or None)
+    app.register_blueprint(mcp.bp, url_prefix=prefix or None)
 
     assets_path = prefix + '/static/app/assets/'
 
@@ -72,7 +76,7 @@ def create_app(path_prefix: str = None, secret_key: str = None) -> Quart:
         resp.headers.setdefault('Content-Security-Policy', SPA_CSP)
         if request.path.startswith(assets_path) and resp.status_code == 200:
             resp.headers['Cache-Control'] = f'public, max-age={ASSET_MAX_AGE}, immutable'
-        elif request.path.startswith(prefix + '/api'):
+        elif request.path.startswith(prefix + '/api') or request.path == prefix + '/mcp':
             resp.headers.setdefault('Cache-Control', 'no-store')
         return resp
 

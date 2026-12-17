@@ -614,6 +614,7 @@
       "oauth2_proxy": "email-oauth2-proxy",
       "exchange_online": "Exchange Online",
       "dns": "DNS inverse",
+      "api": "API et MCP",
       "bootstrap": "Environnement (.env uniquement)"
     },
     "groupIntro": {
@@ -622,6 +623,7 @@
       "ldap_groups": "Sans groupes, chaque utilisateur LDAP est administrateur, comme dans les versions précédentes. Avec des groupes, le rôle est vérifié à la connexion, puis de nouveau toutes les ROLE_RECHECK_MINUTES minutes.",
       "import": "L'importateur les lit au début de sa prochaine exécution.",
       "parser": "Votre propre expression régulière remplace celle intégrée pour ce champ ; laissez vide pour conserver le motif intégré.",
+      "api": "Accès en lecture seule pour les scripts et les agents IA avec des jetons d'API personnels (menu utilisateur > Jetons d'API). L'onglet « API et MCP » affiche les adresses et tous les jetons.",
       "bootstrap": "Nécessaires avant de pouvoir lire la base de données, ils sont donc définis dans l'environnement (.env) et exigent un redémarrage. Affichés ici en lecture seule."
     },
     "desc": {
@@ -702,6 +704,13 @@
       "DNS_CACHE_HOURS": "Durée de conservation des noms en cache (heures).",
       "DNS_MAX_LOOKUPS": "Nombre maximal de recherches par exécution de l'importation.",
       "DNS_LOOKUP_BUDGET": "Temps alloué aux recherches par exécution de l'importation (secondes).",
+      "API_ENABLED": "API REST /api/v1 pour les jetons d'API (lecture seule), avec son document OpenAPI.",
+      "MCP_ENABLED": "Serveur MCP /mcp pour les agents IA (outils en lecture seule, jetons d'API avec la portée mcp).",
+      "API_OPERATORS_MAY_CREATE_TOKENS": "Les opérateurs peuvent créer leurs propres jetons d'API (les administrateurs toujours).",
+      "API_TOKEN_MAX_DAYS": "Durée de vie maximale d'un nouveau jeton d'API (jours, 0 = les jetons peuvent ne jamais expirer).",
+      "API_RATE_LIMIT": "Requêtes par minute et par jeton d'API (comptées par processus de travail).",
+      "MCP_INCLUDE_LOG_LINES": "Les outils MCP peuvent renvoyer des lignes de journal brutes (désactivé : jamais ; les adresses et objets sont tout de même envoyés).",
+      "MCP_ALLOWED_ORIGINS": "Origines de navigateur autorisées à appeler /mcp, p. ex. http://localhost:6274 (les requêtes sans en-tête Origin, c.-à-d. hors navigateur, sont toujours autorisées).",
       "RETHINK_HOST": "Hôte RethinkDB.",
       "RETHINK_PORT": "Port RethinkDB.",
       "RETHINK_DB": "Base de données RethinkDB.",
@@ -975,5 +984,133 @@
       "TENANT_HAS_DOCUMENTS": "Ce locataire a des entrées importées, il ne peut donc pas être renommé. Ajoutez plutôt un nouveau locataire.",
       "TOO_LARGE": "Le fichier envoyé est trop volumineux."
     }
+  },
+  "api": {
+    "copy": "Copier",
+    "copied": "Copié",
+    "copyFailed": "Copie impossible. Sélectionnez le texte et copiez-le à la main.",
+    "scope": {
+      "api": "API REST",
+      "mcp": "MCP"
+    },
+    "scopeHint": {
+      "api": "Les scripts et outils appellent /api/v1 (lecture seule).",
+      "mcp": "Les agents IA comme Claude Code se connectent à /mcp (outils en lecture seule)."
+    },
+    "tokens": {
+      "menu": "Jetons d'API",
+      "title": "Jetons d'API",
+      "lead": "Jetons personnels pour l'API REST et pour les agents IA via MCP. Un jeton lit ce que vous pouvez lire, uniquement sur les serveurs que vous voyez maintenant, et ne modifie jamais rien.",
+      "privacy": "Un agent connecté via MCP envoie ce qu'il lit (adresses, objets, lignes de journal) à son fournisseur d'IA. Limitez le jeton aux serveurs nécessaires et révoquez-le une fois le travail terminé.",
+      "caption": "Vos jetons d'API",
+      "allCaption": "Jetons d'API de tous les utilisateurs",
+      "col": {
+        "name": "Nom",
+        "owner": "Propriétaire",
+        "scopes": "Pour",
+        "servers": "Serveurs",
+        "expires": "Expire",
+        "lastUsed": "Dernière utilisation",
+        "actions": "Actions"
+      },
+      "allServers": "tous les visibles",
+      "never": "Jamais",
+      "unused": "Pas encore utilisé",
+      "expired": "Expiré",
+      "new": "Nouveau jeton",
+      "newTitle": "Nouveau jeton d'API",
+      "create": "Créer le jeton",
+      "name": "Nom",
+      "nameHint": "Où le jeton est utilisé, p. ex. « Claude Code sur mon portable ».",
+      "nameRequired": "Donnez un nom au jeton.",
+      "expiry": "Expire après",
+      "days_one": "{{count}} jour",
+      "days_many": "{{count}} jours",
+      "days_other": "{{count}} jours",
+      "scopes": "Utiliser pour",
+      "scopeRequired": "Choisissez au moins un usage.",
+      "switchedOff": "(désactivé pour l'instant par l'administrateur)",
+      "servers": "Serveurs",
+      "allMine": "Tous les serveurs que je vois",
+      "allMineHint": "Suit votre accès : quand il change, le jeton change avec lui.",
+      "onlyThese": "Uniquement ces serveurs",
+      "serversRequired": "Choisissez au moins un serveur.",
+      "createdTitle": "Jeton « {{name}} » créé",
+      "onlyOnce": "Copiez le jeton maintenant. Il n'est affiché que cette fois ; MLP n'en conserve qu'une empreinte.",
+      "value": "Jeton d'API",
+      "storedIt": "Je l'ai copié",
+      "empty": "Aucun jeton d'API",
+      "emptyBody": "Créez un jeton pour connecter un script ou un agent IA.",
+      "emptyNoCreate": "L'administrateur n'autorise pas les opérateurs à créer des jetons.",
+      "revoke": "Révoquer",
+      "revokeFor": "Révoquer {{name}}",
+      "revokeTitle": "Révoquer le jeton ?",
+      "revokeText": "« {{name}} » cesse de fonctionner immédiatement. Les agents et scripts qui l'utilisent reçoivent une erreur.",
+      "revokeOther": "« {{name}} » de {{login}} cesse de fonctionner immédiatement. Les agents et scripts qui l'utilisent reçoivent une erreur.",
+      "revoked": "Jeton « {{name}} » révoqué"
+    },
+    "connect": {
+      "title": "Connecter un agent IA",
+      "lead": "Le serveur MCP répond à l'adresse ci-dessous. Un agent a besoin d'un jeton avec l'usage MCP, envoyé dans un en-tête Bearer.",
+      "claudeTitle": "Claude Code",
+      "claudeHint": "Exécutez ceci une fois dans un terminal ; Claude Code garde le jeton dans sa propre configuration.",
+      "otherTitle": "Autres clients MCP",
+      "otherHint": "Tout client qui parle le HTTP streamable et sait envoyer un en-tête convient : adresse {{url}}, en-tête Authorization: Bearer <token>. Les clients qui ne gèrent qu'OAuth ont besoin d'une passerelle OAuth devant MLP.",
+      "privacy": "L'agent envoie ce qu'il lit à son fournisseur d'IA. Pour exclure les lignes de journal brutes, désactivez MCP_INCLUDE_LOG_LINES dans les paramètres."
+    },
+    "admin": {
+      "tab": "API et MCP",
+      "title": "API REST et serveur MCP",
+      "lead": "Accès en lecture seule pour les scripts et les agents IA avec des jetons d'API personnels. Un point d'accès désactivé répond 404, comme s'il n'existait pas.",
+      "settings": "Paramètres",
+      "rest": "API REST",
+      "mcp": "Serveur MCP",
+      "on": "Activé",
+      "off": "Désactivé",
+      "bothOff": "Les deux sont désactivés. Activez-les dans les paramètres, groupe « API et MCP ».",
+      "openapi": "Document OpenAPI :",
+      "tokensTitle": "Jetons de tous les utilisateurs",
+      "tokensLead": "Les administrateurs peuvent révoquer n'importe quel jeton. Un jeton ne fonctionne que tant que son propriétaire a un rôle, et ne voit jamais plus que lui.",
+      "ownTokens": "Mes jetons"
+    },
+    "errorCode": {
+      "INVALID_TOKEN": "Le jeton est invalide, expiré ou révoqué.",
+      "TOKENS_NOT_ALLOWED": "L'administrateur n'autorise pas les opérateurs à créer des jetons d'API.",
+      "TOO_MANY_TOKENS": "Vous avez trop de jetons. Révoquez ceux que vous n'utilisez plus."
+    }
+  },
+  "apiDocs": {
+    "title": "Documentation de l'API",
+    "lead": "L'API REST en lecture seule de ce MLP, générée à partir de son document OpenAPI.",
+    "endpoints": "Points d'accès",
+    "basics": "Principes",
+    "auth": "Chaque requête a besoin d'un jeton d'API avec l'usage API REST : Authorization: Bearer mlp_…. La session de l'interface web n'est pas acceptée. Les erreurs sont des objets JSON avec error_code et message.",
+    "filters": "Les filtres fonctionnent comme dans la liste des messages : <field> contient, <field>__not ne contient pas, <field>__eq est une correspondance exacte, <date>__gt et <date>__lt bornent le temps. Sans filtre de date, les listes et statistiques couvrent la dernière période fixée par l'administrateur.",
+    "token": "Jeton pour « Essayer »",
+    "tokenHint": "Gardé uniquement dans cette page, jamais enregistré. Les requêtes partent sans le cookie de session.",
+    "noToken": "Aucun jeton nécessaire",
+    "parameters": "Paramètres",
+    "filterParams_one": "{{count}} filtre",
+    "filterParams_many": "{{count}} filtres",
+    "filterParams_other": "{{count}} filtres",
+    "response": "Réponse",
+    "errors": "Erreurs :",
+    "inPath": "chemin",
+    "col": {
+      "name": "Nom",
+      "type": "Type",
+      "description": "Description"
+    },
+    "tag": {
+      "meta": "Jeton et serveurs",
+      "messages": "Messages",
+      "stats": "Statistiques",
+      "flows": "Flux"
+    },
+    "tryIt": "Essayer",
+    "extraQuery": "Filtres (chaîne de requête)",
+    "extraHint": "Comme dans une URL : champ=valeur reliés par &.",
+    "send": "Envoyer",
+    "needToken": "Saisissez d'abord un jeton ci-dessus."
   }
 }

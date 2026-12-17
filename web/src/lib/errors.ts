@@ -35,6 +35,9 @@ const ADMIN_CODES = new Set(['FORBIDDEN', 'NO_ROLE', 'LAST_ADMIN', 'INVALID_SETT
 /** 2.9 Exchange Online tenants (and the request size limit), localized under `tenants.errorCode.<CODE>` */
 const TENANT_CODES = new Set(['INVALID_TENANT', 'TENANT_EXISTS', 'TENANT_HAS_DOCUMENTS', 'TOO_LARGE']);
 
+/** 2.10 API tokens, localized under `api.errorCode.<CODE>` */
+const API_CODES = new Set(['INVALID_TOKEN', 'TOKENS_NOT_ALLOWED', 'TOO_MANY_TOKENS']);
+
 /** Codes whose server message names the offending field or rule, so it is worth showing. */
 const WITH_DETAIL = new Set(['INVALID_FILTER', 'INVALID_DATE', 'INVALID_PARAMETER', 'INVALID_ACCOUNT', 'INVALID_ORDER']);
 
@@ -48,6 +51,7 @@ export function errorText(err: unknown, t: TFunction): string {
     if (err.code === 'TOO_MANY_ATTEMPTS') {
       return err.retryAfter ? t('errors.code.TOO_MANY_ATTEMPTS_WAIT', { n: Math.ceil(err.retryAfter / 60) }) : t('errors.code.TOO_MANY_ATTEMPTS');
     }
+    if (API_CODES.has(err.code)) return t(`api.errorCode.${err.code}`);
     if (TENANT_CODES.has(err.code)) return t(`tenants.errorCode.${err.code}`);
     if (ADMIN_CODES.has(err.code)) return t(`admin.errorCode.${err.code}`) + (err.code === 'INVALID_BODY' && err.message ? ` ${err.message}` : '');
     if (KNOWN.has(err.code)) {

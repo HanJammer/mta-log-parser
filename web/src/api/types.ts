@@ -166,6 +166,8 @@ export interface SessionConfig {
   exclude_from_top_recipients?: string[];
   /** EXCLUDE_GUI_COLUMNS: column ids the admin removed from the UI */
   exclude_columns?: string[];
+  /** 2.10: REST API / MCP switches; `tokens` = the user may manage API tokens */
+  api?: { api: boolean; mcp: boolean; tokens: boolean };
 }
 
 export interface Session {

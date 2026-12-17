@@ -551,6 +551,146 @@ Tenants are managed in the panel (tab *Exchange Online*); `.env` keeps only what
 | POST `/api/admin/exchange-online/tenants/<name>/test` | — | `{ok, lines: [...]}` - `exotest` of the effective tenant of that name: certificate, sign-in, the last hour's counts (no records), the header request when `headers` is on, the error with a hint; never a token or a secret; at most 90 s |
 | POST `/api/admin/exchange-online/import` | `{names: [...]}` | copies file tenants (secrets read from their files) into the panel; `200` = the GET answer; `400 INVALID_TENANT` with `errors: {name: message}` (nothing stored) |
 
+## REST API and MCP (2.10)
+
+A read-only API for scripts and AI agents: the REST API under `/api/v1` and an MCP server at `/mcp`, both
+authenticated with personal API tokens only. Meant for an administrator who connects an agent (Claude Code or
+another MCP client) and asks it to debug mail routing, a spam campaign or delivery problems. Everything is off by
+default.
+
+### Settings (group `api`, panel-editable, applied live)
+
+| key | default | meaning |
+|---|---|---|
+| `API_ENABLED` | `false` | REST API `/api/v1/*` (and its `openapi.json`) |
+| `MCP_ENABLED` | `false` | MCP server `/mcp` |
+| `API_OPERATORS_MAY_CREATE_TOKENS` | `true` | operators may create tokens (admins always may) |
+| `API_TOKEN_MAX_DAYS` | `365` | longest token lifetime in days, `0` = tokens may never expire |
+| `API_RATE_LIMIT` | `120` | requests per minute per token (per worker process, in memory) |
+| `MCP_INCLUDE_LOG_LINES` | `true` | MCP tools may return raw log lines; `false` = never |
+| `MCP_ALLOWED_ORIGINS` | `[]` | browser origins allowed to call `/mcp` (e.g. a local MCP inspector); requests without `Origin` (CLI agents) are always allowed |
+
+A switch that is off makes its endpoints answer `404 NOT_FOUND`, exactly like an unknown path (`/mcp` too, for every
+method). Nothing else in the app changes. Token management works while at least one switch is on; admins may list
+and revoke tokens at any time.
+
+### Tokens (`mlp/tokens.py`, table `api_tokens`)
+
+- Format `mlp_` + 43 URL-safe characters (`secrets.token_urlsafe(32)`, 256 bits). The value is shown **once**, in the
+  answer that creates it. Only its SHA-256 (hex) is stored (index `hash`), plus a display prefix (`mlp_` and the
+  next 6 characters). The lookup is by the hash index; the stored hash is compared with `hmac.compare_digest`.
+- Row: `{id: <16 hex, public>, hash, prefix, name, mode, login, owner: "<mode>:<login>" (index), scopes: ["api"] |
+  ["mcp"] | ["api", "mcp"], servers: null | [host, …], created_at, created_by, expires_at | null, last_used_at |
+  null, last_used_ip}`. The owner identity is the one of `user_access` (auth mode + login, LDAP logins lower case).
+- `name` 1-64 printable characters; at most 50 tokens per owner; `expires_days` 1..`API_TOKEN_MAX_DAYS` (`null` =
+  never, only when `API_TOKEN_MAX_DAYS=0`).
+- `servers` (optional) can only **narrow** the owner's access: at use the effective scope is the owner's current
+  server access (role, own list, `ADMIN_ONLY_SERVERS`, `DEFAULT_SERVER_ACCESS`) intersected with the token's list.
+  At creation every listed server must be visible to the creator (`400 INVALID_TOKEN` otherwise).
+- Every request re-evaluates the owner: the token's auth mode must be the current one; a local owner must still
+  exist (its role is read from `user_access`); an LDAP owner's role comes from a server-side role cache with the
+  session rules (re-checked every `ROLE_RECHECK_MINUTES` and at once when the group settings change; LDAP
+  unreachable: a known role stays and the next check is a minute later, no known role -> `503 LDAP_UNREACHABLE`).
+  No role, a deleted owner, an expired, revoked or unknown token -> `401 INVALID_TOKEN` (one generic message; the
+  reason goes to the log with the token prefix and owner, never the token).
+- Revoking deletes the row (audited: `API token <prefix> (<name>) of <owner> revoked by <login>`). Deleting a local
+  account deletes its tokens. A password change keeps them (they are separate credentials; revoke them explicitly).
+- `last_used_at` / `last_used_ip` are written at most once a minute per token and worker.
+- Rate limit: sliding window of 60 s per token id and worker; over `API_RATE_LIMIT` -> `429 RATE_LIMITED` with
+  `Retry-After` (seconds). With several workers the effective limit is `API_RATE_LIMIT` x workers.
+- Scopes: `api` for `/api/v1`, `mcp` for `/mcp`; the other one -> `403 INSUFFICIENT_SCOPE`
+  (`WWW-Authenticate: Bearer error="insufficient_scope", scope="api"|"mcp"`).
+
+Token management (session + CSRF guard like every other state-changing call; a bearer token never authenticates
+these):
+
+| method & path | body | answer |
+|---|---|---|
+| GET `/api/tokens` | — | `{tokens: [<token>…], may_create, max_days, api_enabled, mcp_enabled}` - the caller's own tokens |
+| POST `/api/tokens` | `{name, scopes, expires_days?, servers?}` | `201 {token: "mlp_…", entry: <token>}`; `400 INVALID_TOKEN` (`errors: {field: message}`); `403 TOKENS_NOT_ALLOWED` (operator and `API_OPERATORS_MAY_CREATE_TOKENS=false`); `404` when both switches are off; `409 TOO_MANY_TOKENS` |
+| DELETE `/api/tokens/<id>` | — | `204`; own tokens, admins any token; `404` otherwise |
+| GET `/api/admin/tokens` | — | admin only: `{tokens: [<token> + owner fields]}` of every user |
+
+`<token>` = `{id, name, prefix, mode, login, scopes, servers, created_at, created_by, expires_at, last_used_at,
+last_used_ip, expired}` (never the hash). `GET /api/session` gains `config.api = {api: bool, mcp: bool, tokens: bool}`
+(`tokens` = the user may manage tokens: a switch is on and the user is an admin or operators may create them).
+
+### REST API `/api/v1` (`mlp/api_v1.py`)
+
+- Read-only (`GET` only), `Authorization: Bearer mlp_…` only. **The session cookie is never read** on `/api/v1` (a
+  request with only a cookie gets `401`), so CSRF does not apply and is not checked. The token is never accepted in
+  the query string.
+- Errors: `{error: true, error_code, message}` like the rest of MLP. `401 UNAUTHORIZED` (no / malformed header,
+  `WWW-Authenticate: Bearer realm="mlp"`), `401 INVALID_TOKEN`, `403 INSUFFICIENT_SCOPE`, `404 NOT_FOUND`,
+  `400 INVALID_FILTER`/`INVALID_DATE`/`INVALID_ORDER`/`INVALID_PARAMETER`, `429 RATE_LIMITED`, `504 QUERY_TIMEOUT`.
+- Times are ISO 8601 with offset (UTC). Lists are `{items: [...], …}`.
+- Filters: the `/api/emails` syntax (`<field>`, `<field>__not`, `<field>__eq`, `<date>__gt|lt`, `unique=1`), parsed
+  by the same `parse_filters`, applied by `apply_filters` (server access included). **Default window:** a list /
+  stats / flows request without any date filter gets `timestamp__gt = now - GUI_MAX_LOG_PERIOD minutes` (3 days by
+  default, the longest period the UI offers); the answer's `window` says which window applied (`defaulted: true`).
+  Explicit windows are not limited (flows keep `FLOWS_MAX_DAYS`).
+- Endpoints (one table in the code, `ENDPOINTS`, registers the routes **and** generates the OpenAPI document; a test
+  checks that both agree):
+
+| path | answer |
+|---|---|
+| `/api/v1/openapi.json` | OpenAPI 3.1 document. **No token needed** (it describes the API, holds no data); `404` when the API is off |
+| `/api/v1/me` | `{login, auth_mode, role, servers: null\|[...], token: {id, name, prefix, scopes, servers, expires_at}}` |
+| `/api/v1/servers` | `{items: [{host, services: [...]}]}` - visible servers |
+| `/api/v1/facets` | `{hosts, statuses, services}` (as `/api/facets`) |
+| `/api/v1/messages` | filters + `page` (1-based), `limit` (≤ `MAX_LIMIT`, default `DEFAULT_LIMIT`), `order`, `order_dir` -> `{items: [<message without lines>], page, limit, total, total_pages, window}` |
+| `/api/v1/messages/{id}` | the document with `lines` |
+| `/api/v1/messages/{id}/thread` | `{items: [<message without lines>], total}` - every visible entry of the mail (same Message-ID: other servers, proxies, tenants), the requested one included, by time (at most 50) |
+| `/api/v1/stats/summary` | `{total, by_status: {code: n}, window}` |
+| `/api/v1/stats/timeline` | `bucket=hour\|day`, `tz=+02:00` -> `{items: [{t, sent, deferred, bounced, reject, other}], window}` |
+| `/api/v1/stats/top-senders`, `top-recipients`, `top-relays` | `limit` ≤ 100 -> `{items: [{value, count}], window}` |
+| `/api/v1/stats/by-host` | `{items: [{host, count, sent, deferred, bounced, reject}], window}` |
+| `/api/v1/stats/delivery-problems` | `group_by=relay\|dsn\|status_message\|recipient_domain\|sender_domain\|host`, `statuses` (default `deferred,bounced`), `limit` -> `{items: [{key, count, statuses: {code: n}, example_id}], window}` - per recipient delivery |
+| `/api/v1/stats/campaigns` | `group_by` (comma list of `sender, sender_domain, subject, client_ip`, default all but `sender_domain`), `min_count` (default 5), `limit` -> `{items: [{sender?, sender_domain?, subject?, client_ip?, count, recipients, statuses, first, last, example_id}], window}` |
+| `/api/v1/flows` | the `/api/flows` answer (cached per token, not per login) |
+
+### MCP server `/mcp` (`mlp/mcp.py`)
+
+Hand-written on Quart (no SDK). Streamable HTTP transport, JSON answers only (no SSE), stateless (no
+`Mcp-Session-Id`). Protocol versions: **2026-07-28** (modern: every request carries `params._meta`
+`io.modelcontextprotocol/protocolVersion` and `clientCapabilities`; `server/discover`; `resultType`; list results with
+`ttlMs` / `cacheScope: "private"`; the headers `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` must match the
+body, else `400` with `-32020`; an unsupported version `400` with `-32022` and `data: {supported, requested}`; unknown
+method `404` with `-32601`) and the legacy **2025-11-25**, **2025-06-18**, **2025-03-26** (`initialize` with version
+negotiation - the requested version if supported, else 2025-11-25 -, `notifications/initialized`, `ping`;
+`MCP-Protocol-Version` header on later requests, missing = 2025-03-26, unsupported = `400`). A request that opens
+with `initialize` is legacy, one with the modern `_meta` is modern (dual-era rule of 2026-07-28).
+
+- Order of checks: switch (`404`), `Origin` (present and not in `MCP_ALLOWED_ORIGINS` -> `403`; DNS rebinding: the
+  Host of a rebound name is the attacker's too, so MLP's own name is not trusted either - its UI never calls `/mcp`), bearer token (`401` + `WWW-Authenticate: Bearer realm="mlp"`; scope `mcp` else `403`), rate
+  limit (`429`), then the JSON-RPC body: one object (a batch / array -> `400 -32600`), parse error `400 -32700`, a
+  notification or a response -> `202` without body. `GET`, `DELETE` and other methods -> `405` (`Allow: POST`).
+- No OAuth: authorization is optional in MCP and MLP uses its own static bearer tokens, so there is no Protected
+  Resource Metadata. Clients that support only OAuth for remote servers need an OAuth gateway in front (out of
+  scope).
+- Methods: `tools/list`, `tools/call`, `prompts/list`, `prompts/get`, `server/discover`, `initialize`, `ping`.
+  Capabilities `{tools: {}, prompts: {}}`. `instructions` explain the data model and the filter syntax.
+- Tools (all `annotations: {readOnlyHint: true, idempotentHint: true, openWorldHint: false}`; arguments validated
+  by the tool; bad arguments and missing messages are tool errors `isError: true`, an unknown tool is `-32602`):
+  `whoami`, `list_servers`, `search_messages`, `get_message`, `get_message_route`, `delivery_problems`,
+  `top_talkers`, `traffic_stats`, `spam_campaigns`, `mail_flows`. Each returns `structuredContent` (an object, the
+  same data as the REST endpoint) and one compact text rendering. Output caps: at most 50 messages, 200 log lines per
+  message, 100 groups, about 24 KB of text; a capped answer says so and asks to narrow the query.
+- `get_message` returns log lines only when `MCP_INCLUDE_LOG_LINES` is on (`lines_omitted: true` otherwise).
+- Prompts: `debug_delivery` (`domain`), `investigate_spam` (`hours`), `explain_bounce` (`message`).
+- Privacy: MCP sends mail metadata (addresses, subjects, IPs, log lines) to the AI provider of the client. Tokens can
+  be limited to servers, and `MCP_INCLUDE_LOG_LINES=false` keeps raw lines out.
+
+### UI
+
+- User menu -> "API tokens" (route `/tokens`, lazy): create (name, expiry, scopes, optional servers), the value once
+  with a copy button, list with last use and expiry, revoke. Hidden when `config.api.tokens` is false.
+- Administration tab "API & MCP" (`/admin/api`): state of the switches (link to the settings group), endpoint URLs
+  (with `PATH_PREFIX`), a copyable `claude mcp add` command, every token of every user with revoke.
+- "API documentation" (route `/docs/api`, lazy, when `config.api.api`): rendered from `openapi.json` - endpoints by tag,
+  parameters, response schemas, and "try it" with a token kept in memory only (never stored), sent with
+  `credentials: "omit"`.
+
 ## Web UI
 
 Single-page app (React 19 + Vite + TypeScript) in `web/`, built into `mlp/static/app/` (the build
@@ -613,3 +753,6 @@ Emails table requirements:
 - (2.8) Authorization on the server for every endpoint: admin endpoints check the role, data endpoints the host
   scope; secrets of the settings store are write-only (never returned or logged) and encrypted at rest.
 - Docker: RethinkDB admin port bound to `127.0.0.1` by default.
+- (2.10) API tokens: stored as SHA-256 only, shown once, compared in constant time, never logged (prefix only); the
+  owner's role and server access are evaluated on every request; `/api/v1` and `/mcp` never read the session cookie;
+  `/mcp` validates `Origin`; per-token rate limit.

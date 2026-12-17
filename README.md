@@ -541,6 +541,49 @@ message answers "not found". Entries without a server name are visible only to u
 the grouped list a mail counts only the entries the user may see (its "+N", its first entry).
 Administrators always see everything.
 
+## REST API and MCP server (AI agents)
+
+MLP can answer scripts and AI agents with read-only access to the parsed logs and statistics, for example to let an
+agent such as Claude help debug mail routing, a spam campaign or delivery problems. Both are off by default:
+turn on `API_ENABLED` (REST API) and/or `MCP_ENABLED` (MCP server) in **Administration > Settings**, group "API and
+MCP". A switched-off endpoint answers 404 as if it did not exist.
+
+**Tokens.** Every user creates personal tokens in the user menu, **API tokens** (operators only if
+`API_OPERATORS_MAY_CREATE_TOKENS` is on): a name, an expiry (at most `API_TOKEN_MAX_DAYS`), the use (REST API, MCP or
+both) and optionally a subset of the user's servers. The value (`mlp_...`) is shown once; MLP stores only its SHA-256
+hash. A token reads what its owner may read *now*: the role and server access are checked again on every request,
+so a removed role, a deleted account or a narrowed server list take effect at once. Tokens never change anything,
+never open a web session, and the REST API and `/mcp` never accept the session cookie. Each token may make
+`API_RATE_LIMIT` requests per minute (per worker process). Administrators see and revoke every token on
+**Administration > API & MCP**.
+
+**REST API.** `GET <base>/api/v1/...` with `Authorization: Bearer <token>`: messages (the filters of the message list),
+one message with its log lines, the thread of a mail across servers, summary, timeline, top senders/recipients/relays,
+per server, delivery problems, possible campaigns and flows. Without a date filter, lists and statistics cover the
+last `GUI_MAX_LOG_PERIOD` minutes. The OpenAPI 3.1 document is at `<base>/api/v1/openapi.json`; the **API
+documentation** page of the UI (linked from the tokens page) renders it and can try requests with a token that stays
+in the page.
+
+```sh
+curl -H "Authorization: Bearer $MLP_TOKEN" 'https://mail-logs.example.com/api/v1/stats/delivery-problems?group_by=recipient_domain'
+```
+
+**MCP server.** Streamable HTTP at `<base>/mcp` (protocol 2026-07-28, also 2025-11-25, 2025-06-18 and 2025-03-26),
+read-only tools: search messages, message details, the route of a mail, delivery problems, top talkers, traffic
+statistics, spam campaigns, mail flows, servers and who the token is. It needs a token with the MCP use.
+
+- Claude Code: `claude mcp add --transport http mlp https://mail-logs.example.com/mcp --header "Authorization: Bearer <token>"`
+  (the **API & MCP** tab shows the command with the right address).
+- Other clients that speak streamable HTTP and can send a header: address `<base>/mcp`, header
+  `Authorization: Bearer <token>`.
+- Clients that only support OAuth (no static headers) need an OAuth gateway in front of MLP; that is out of scope here.
+- Browser-based clients (e.g. the MCP Inspector) must be listed in `MCP_ALLOWED_ORIGINS`; requests with any other
+  `Origin` header are refused.
+
+**Privacy.** An agent connected over MCP sends what it reads - addresses, subjects and, unless
+`MCP_INCLUDE_LOG_LINES` is off, raw log lines - to its AI provider. Give agents tokens limited to the servers they
+need, with a short expiry, and revoke them when the work is done.
+
 ## Upgrading
 
 `./upgrade.sh` pulls the code (`git pull --ff-only`), rebuilds the image and restarts the containers. Data and

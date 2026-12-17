@@ -95,6 +95,16 @@ flows_max_docs = _v('FLOWS_MAX_DOCS')
 admin_only_servers = _v('ADMIN_ONLY_SERVERS')
 default_server_access = _v('DEFAULT_SERVER_ACCESS')
 
+# --- REST API and MCP (2.10) ---------------------------------------------------------------------------------------
+api_enabled = _v('API_ENABLED')
+mcp_enabled = _v('MCP_ENABLED')
+api_operators_may_create_tokens = _v('API_OPERATORS_MAY_CREATE_TOKENS')
+api_token_max_days = _v('API_TOKEN_MAX_DAYS')
+api_rate_limit = _v('API_RATE_LIMIT')
+mcp_include_log_lines = _v('MCP_INCLUDE_LOG_LINES')
+mcp_allowed_origins = _v('MCP_ALLOWED_ORIGINS')
+"""Lower case, without a trailing slash"""
+
 # --- sessions -------------------------------------------------------------------------------------------------------
 session_cookie_secure = _v('SESSION_COOKIE_SECURE')
 session_lifetime_hours = _v('SESSION_LIFETIME_HOURS')

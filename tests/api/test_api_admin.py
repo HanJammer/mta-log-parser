@@ -286,6 +286,72 @@ async def test_restricted_user_never_sees_a_hidden_server(restricted, path):
         assert word not in text, (path, word)
 
 
+V1_WINDOW = 'timestamp__gt=2026-10-01T00:00:00Z&timestamp__lt=2026-11-01T00:00:00Z'
+TOOL_WINDOW = {'since': '2026-10-01T00:00:00Z', 'until': '2026-11-01T00:00:00Z'}
+
+
+@pytest_asyncio.fixture
+async def restricted_token(restricted, monkeypatch):
+    """An API token (api + mcp) of the operator limited to mx08 (2.10)."""
+    from mlp import tokens
+    monkeypatch.setattr(settings, 'api_enabled', True)
+    monkeypatch.setattr(settings, 'mcp_enabled', True)
+    tokens.rate_limiter.reset()
+    value, _ = await tokens.create('local', 'op.user', {'name': 't', 'scopes': ['api', 'mcp'], 'expires_days': 1},
+                                   access.scope_for('operator', ['mx08']), 'test')
+    return value
+
+
+@pytest.mark.parametrize('path', [
+    '/api/v1/me', '/api/v1/servers', '/api/v1/facets', f'/api/v1/messages?{V1_WINDOW}&limit=100',
+    f'/api/v1/messages?{V1_WINDOW}&host__eq=mx09', f'/api/v1/messages?{V1_WINDOW}&unique=1',
+    '/api/v1/messages/mx08:25CF61E7BCF/thread', f'/api/v1/stats/summary?{V1_WINDOW}',
+    f'/api/v1/stats/timeline?{V1_WINDOW}', f'/api/v1/stats/top-senders?{V1_WINDOW}',
+    f'/api/v1/stats/top-recipients?{V1_WINDOW}', f'/api/v1/stats/top-relays?{V1_WINDOW}',
+    f'/api/v1/stats/by-host?{V1_WINDOW}', f'/api/v1/stats/delivery-problems?{V1_WINDOW}&statuses=deferred,bounced,reject',
+    f'/api/v1/stats/campaigns?{V1_WINDOW}&min_count=1', f'/api/v1/flows?{V1_WINDOW}',
+    f'/api/v1/stats/delivery-problems?{V1_WINDOW}&group_by=host&statuses=sent,bounced',
+])
+async def test_restricted_token_never_sees_a_hidden_server(restricted, restricted_token, path):
+    res = await restricted.get(path, headers={'Authorization': f'Bearer {restricted_token}'})
+    assert res.status_code == 200, await res.get_data(as_text=True)
+    text = await res.get_data(as_text=True)
+    for word in HIDDEN:
+        assert word not in text, (path, word)
+
+
+@pytest.mark.parametrize('tool,args', [
+    ('whoami', {}), ('list_servers', {}), ('search_messages', {**TOOL_WINDOW, 'limit': 50}),
+    ('search_messages', {**TOOL_WINDOW, 'filters': {'host__eq': 'mx09'}}),
+    ('get_message_route', {'id': 'mx08:25CF61E7BCF'}), ('get_message', {'id': 'mx08:25CF61E7BCF'}),
+    ('delivery_problems', {**TOOL_WINDOW, 'group_by': 'host', 'statuses': ['sent', 'bounced']}),
+    ('top_talkers', {**TOOL_WINDOW, 'kind': 'senders'}), ('top_talkers', {**TOOL_WINDOW, 'kind': 'recipients'}),
+    ('top_talkers', {**TOOL_WINDOW, 'kind': 'relays'}), ('traffic_stats', {**TOOL_WINDOW, 'bucket': 'day'}),
+    ('spam_campaigns', {**TOOL_WINDOW, 'min_count': 1}), ('mail_flows', TOOL_WINDOW),
+])
+async def test_restricted_token_mcp_never_sees_a_hidden_server(restricted, restricted_token, tool, args):
+    res = await restricted.post('/mcp', json={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+                                              'params': {'name': tool, 'arguments': args}},
+                                headers={'Authorization': f'Bearer {restricted_token}'})
+    assert res.status_code == 200
+    text = await res.get_data(as_text=True)
+    assert '"isError": false' in text, text
+    for word in HIDDEN:
+        assert word not in text, (tool, word)
+
+
+async def test_restricted_token_hidden_documents_do_not_exist(restricted, restricted_token):
+    h = {'Authorization': f'Bearer {restricted_token}'}
+    for doc_id in ('mx09:99AA', 'mx09:77BB', 'AAA111'):
+        assert (await restricted.get(f'/api/v1/messages/{doc_id}', headers=h)).status_code == 404
+        assert (await restricted.get(f'/api/v1/messages/{doc_id}/thread', headers=h)).status_code == 404
+        res = await restricted.post('/mcp', json={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {
+            'name': 'get_message', 'arguments': {'id': doc_id}}}, headers=h)
+        assert (await res.get_json())['result']['isError'] is True
+    body = await (await restricted.get(f'/api/v1/messages?{V1_WINDOW}&limit=100', headers=h)).get_json()
+    assert sorted(d['id'] for d in body['items']) == ['mx08:25CF61E7BCF', 'mx08:CC33']
+
+
 async def test_restricted_user_results(restricted, authed):
     body = await _json(await restricted.get('/api/emails?limit=100'))
     assert sorted(d['id'] for d in body['result']) == ['mx08:25CF61E7BCF', 'mx08:CC33'] and body['count'] == 2

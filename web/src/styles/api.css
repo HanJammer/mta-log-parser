@@ -1,0 +1,416 @@
+/*
+ * API tokens, the "API & MCP" admin tab and the API documentation (2.10). Loaded with their routes.
+ * Same tokens as the rest of the app; the new token is handed over in an "envelope" edged with the
+ * air-mail stripe, the only decoration here.
+ */
+a.btn {
+  text-decoration: none;
+}
+.page-tokens,
+.page-apidocs {
+  width: min(1180px, 100%);
+  margin: 0 auto;
+  padding: 24px var(--gutter) 32px;
+}
+.page-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.nowrap {
+  white-space: nowrap;
+}
+
+/* ---------- copyable lines (token, commands, URLs) ---------- */
+.copy-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 4px 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+.copy-text {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+  /* "--transport" must read as two hyphens */
+  font-variant-ligatures: none;
+  user-select: all;
+}
+.copy-line.is-secret .copy-text {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* ---------- token list ---------- */
+.token-privacy {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.token-privacy svg {
+  flex: none;
+  margin-top: 2px;
+}
+.token-table .token-name {
+  display: block;
+}
+.token-table .token-prefix {
+  display: block;
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+  font-weight: 400;
+}
+.token-table td .tag + .tag,
+.token-table td > .tag {
+  margin-left: 6px;
+}
+.token-table td > .scope-tag:first-child {
+  margin-left: 0;
+}
+.token-servers {
+  max-width: 260px;
+  overflow-wrap: anywhere;
+}
+.token-ip {
+  font-size: var(--fs-xs);
+}
+.tag-expired {
+  background: var(--st-deferred-bg);
+  color: var(--st-deferred);
+}
+.token-table tr.is-muted > :not(.admin-table-actions) {
+  color: var(--ink-3);
+}
+
+/* ---------- the new token, shown once ---------- */
+.token-envelope {
+  position: relative;
+  padding: 18px 14px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  overflow: hidden;
+}
+.token-envelope::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 6px;
+  background: var(--stripe);
+}
+.token-once {
+  margin: 0 0 10px;
+  font-weight: 600;
+}
+.token-howto {
+  margin-top: 16px;
+}
+.token-howto h3,
+.api-sub {
+  margin: 14px 0 6px;
+  font-size: var(--fs-md);
+}
+.token-howto p {
+  margin: 0 0 8px;
+}
+
+/* ---------- admin tab ---------- */
+.api-switches {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0 12px;
+}
+.api-switch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-md);
+}
+.api-switch dt {
+  min-width: 140px;
+  font-weight: 600;
+}
+.api-switch dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin: 0;
+  min-width: 0;
+}
+.api-state {
+  padding: 1px 8px;
+  border-radius: 9px;
+  background: var(--surface-3);
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+  font-weight: 650;
+}
+.api-switch.is-on .api-state {
+  background: var(--st-sent-bg);
+  color: var(--st-sent);
+}
+.api-url {
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+.api-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin: 0;
+}
+.api-links code {
+  overflow-wrap: anywhere;
+}
+
+/* ---------- API documentation ---------- */
+.apidocs {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.apidocs-rail {
+  position: sticky;
+  top: 12px;
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+  font-size: var(--fs-sm);
+}
+.apidocs-rail-group + .apidocs-rail-group {
+  margin-top: 12px;
+}
+.apidocs-rail-tag {
+  margin: 0 0 4px;
+  color: var(--ink-3);
+  font-size: var(--fs-sm);
+  font-weight: 650;
+}
+.apidocs-rail ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.apidocs-rail-link {
+  display: block;
+  padding: 3px 8px;
+  border-radius: var(--r-sm);
+  color: var(--ink-2);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.apidocs-rail-link:hover {
+  background: var(--surface-3);
+  color: var(--ink);
+}
+.apidocs-main {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.apidocs-intro p {
+  max-width: 78ch;
+  margin: 0 0 10px;
+}
+.apidocs-intro h2 {
+  margin-bottom: 8px;
+  font-size: var(--fs-lg);
+}
+.apidocs-token {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 460px;
+  margin-top: 14px;
+}
+.apidocs-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.apidocs-tag {
+  margin: 10px 0 0;
+  font-size: var(--fs-lg);
+}
+.apidocs-op {
+  scroll-margin-top: 12px;
+}
+.apidocs-op h4 {
+  margin: 14px 0 6px;
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+  font-weight: 650;
+}
+.apidocs-op-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.apidocs-method {
+  padding: 2px 7px;
+  border-radius: var(--r-sm);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+}
+.apidocs-path {
+  font-family: var(--font-mono);
+  font-size: var(--fs-md);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.apidocs-summary {
+  margin: 8px 0 4px;
+  font-size: var(--fs-md);
+}
+.apidocs-desc {
+  max-width: 78ch;
+  margin: 0;
+  color: var(--ink-2);
+}
+.apidocs-public {
+  display: inline-block;
+  margin: 8px 0 0;
+}
+.apidocs-params th.mono {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.apidocs-params th .tag {
+  margin-left: 6px;
+}
+.apidocs-type {
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+}
+.apidocs-enum,
+.apidocs-default {
+  display: block;
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+}
+.apidocs-filters {
+  margin-top: 10px;
+}
+.apidocs-filters > summary,
+.apidocs-try > summary {
+  cursor: pointer;
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.apidocs-filters[open] > summary {
+  margin-bottom: 6px;
+}
+.apidocs-schema {
+  margin: 0;
+  padding-left: 16px;
+  font-size: var(--fs-sm);
+}
+.apidocs-schema li {
+  margin: 2px 0;
+}
+.apidocs-field {
+  font-weight: 600;
+}
+.apidocs-field-desc {
+  color: var(--ink-2);
+}
+.apidocs-errors {
+  margin: 10px 0 0;
+  font-size: var(--fs-sm);
+}
+.apidocs-error {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  background: var(--surface-3);
+  font-family: var(--font-mono);
+  cursor: help;
+}
+.apidocs-try {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-2);
+}
+.apidocs-try-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+.apidocs-try-field {
+  display: grid;
+  grid-template-columns: 160px minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 10px;
+  font-size: var(--fs-sm);
+}
+.apidocs-try-field .field-hint {
+  grid-column: 2;
+}
+.apidocs-try-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--fs-sm);
+}
+.apidocs-result {
+  margin-top: 10px;
+}
+.apidocs-status {
+  margin: 0 0 6px;
+}
+.apidocs-status.is-ok strong {
+  color: var(--st-sent);
+}
+.apidocs-status.is-err strong {
+  color: var(--st-bounced);
+}
+.apidocs-body {
+  max-height: 420px;
+  margin: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  font-variant-ligatures: none;
+  white-space: pre;
+}
+
+@media (max-width: 860px) {
+  .apidocs {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .apidocs-rail {
+    position: static;
+    max-height: none;
+  }
+  .apidocs-try-field {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .apidocs-try-field .field-hint {
+    grid-column: 1;
+  }
+}

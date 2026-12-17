@@ -23,7 +23,7 @@ log = logging.getLogger(__name__)
 
 #: Groups in display order. ``bootstrap`` holds the env-only values.
 GROUPS = ('general', 'access', 'sessions', 'ldap', 'ldap_groups', 'import', 'messages', 'parser', 'oauth2_proxy',
-          'exchange_online', 'dns', 'bootstrap')
+          'exchange_online', 'dns', 'api', 'bootstrap')
 KINDS = ('str', 'int', 'float', 'bool', 'list', 'enum')
 APPLIES = ('now', 'import', 'restart')
 
@@ -283,6 +283,20 @@ def _check_hosts(v: List[str]) -> Optional[str]:
     return None
 
 
+_ORIGIN_RE = re.compile(r'^https?://[A-Za-z0-9.\-]+(?::\d{1,5})?$|^https?://\[[0-9A-Fa-f:.]+\](?::\d{1,5})?$')
+
+
+def _check_origins(v: List[str]) -> Optional[str]:
+    for o in v:
+        if not _ORIGIN_RE.match(o):
+            return f'{o!r} is not an origin such as http://localhost:6274 (scheme, host and port, no path)'
+    return None
+
+
+def _lower_origins(v: List[str]) -> List[str]:
+    return [o.lower().rstrip('/') for o in v]
+
+
 def _check_group(v: str) -> Optional[str]:
     if v and any(c in v for c in '()*\\\x00'):
         return 'a group DN (CN=mlp_admins,OU=Groups,DC=example,DC=com) or a group name, without ( ) * \\'
@@ -525,6 +539,22 @@ REGISTRY: List[Setting] = [
     S('DNS_MAX_LOOKUPS', 'dns', 'int', 200, 'Lookups per import run.', min=0, max=100000, clamp=True, **_I),
     S('DNS_LOOKUP_BUDGET', 'dns', 'float', 30.0, 'Seconds per import run for lookups.', min=1, max=3600, clamp=True,
       **_I),
+
+    # --- REST API and MCP (2.10) ---
+    S('API_ENABLED', 'api', 'bool', False, 'REST API /api/v1 for API tokens (read-only), with its OpenAPI document.'),
+    S('MCP_ENABLED', 'api', 'bool', False, 'MCP server /mcp for AI agents (read-only tools, API tokens with the mcp '
+      'scope).'),
+    S('API_OPERATORS_MAY_CREATE_TOKENS', 'api', 'bool', True, 'Operators may create their own API tokens (admins '
+      'always may).'),
+    S('API_TOKEN_MAX_DAYS', 'api', 'int', 365, 'Longest lifetime of a new API token (days, 0 = tokens may never '
+      'expire).', min=0, max=3650),
+    S('API_RATE_LIMIT', 'api', 'int', 120, 'Requests per minute per API token (counted per worker process).',
+      min=1, max=100000),
+    S('MCP_INCLUDE_LOG_LINES', 'api', 'bool', True, 'MCP tools may return raw log lines (off: never; addresses and '
+      'subjects are still sent).'),
+    S('MCP_ALLOWED_ORIGINS', 'api', 'list', [], 'Browser origins allowed to call /mcp, e.g. http://localhost:6274 '
+      '(requests without an Origin header, i.e. not from a browser, are always allowed).', check=_check_origins,
+      convert=_lower_origins),
 
     # --- bootstrap (env only) ---
     S('RETHINK_HOST', 'bootstrap', 'str', 'localhost', 'RethinkDB host.', **_B),

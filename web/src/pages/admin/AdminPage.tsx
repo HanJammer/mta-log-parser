@@ -10,6 +10,7 @@ import '../../styles/admin.css';
 
 // rarely opened: its own chunk
 const TenantsTab = lazy(() => import('./TenantsTab'));
+const ApiTab = lazy(() => import('./ApiTab'));
 
 /** Administration (admins only, loaded on demand): settings panel, users & server access, Exchange Online tenants. */
 export default function AdminPage() {
@@ -46,6 +47,9 @@ export default function AdminPage() {
         <NavLink to="/admin/exchange-online" className="admin-tab">
           {t('tenants.tab')}
         </NavLink>
+        <NavLink to="/admin/api" className="admin-tab">
+          {t('api.admin.tab')}
+        </NavLink>
       </nav>
       <Routes>
         <Route index element={<SettingsTab />} />
@@ -61,6 +65,20 @@ export default function AdminPage() {
               }
             >
               <TenantsTab />
+            </Suspense>
+          }
+        />
+        <Route
+          path="api"
+          element={
+            <Suspense
+              fallback={
+                <div className="panel-loading">
+                  <Spinner size={18} label={t('common.loading')} />
+                </div>
+              }
+            >
+              <ApiTab />
             </Suspense>
           }
         />
