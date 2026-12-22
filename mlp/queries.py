@@ -107,8 +107,8 @@ def _s(expr):
 
 def _arr(expr):
     """Field value as array; missing / null / not an array -> []."""
-    v = expr.default([])
-    return r.branch(v.type_of().eq('ARRAY'), v, [])
+    # do() binds the value: ReQL evaluates a repeated expression again at every use
+    return expr.default([]).do(lambda v: r.branch(v.type_of().eq('ARRAY'), v, []))
 
 
 def _hostip(obj, with_port: bool):
@@ -146,12 +146,14 @@ def candidates(fname: str, row):
         ).union(_recipients(row).concat_map(lambda rc: [_s(rc['to']), _s(rc['orig_to'])]))
     if fname == 'mail_from':
         # the original sender and, for SRS-rewritten senders, the rewritten address
-        srs = _s(row['srs_from'])
-        return r.expr([_s(row['mail_from'])]).union(r.branch(srs.ne(''), [srs], []))
+        # (has_fields: default() on a missing field is slow, and most documents have none)
+        return r.expr([_s(row['mail_from'])]).union(
+            r.branch(row.has_fields('srs_from') & _s(row['srs_from']).ne(''), [_s(row['srs_from'])], []))
     if fname == 'queue_id':
         # also the queue id under which a milter took the message over before injecting it again (mlp.handoff)
-        first = _s(row['handoff_queue_id'])
-        return r.expr([_s(row['queue_id'])]).union(r.branch(first.ne(''), [first], []))
+        return r.expr([_s(row['queue_id'])]).union(
+            r.branch(row.has_fields('handoff_queue_id') & _s(row['handoff_queue_id']).ne(''),
+                     [_s(row['handoff_queue_id'])], []))
     if fname == 'log_lines':
         return _arr(row['lines']).map(lambda line: _s(line['message']))
     if '.' in fname:

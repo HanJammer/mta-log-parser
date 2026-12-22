@@ -84,9 +84,11 @@ def _legacy_recipients(mail_to: str) -> List[str]:
 
 def _counted_recipients(row):
     """``recipients`` without the ones flagged ``hidden`` (HIDDEN_RECIPIENTS), unless nothing else is left."""
-    rc = _arr(row['recipients'])
-    visible = rc.filter(lambda x: x['hidden'].default(False).ne(True))
-    return r.branch(visible.count().gt(0), visible, rc)
+    # do() binds the values: ReQL evaluates a repeated expression again at every use. has_fields: default() on a
+    # missing field is handled as an error inside RethinkDB, several times the cost of the rest.
+    return _arr(row['recipients']).do(
+        lambda rc: rc.filter(lambda x: x.has_fields('hidden').not_() | x['hidden'].ne(True)).do(
+            lambda visible: r.branch(visible.is_empty(), rc, visible)))
 
 
 async def top_recipients(table, conn, flt: Filters, indexes, args) -> list:
@@ -94,17 +96,17 @@ async def top_recipients(table, conn, flt: Filters, indexes, args) -> list:
     q, _ = apply_filters(table, flt, indexes)
 
     def has_rc(row):
-        return _arr(row['recipients']).count().gt(0)
+        return _arr(row['recipients']).is_empty().not_()
 
     def is_legacy_list(row):
         return has_rc(row).not_() & _s(row['mail_to']).match(r'^\[')
 
     def per_doc(row):
-        return r.branch(
-            has_rc(row), _counted_recipients(row).map(lambda x: _s(x['to'])).distinct(),
+        return _counted_recipients(row).do(lambda rc: r.branch(
+            rc.is_empty().not_(), rc.map(lambda x: _s(x['to'])).distinct(),
             is_legacy_list(row), [],
             [_s(row['mail_to'])],
-        )
+        ))
 
     grouped = await run(q.concat_map(per_doc).group(lambda x: x).count().ungroup(), conn)
     counts = Counter({x['group']: x['reduction'] for x in grouped})
@@ -121,9 +123,9 @@ async def top_relays(table, conn, flt: Filters, indexes, args) -> list:
     q, _ = apply_filters(table, flt, indexes)
 
     def per_doc(row):
-        rc = _counted_recipients(row)
-        return r.branch(rc.count().gt(0), rc.map(lambda x: _hostip(x['relay'], True)).distinct(),
-                        [_hostip(row['relay'], True)])
+        return _counted_recipients(row).do(lambda rc: r.branch(
+            rc.is_empty().not_(), rc.map(lambda x: _hostip(x['relay'], True)).distinct(),
+            [_hostip(row['relay'], True)]))
 
     res = await run(q.concat_map(per_doc).filter(lambda x: x.ne('')).group(lambda x: x).count().ungroup()
                     .order_by(r.desc('reduction'), 'group').limit(_top_n(args)), conn)
@@ -243,13 +245,12 @@ async def delivery_problems(table, conn, flt: Filters, indexes, group_by: str, s
     q, _ = apply_filters(table, flt, indexes)
 
     def per_doc(row):
-        rc = _counted_recipients(row)
-        hits = rc.filter(lambda x: st.contains(_s(x['status']['code'])))
         own = _s(row['status']['code'])
-        return r.branch(
-            rc.count().gt(0), hits.map(lambda x: [_problem_key(group_by, row, x), _s(x['status']['code']), row['id']]),
+        return _counted_recipients(row).do(lambda rc: r.branch(
+            rc.is_empty().not_(), rc.filter(lambda x: st.contains(_s(x['status']['code']))).map(
+                lambda x: [_problem_key(group_by, row, x), _s(x['status']['code']), row['id']]),
             st.contains(own), [[_problem_key(group_by, row), own, row['id']]],
-            [])
+            []))
 
     res = await run(q.concat_map(per_doc).group(lambda x: [x.nth(0), x.nth(1)])
                     .map(lambda x: {'n': 1, 'id': x.nth(2)})

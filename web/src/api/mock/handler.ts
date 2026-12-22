@@ -49,6 +49,7 @@ function applyMockHash() {
     if (k === 'ldap') ls.set('mlp.mock.ldap', '1');
     if (k === 'entra') ls.set('mlp.mock.entra', '1');
     if (k === 'processing') ls.set('mlp.mock.processing', '1');
+    if (k === 'dbfail') ls.set('mlp.mock.dbfail', '1'); // lists answer 504 while set (remove the key to recover)
     if (k === 'lang') ls.set('mlp.lang', v);
     if (k === 'dark' || k === 'light') prefs.theme = k;
     if (k === 'colored') prefs.coloredRows = true;
@@ -501,6 +502,10 @@ export async function handle(method: string, path: string, query: Query | undefi
       users = users.filter((u) => u !== login);
       return json(204, null);
     }
+  }
+
+  if (ls.get('mlp.mock.dbfail') === '1' && (path === '/facets' || path === '/emails')) {
+    return err(504, 'QUERY_TIMEOUT', 'The query took too long. Narrow the time window or the filters.');
   }
 
   // per-server access: an operator sees only the servers of their list

@@ -328,7 +328,8 @@ rows of the list and the message flow of the drawer); `[]` when the document has
 is missing. Filtered through `apply_filters` (no filters of its own), so central access rules apply.
 
 GET `/api/facets` — values for filter pickers: `{hosts: ["mx08", …], statuses: [...], services: [...]}`
-(distinct over the stored data; cheap enough via index on `host`). For a user restricted to some servers (2.8)
+(the values present in the stored data, read by `core.distinct_values`, which jumps through the index from one value
+to the next; `table.distinct(index=…)` reads every index entry, 2.11.1). For a user restricted to some servers (2.8)
 `hosts` and `services` cover only those servers (compound index `host_service` = `[host, service]`) and `statuses` is
 the fixed list of status codes.
 

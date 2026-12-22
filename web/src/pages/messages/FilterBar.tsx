@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { CalendarRange, ChevronDown, FileSearch, Server, TriangleAlert, Users, X } from 'lucide-react';
+import { CalendarRange, ChevronDown, FileSearch, RotateCcw, Server, TriangleAlert, Users, X } from 'lucide-react';
 import { useFacets } from '../../api/hooks';
 import { STATUS_CODES } from '../../api/types';
 import { RANGE_PRESETS, type Filters, type Op, type RangePreset } from '../../lib/filters';
+import { errorText } from '../../lib/errors';
 import { formatTime } from '../../lib/format';
 import { usePrefs, type TimeZonePref } from '../../lib/prefs';
 import { Button, cx, Input, Segmented } from '../../ui/primitives';
@@ -151,7 +152,18 @@ export function HostPicker({ filters, setFilters }: { filters: Filters; setFilte
               <span className="mono">{h}</span>
             </label>
           ))}
-          {!facets.isPending && hosts.length === 0 && <div className="menu-note">{t('hosts.none')}</div>}
+          {facets.isError && !facets.data && (
+            <>
+              <div className="menu-note error-text" role="alert">
+                {t('errors.loadFailed')}: {errorText(facets.error, t)}
+              </div>
+              <button type="button" className="menu-item" disabled={facets.isFetching} onClick={() => void facets.refetch()}>
+                <RotateCcw size={14} aria-hidden="true" />
+                {t('common.retry')}
+              </button>
+            </>
+          )}
+          {facets.isSuccess && hosts.length === 0 && <div className="menu-note">{t('hosts.none')}</div>}
           {sel.length > 0 && (
             <button type="button" className="menu-item" onClick={() => setFilters((f) => ({ ...f, hosts: [] }))}>
               <X size={14} aria-hidden="true" />

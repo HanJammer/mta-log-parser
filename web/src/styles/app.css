@@ -491,6 +491,19 @@ body.is-resizing {
   min-height: 0;
   outline: none;
 }
+.refresh-failed {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  font-size: 13px;
+  color: var(--ink-2);
+  border-bottom: 1px solid var(--line);
+}
+.refresh-failed > svg {
+  flex: none;
+  color: var(--st-bounced);
+}
 .table-loading {
   flex: 1;
   display: grid;

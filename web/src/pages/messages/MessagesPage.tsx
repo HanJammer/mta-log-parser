@@ -112,7 +112,19 @@ export function MessagesPage() {
 
       <div className="table-region">
         {q.isFetching && <div className="loadbar" aria-hidden="true" />}
-        {q.isError ? (
+        {/* a failed refresh keeps the rows of the last successful one, with a notice above them */}
+        {q.isError && q.data && (
+          <div className="refresh-failed" role="alert">
+            <TriangleAlert size={15} aria-hidden="true" />
+            <span>
+              {t('errors.loadFailed')}: {errorText(q.error, t)}
+            </span>
+            <Button icon={<RotateCcw size={14} />} onClick={() => void q.refetch()}>
+              {t('common.retry')}
+            </Button>
+          </div>
+        )}
+        {q.isError && !q.data ? (
           <Empty icon={<TriangleAlert size={28} />} title={t('errors.loadFailed')}>
             <p>{errorText(q.error, t)}</p>
             <Button icon={<RotateCcw size={14} />} onClick={() => void q.refetch()}>

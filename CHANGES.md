@@ -6,6 +6,16 @@ up to 1.8.5, the version the fork started from. The fork's 2.x line (React UI, J
 independent of upstream's own 2.x releases: both lines grew separately from 1.8.5, their data models differ, and
 the version numbers are not comparable.
 
+## 2.11.1 – 2026-12-22
+
+### Fixed
+- The server picker ("All servers") read every entry of three indexes each time it was loaded: seconds on a large database, and past `QUERY_TIMEOUT` when several users opened the page at once. It now jumps from one value to the next and takes a few milliseconds whatever the number of messages; so do the server lists of the REST API, MCP and Administration > Users & access. (318,000 messages, database limited to 2 CPU cores: 4.7 s before, 0.02 s now; ten users at once: over 50 s before, 0.1 s now.)
+- When the server list cannot be loaded, the picker says so and offers *Try again*; it used to repeat the slow query three more times and then showed "No servers known yet".
+- When an automatic refresh of the message list fails, the rows already shown stay, with a notice above them; they used to be replaced by the error.
+
+### Changed
+- Faster statistics per recipient and relay (top recipients of all time in the same database: 14 s before, 4 s now) and faster text filters on sender and queue ID.
+
 ## 2.11.0 – 2026-12-17
 
 ### New

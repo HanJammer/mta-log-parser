@@ -12,7 +12,7 @@ from quart import Response, g, jsonify
 
 from mlp import access, api, auth, config_store, entra, exchange_online, exo_tenants, settings
 from mlp.settings_registry import GUID_RE
-from mlp.core import get_rethink, run
+from mlp.core import distinct_values, get_rethink
 from mlp.views import EMAILS_TABLE, _json_body, admin_required, bp
 
 log = logging.getLogger(__name__)
@@ -46,7 +46,7 @@ async def admin_settings_save():
 async def _known_hosts() -> list:
     db, conn, _ = await get_rethink()
     table = db.table(EMAILS_TABLE)
-    hosts = await run(table.distinct(index='host'), conn)
+    hosts = await distinct_values(table, conn, 'host', lambda row: row['host'])
     return sorted(h for h in hosts if isinstance(h, str) and h)
 
 

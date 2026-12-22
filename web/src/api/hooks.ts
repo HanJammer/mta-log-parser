@@ -71,7 +71,7 @@ export function useEmail(id: string | undefined) {
 }
 
 export function useFacets() {
-  return useQuery({ queryKey: keys.facets, queryFn: () => api.get<Facets>('/facets'), staleTime: 5 * 60_000 });
+  return useQuery({ queryKey: keys.facets, queryFn: () => api.get<Facets>('/facets'), staleTime: 5 * 60_000, retry: false });
 }
 
 export function useProcessing(enabled: boolean) {

@@ -16,7 +16,7 @@ from quart import Blueprint, Response, current_app, g, jsonify, request, session
 from rethinkdb import r
 
 from mlp import access, api, auth, config_store, settings, stats, threads, tokens
-from mlp.core import get_rethink, message_key, run
+from mlp.core import distinct_values, get_rethink, host_service_index, message_key, run
 from mlp.queries import (NO_SERVERS, THREAD_INDEX, FilterError, Filters, apply_filters, host_scope, host_scope_predicate,
                          parse_filters, parse_order, set_host_scope)
 from mlp.security import client_ip, csrf_ok
@@ -621,7 +621,7 @@ async def facets_data() -> dict:
 
     async def distinct(index, getter):
         if index in indexes:
-            vals = await run(table.distinct(index=index), conn)
+            vals = await distinct_values(table, conn, index, getter)
         else:  # pragma: no cover - indexes are created at startup
             vals = await run(table.map(getter).distinct(), conn)
         return sorted(v for v in vals if isinstance(v, str) and v != '')
@@ -645,7 +645,7 @@ async def facets_data() -> dict:
 async def host_services() -> list:
     """``[(host, service), ...]`` pairs of the servers the request may see (index ``host_service``)."""
     table, conn, indexes = await _emails_table()
-    pairs = await run(table.distinct(index='host_service'), conn) if 'host_service' in indexes else []
+    pairs = await distinct_values(table, conn, 'host_service', host_service_index) if 'host_service' in indexes else []
     scope = host_scope()
     return [(p[0] if isinstance(p[0], str) else '', p[1] if isinstance(p[1], str) else '')
             for p in pairs if isinstance(p, list) and len(p) == 2 and scope.allows(p[0])]

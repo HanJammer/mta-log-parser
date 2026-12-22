@@ -303,6 +303,44 @@ async def run(query, conn, timeout: float = None, **kwargs):
         raise
 
 
+#: :func:`distinct_values` reads the whole index instead once it has met this many different values.
+MAX_INDEX_STEPS = 500
+
+
+def _after(value):
+    """Smallest practical index key after ``value`` (a string, or the list of strings of a compound index)."""
+    return value[:-1] + [_after(value[-1])] if isinstance(value, list) else value + '\x01'
+
+
+def _index_text(value) -> bool:
+    if isinstance(value, list):
+        return bool(value) and all(isinstance(v, str) for v in value)
+    return isinstance(value, str)
+
+
+async def distinct_values(table, conn, index: str, getter) -> list:
+    """
+    Different values of an index with few of them (servers, services, status codes); ``getter(row)`` is the indexed
+    value. ``table.distinct(index=...)`` reads every index entry (seconds on a large table, and concurrent scans slow
+    each other down); this jumps from one value to the next, a few ms whatever the size of the table. The lower bound
+    is a closed one just after the last value: with an open bound RethinkDB reads all entries of that value.
+    Values the jumps cannot handle (not text, cut in the index because of their length, too many) fall back to
+    ``distinct``.
+    """
+    r = RethinkDB()
+    out, low = [], r.minval
+    while len(out) < MAX_INDEX_STEPS:
+        rows = await run(table.between(low, r.maxval, index=index).order_by(index=index).limit(1).map(getter), conn)
+        if not rows:
+            return out
+        value = rows[0]
+        if not _index_text(value) or (out and value <= out[-1]):
+            break
+        out.append(value)
+        low = _after(value)
+    return await run(table.distinct(index=index), conn)
+
+
 async def extract_json(rq: request) -> Union[list, dict]:
     """
     Extract JSON formatted POST data from a Quart request.
